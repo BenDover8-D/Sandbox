@@ -74,6 +74,8 @@ a:hover{text-decoration-thickness:2px}
 /* Состав: вагоны с фотографиями */
 .hero{background:var(--orange);overflow:hidden;padding-top:clamp(28px,3.1vw,46px)}
 .hero h1{max-width:13em}
+.motto{display:flex;align-items:center;gap:12px;margin-bottom:clamp(10px,1.2vw,16px);font:700 clamp(20px,1.9vw,26px)/1.1 var(--display);letter-spacing:.01em}
+.motto::before{content:"";flex:none;width:34px;height:5px;background:var(--ink)}
 .say{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:24px 48px;margin:clamp(16px,1.6vw,24px) 0 clamp(38px,3.2vw,46px)}
 .say .lead{max-width:56ch}
 .go{display:flex;flex-wrap:wrap;align-items:center;gap:12px 24px}
@@ -112,10 +114,20 @@ a.car:hover .plate b::after{translate:.16em 0}
   .train .rail{display:block;width:100vw;margin-left:calc(-1*var(--gut));margin-bottom:38px}
 }
 @media(min-width:641px) and (max-width:1000px){.hull{height:256px}.hull img{height:57%}.plate{inset:57% 0 0}}
+/* Поезд в движении: приезжает, затем колёса крутятся, шпалы бегут, вагоны покачиваются.
+   Скорости согласованы: шаг шпал 52 px, длина обода колеса 38 px около 119 px. */
 @media(prefers-reduced-motion:no-preference){
   .hero .train{animation:arrive 1.7s cubic-bezier(.14,.78,.2,1) both}
-  .hero .frame i{animation:roll 1.7s cubic-bezier(.14,.78,.2,1) both}
+  .hero .frame i{animation:roll 1.7s cubic-bezier(.14,.78,.2,1) both,spin 1.15s linear 1.7s infinite}
+  .page .frame i{animation:spin 1.15s linear infinite}
+  .rail{animation:track .5s linear infinite}
+  .car .hull,.tank::before{animation:bob 1.3s ease-in-out 1.7s infinite alternate}
+  .tank .hull,.tank::before{animation-delay:2.35s}
+  .page .car .hull,.page .tank::before{animation-delay:0s}
 }
+@keyframes spin{to{rotate:-360deg}}
+@keyframes track{from{background-position:0 0,0 0}to{background-position:0 0,52px 0}}
+@keyframes bob{to{translate:0 -2px}}
 @keyframes arrive{from{transform:translateX(70vw)}}
 @keyframes roll{from{transform:rotate(1000deg)}}
 
@@ -323,7 +335,7 @@ footer .legal{margin-top:18px;font-size:15px;line-height:1.5}
   .tank::before{top:-7px;width:44px;height:9px;margin-left:-22px}
   .frame{height:28px;margin-inline:-4px}
   .frame::before{height:7px}
-  .frame i{width:24px;height:24px;background:radial-gradient(circle,var(--orange) 0 3px,var(--ink) 3.6px 8.5px,#5d626a 9px 10.5px,var(--ink) 11px)}
+  .frame i{width:24px;height:24px;background:radial-gradient(circle at 50% 24%,#70757d 0 2px,transparent 2.5px),radial-gradient(circle at 27% 63%,#70757d 0 2px,transparent 2.5px),radial-gradient(circle at 73% 63%,#70757d 0 2px,transparent 2.5px),radial-gradient(circle,var(--orange) 0 3px,var(--ink) 3.6px 8.5px,#5d626a 9px 10.5px,var(--ink) 11px);animation-duration:1.7s,.72s!important}
   .frame i:nth-child(1){left:5%}.frame i:nth-child(2){left:calc(5% + 28px)}
   .frame i:nth-child(3){right:calc(5% + 28px)}.frame i:nth-child(4){right:5%}
   .train .rail{display:none}
@@ -336,7 +348,7 @@ footer .legal{margin-top:18px;font-size:15px;line-height:1.5}
   .steps li{padding-bottom:20px}
   .steps p{font-size:15px;margin-top:5px}
   body{font-size:16px}
-  .page .frame i{width:28px;height:28px;background:radial-gradient(circle,var(--orange) 0 3px,#7c828b 3.6px 10px,#4b5058 10.5px 12px,#7c828b 12.5px)}
+  .page .frame i{width:28px;height:28px;background:radial-gradient(circle at 50% 24%,#1e2023 0 2px,transparent 2.5px),radial-gradient(circle at 27% 63%,#1e2023 0 2px,transparent 2.5px),radial-gradient(circle at 73% 63%,#1e2023 0 2px,transparent 2.5px),radial-gradient(circle,var(--orange) 0 3px,#7c828b 3.6px 10px,#4b5058 10.5px 12px,#7c828b 12.5px);animation-duration:.85s!important}
   .count b{font-size:72px}
   .proof .count b{font-size:96px}
   .nums dt{font-size:48px}
