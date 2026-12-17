@@ -149,7 +149,8 @@ a.car:hover .plate b::after{translate:.16em 0}
 @media(max-width:820px){.page .in{grid-template-columns:1fr;gap:0}.page .hull{height:226px}.page.plain .in{gap:0}}
 
 /* Этапы */
-.loco{display:block;margin-bottom:clamp(26px,3vw,40px)}
+.steps{padding-bottom:10px}
+.loco{display:block;margin-top:clamp(44px,5vw,72px)}
 .loco img{width:min(100%,671px);height:auto;image-rendering:auto}
 .steps ol{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));margin-top:clamp(40px,4.4vw,64px)}
 .steps li{position:relative;border-top:5px solid var(--ink);padding:26px 22px 0 0}
