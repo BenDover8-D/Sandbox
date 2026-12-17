@@ -210,13 +210,13 @@ figcaption{margin-top:10px;font-size:14px;line-height:1.4;color:var(--on-dark)}
 .news li{border-top:1px solid var(--rule)}
 .news li:last-child{border-bottom:1px solid var(--rule)}
 .fog .news li,.fog.news li{border-color:#c5c9cd}
-.news li a{display:grid;grid-template-columns:190px minmax(0,1fr);gap:4px 24px;align-items:baseline;padding-block:20px;text-decoration:none}
+.news li a,.news li>div{display:grid;grid-template-columns:190px minmax(0,1fr);gap:4px 24px;align-items:baseline;padding-block:20px;text-decoration:none}
 .news time{font-size:16px;color:var(--steel)}
 .news b{font:700 clamp(25px,2.4vw,33px)/1.08 var(--display)}
 .news li a:hover b{text-decoration:underline;text-decoration-thickness:2px}
 .news small{grid-column:2;font-size:15px;color:var(--steel)}
 .news .more{margin-top:14px}
-@media(max-width:640px){.news li a{grid-template-columns:1fr;padding-block:17px}.news small{grid-column:1}}
+@media(max-width:640px){.news li a,.news li>div{grid-template-columns:1fr;padding-block:17px}.news small{grid-column:1}}
 
 /* Направления и грузы */
 .lanes{margin-top:clamp(22px,2.8vw,38px)}
@@ -359,7 +359,7 @@ footer .legal{margin-top:18px;font-size:15px;line-height:1.5}
   .nums dt{font-size:48px}
   .lanes li{font-size:24px;padding-block:13px}
   .cargo dt{font-size:26px}
-  .news li a{padding-block:14px}
+  .news li a,.news li>div{padding-block:14px}
   .news b{font-size:23px}
   .years b{font-size:38px}
   .lands{font-size:26px}
