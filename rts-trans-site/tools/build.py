@@ -48,7 +48,7 @@ def based(page):
     page = busted(page)
     if INDEX:
         page = re.sub(r'href="(/(?:[^"#]*/)?)"', r'href="\1index.html"', page)
-    return re.sub(r'(href|src)="/(?!/)', rf'\1="{BASE}/', page) if BASE else page
+    return re.sub(r'(href|src|srcset)="/(?!/)', rf'\1="{BASE}/', page) if BASE else page
 COMPANY = SITE + '/#company'
 
 # Переадресации 301 со старого сайта (WordPress). Слева путь без начального /, регулярное выражение.
@@ -117,7 +117,7 @@ def main():
 
     def links(s):
         s = re.sub(r'href="#(\w[\w-]*)"', lambda m: f'href="{paths[m.group(1)]}"' if m.group(1) in paths else m.group(0), s)
-        s = re.sub(r'(src|href)="(img|fonts)/', r'\1="/\2/', s)
+        s = re.sub(r'(src|href|srcset)="(img|fonts)/', r'\1="/\2/', s)
         return s
 
     if LAUNCH:
