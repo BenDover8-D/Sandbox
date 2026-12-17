@@ -40,7 +40,8 @@ def busted(page):
     import hashlib
     for f in ('site.css', 'site.js'):
         v = hashlib.sha1((SRC / f).read_bytes()).hexdigest()[:8]
-        page = page.replace(f'"/{f}"', f'"/{f}?v={v}"')
+        name, ext = f.split('.')
+        page = page.replace(f'"/{f}"', f'"/{name}.{v}.{ext}"')
     return page
 
 
@@ -127,8 +128,12 @@ def main():
     OUT.mkdir(exist_ok=True)
     for d in ('img', 'fonts'):
         shutil.copytree(SRC / d, OUT / d, dirs_exist_ok=True)
+    import hashlib
     for f in ('site.css', 'site.js'):
         shutil.copy(SRC / f, OUT / f)
+        # копия с меткой версии в имени: CDN и браузеры не покажут старый файл
+        name, ext = f.split('.')
+        shutil.copy(SRC / f, OUT / f'{name}.{hashlib.sha1((SRC / f).read_bytes()).hexdigest()[:8]}.{ext}')
 
     names = {a['data-view']: re.search(r'<h1[^>]*>(.*?)</h1>', b).group(1) for a, b in pages}
     news_path = paths['novosti']
