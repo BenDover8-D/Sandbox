@@ -35,7 +35,17 @@ OUT = Path(arg('--out', OUT)).resolve()
 INDEX = '--index' in sys.argv
 
 
+def busted(page):
+    # Метка версии у стилей и скрипта, чтобы браузеры и CDN не показывали старые файлы
+    import hashlib
+    for f in ('site.css', 'site.js'):
+        v = hashlib.sha1((SRC / f).read_bytes()).hexdigest()[:8]
+        page = page.replace(f'"/{f}"', f'"/{f}?v={v}"')
+    return page
+
+
 def based(page):
+    page = busted(page)
     if INDEX:
         page = re.sub(r'href="(/(?:[^"#]*/)?)"', r'href="\1index.html"', page)
     return re.sub(r'(href|src)="/(?!/)', rf'\1="{BASE}/', page) if BASE else page
