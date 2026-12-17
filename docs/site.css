@@ -297,3 +297,58 @@ footer a:hover{color:var(--white);text-decoration:underline}
 footer .legal{margin-top:18px;font-size:15px;line-height:1.5}
 @media(max-width:820px){footer .in{grid-template-columns:1fr 1fr}footer .in>:first-child{grid-column:1/-1}}
 @media(max-width:400px){footer .in{grid-template-columns:1fr}}
+
+/* Телефон: компактнее заголовки и отступы, два вагона в один ряд */
+@media(max-width:640px){
+  :root{--band:46px}
+  h1{font-size:clamp(38px,10.4vw,47px)}
+  .page h1{font-size:clamp(36px,9.6vw,44px)}
+  h2{font-size:clamp(31px,8.4vw,37px)}
+  h3{font-size:24px}
+  .top .in{min-height:56px}
+  .logo{padding-block:9px}
+  .burger{min-height:44px}
+  .hero{padding-top:22px}
+  .say{gap:18px;margin:14px 0 26px}
+  .train{grid-template-columns:1fr 1fr;gap:12px}
+  .train .box::after{display:block;right:-12px;bottom:23px;width:12px;height:5px}
+  .hull{height:clamp(132px,40vw,170px)}
+  .hull img{height:58%}
+  .plate{inset:58% 0 0;padding:0 12px 4px;gap:3px}
+  .tank .hull{border-radius:90px}
+  .tank .plate{padding-inline:clamp(20px,7vw,30px)}
+  .plate b{font-size:clamp(21px,6.2vw,27px)}
+  .plate span{display:none}
+  .box .hull::after{background-size:9px 9px}
+  .tank::before{top:-7px;width:44px;height:9px;margin-left:-22px}
+  .frame{height:28px;margin-inline:-4px}
+  .frame::before{height:7px}
+  .frame i{width:24px;height:24px;background:radial-gradient(circle,var(--orange) 0 3px,var(--ink) 3.6px 8.5px,#5d626a 9px 10.5px,var(--ink) 11px)}
+  .frame i:nth-child(1){left:5%}.frame i:nth-child(2){left:calc(5% + 28px)}
+  .frame i:nth-child(3){right:calc(5% + 28px)}.frame i:nth-child(4){right:5%}
+  .train .rail{display:none}
+  .hero{padding-bottom:0}
+  .page{padding-top:26px}
+  .page .txt{gap:16px;padding-bottom:28px}
+  .page .hull{height:clamp(130px,38vw,170px)}
+  .page .tank .hull{border-radius:100px}
+  .steps ol{margin-top:24px}
+  .steps li{padding-bottom:20px}
+  .steps p{font-size:15px;margin-top:5px}
+  body{font-size:16px}
+  .page .frame i{width:28px;height:28px;background:radial-gradient(circle,var(--orange) 0 3px,#7c828b 3.6px 10px,#4b5058 10.5px 12px,#7c828b 12.5px)}
+  .count b{font-size:72px}
+  .proof .count b{font-size:96px}
+  .nums dt{font-size:48px}
+  .lanes li{font-size:24px;padding-block:13px}
+  .cargo dt{font-size:26px}
+  .news li a{padding-block:14px}
+  .news b{font-size:23px}
+  .years b{font-size:38px}
+  .lands{font-size:26px}
+  .who li{font-size:22px}
+  .route b{font-size:26px}
+  .big a{font-size:29px}
+  .map{height:300px}
+  .draft{font-size:13px}.draft .in{padding-block:7px}
+}
