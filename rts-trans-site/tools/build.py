@@ -4,6 +4,8 @@
     python3 tools/build.py            черновик: страницы закрыты от индексации
     python3 tools/build.py --launch   для запуска: открыто для поисковиков, без строки «Черновик»
     python3 tools/build.py --base /Sandbox --out docs
+    python3 tools/build.py --relative --index --out preview
+                                      относительные ссылки: открывается из любой папки и с любого адреса
                                       для показа из подпапки, например на GitHub Pages
     --index                           ссылки на страницы ведут прямо на index.html (для хостингов без
                                       индексных файлов, например raw.githack.com)
@@ -45,10 +47,16 @@ def busted(page):
     return page
 
 
-def based(page):
+RELATIVE = '--relative' in sys.argv
+
+
+def based(page, depth=0):
     page = busted(page)
     if INDEX:
         page = re.sub(r'href="(/(?:[^"#]*/)?)"', r'href="\1index.html"', page)
+    if RELATIVE:
+        # Относительные ссылки: сайт открывается из любой папки и по любому адресу
+        return re.sub(r'(href|src|srcset)="/(?!/)', rf'\1="{"../" * depth or "./"}', page)
     return re.sub(r'(href|src|srcset)="/(?!/)', rf'\1="{BASE}/', page) if BASE else page
 COMPANY = SITE + '/#company'
 
@@ -194,7 +202,7 @@ def main():
         assert page.count('<h1') == 1, view
         target = OUT / path.strip('/') / 'index.html' if path != '/' else OUT / 'index.html'
         target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(based(page), encoding='utf-8')
+        target.write_text(based(page, len(path.strip('/').split('/')) if path != '/' else 0), encoding='utf-8')
         if view != 'politika':
             urls.append((url, re.search(r'<time datetime="([\d-]+)"', block).group(1) if is_post else None))
 
