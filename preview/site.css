@@ -168,6 +168,8 @@ a.car:hover .plate b::after{translate:.16em 0}
 .case .in{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,.92fr);gap:40px clamp(32px,5vw,80px);align-items:center}
 .case .txt{display:grid;gap:22px;justify-items:start}
 .case .lead{color:var(--on-dark)}
+.case .motto{margin:0 0 -10px;color:var(--orange)}
+.case .motto::before{background:var(--orange)}
 .case figure{margin:0}
 .case figure img{width:100%;aspect-ratio:4/3;object-fit:cover}
 figcaption{margin-top:10px;font-size:14px;line-height:1.4;color:var(--on-dark)}
