@@ -279,6 +279,7 @@ form .btn{min-height:60px;font-size:18px}
 .where{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:34px clamp(28px,5vw,80px)}
 .where h2{font-size:clamp(28px,2.7vw,38px)}
 .where p,.where .big{margin-top:10px}
+.map{display:block;width:100%;height:clamp(320px,42vw,480px);margin-top:clamp(28px,3.4vw,48px);border:0;background:#e6e8ea}
 .big a{display:inline-block;font:700 clamp(31px,3.2vw,44px)/1.1 var(--display);padding-block:4px}
 .req{margin-top:clamp(22px,2.6vw,34px);max-width:760px}
 .req div{display:grid;grid-template-columns:clamp(86px,25%,190px) minmax(0,1fr);gap:16px;padding-block:13px;border-top:1px solid #c5c9cd}
