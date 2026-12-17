@@ -5,6 +5,8 @@
     python3 tools/build.py --launch   для запуска: открыто для поисковиков, без строки «Черновик»
     python3 tools/build.py --base /Sandbox --out docs
                                       для показа из подпапки, например на GitHub Pages
+    --index                           ссылки на страницы ведут прямо на index.html (для хостингов без
+                                      индексных файлов, например raw.githack.com)
 
 Каждая страница <div data-view> становится своим файлом по адресу из data-path,
 со своими title, description, canonical и разметкой schema.org. Заодно пишутся
@@ -30,7 +32,12 @@ BASE = arg('--base', '').rstrip('/')
 OUT = Path(arg('--out', OUT)).resolve()
 
 
+INDEX = '--index' in sys.argv
+
+
 def based(page):
+    if INDEX:
+        page = re.sub(r'href="(/(?:[^"#]*/)?)"', r'href="\1index.html"', page)
     return re.sub(r'(href|src)="/(?!/)', rf'\1="{BASE}/', page) if BASE else page
 COMPANY = SITE + '/#company'
 
