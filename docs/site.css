@@ -369,3 +369,20 @@ footer .legal{margin-top:18px;font-size:15px;line-height:1.5}
   .map{height:300px}
   .draft{font-size:13px}.draft .in{padding-block:7px}
 }
+
+/* Проекты */
+.works{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:clamp(36px,4vw,56px) clamp(28px,3vw,44px);margin-top:clamp(28px,3.2vw,46px)}
+.page.plain + .band .works{margin-top:0}
+.work{display:grid;align-content:start;gap:10px;text-decoration:none;color:inherit}
+.work img{display:block;width:100%;aspect-ratio:16/10;object-fit:cover;margin-bottom:8px;background:var(--fog)}
+.work .tag{font-size:15px;color:var(--steel)}
+.work b{font:700 clamp(28px,2.6vw,38px)/1.04 var(--display)}
+.work:hover b{text-decoration:underline;text-decoration-thickness:2px}
+.work .sub{color:var(--steel)}
+.work .num{display:flex;align-items:baseline;gap:12px;margin-top:4px;line-height:1.3}
+.work .num strong{font:800 clamp(52px,5vw,74px)/.8 var(--display);color:var(--orange)}
+.works + .more{margin-top:clamp(28px,3vw,40px)}
+.case .links{display:flex;flex-wrap:wrap;gap:12px 28px}
+.transit .lead{max-width:62ch;margin-top:14px}
+.transit .more{margin-top:clamp(26px,3vw,38px)}
+@media(max-width:720px){.works{grid-template-columns:1fr}}

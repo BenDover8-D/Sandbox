@@ -70,7 +70,7 @@ REDIRECTS = [
     (r'^kuratory-napravlenij/?$', '/o-kompanii/'),
     (r'^person/.*$', '/o-kompanii/'),
     (r'^sertifikaty/?$', '/o-kompanii/'),
-    (r'^portfolio/.*$', '/o-kompanii/'),
+    (r'^portfolio/?.*$', '/proekty/'),
     (r'^vakansii/?$', '/kontakty/'),
     (r'^novosti-2/?$', '/politika/'),
     (r'^novosti-3/?$', '/novosti/'),
@@ -157,8 +157,9 @@ def main():
             lds += [org, site_ld]
         else:
             crumbs = [('Главная', SITE + '/')]
-            if is_post:
-                crumbs.append(('Новости', SITE + news_path))
+            if attrs.get('data-nav'):
+                nav = attrs['data-nav']
+                crumbs.append((html.unescape(names[nav]), SITE + paths[nav]))
             crumbs.append((html.unescape(names[view]), url))
             lds.append(json.dumps({'@context': 'https://schema.org', '@type': 'BreadcrumbList', 'itemListElement': [
                 {'@type': 'ListItem', 'position': i + 1, 'name': n, 'item': u} for i, (n, u) in enumerate(crumbs)]}, ensure_ascii=False))

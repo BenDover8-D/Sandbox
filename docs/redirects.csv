@@ -7,7 +7,7 @@ source,target,regex
 "/kuratory-napravlenij/?$",/o-kompanii/,1
 "/person/.*$",/o-kompanii/,1
 "/sertifikaty/?$",/o-kompanii/,1
-"/portfolio/.*$",/o-kompanii/,1
+"/portfolio/?.*$",/proekty/,1
 "/vakansii/?$",/kontakty/,1
 "/novosti-2/?$",/politika/,1
 "/novosti-3/?$",/novosti/,1
