@@ -382,7 +382,10 @@ footer .legal{margin-top:18px;font-size:15px;line-height:1.5}
 .work .num{display:flex;align-items:baseline;gap:12px;margin-top:4px;line-height:1.3}
 .work .num strong{font:800 clamp(52px,5vw,74px)/.8 var(--display);color:var(--orange)}
 .works + .more{margin-top:clamp(28px,3vw,40px)}
-.case .links{display:flex;flex-wrap:wrap;gap:12px 28px}
+.links{display:flex;flex-wrap:wrap;align-items:baseline;gap:12px 32px}
+.more.main{font-weight:800;font-size:1.12em}
+.links .more{padding-block:6px}
+@media(max-width:640px){.links{flex-direction:column;gap:2px}}
 .transit .lead{max-width:62ch;margin-top:14px}
-.transit .more{margin-top:clamp(26px,3vw,38px)}
+.transit .links{margin-top:clamp(26px,3vw,38px)}
 @media(max-width:720px){.works{grid-template-columns:1fr}}
