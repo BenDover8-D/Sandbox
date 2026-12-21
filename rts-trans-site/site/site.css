@@ -395,12 +395,20 @@ footer .legal{margin-top:18px;font-size:15px;line-height:1.5}
 
 /* Клиенты: названия в ячейках, позже заменить на логотипы */
 .clients .lead{max-width:62ch;margin-top:14px}
-.brands{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));margin-top:clamp(24px,3vw,40px);border-top:1px solid var(--rule);border-left:1px solid var(--rule)}
-.brands li{display:flex;align-items:center;justify-content:center;min-height:clamp(96px,10vw,140px);padding:12px;border-right:1px solid var(--rule);border-bottom:1px solid var(--rule);font:800 clamp(26px,2.8vw,40px)/1 var(--display);text-align:center;letter-spacing:.02em}
-@media(max-width:640px){.brands{grid-template-columns:1fr 1fr}.brands li{min-height:84px;font-size:26px}}
 @media(min-width:900px){.parts.four{grid-template-columns:repeat(2,minmax(0,1fr));max-width:980px}}
 .team{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr));gap:24px clamp(28px,4vw,60px);margin-top:clamp(22px,2.6vw,36px)}
 .team li{display:grid;align-content:start;gap:6px;padding-top:16px;border-top:1px solid var(--rule)}
 .team span{font-size:14px;color:var(--steel)}
 .team b{font:800 clamp(26px,2.6vw,34px)/1.05 var(--display)}
 .team a{font-size:17px}
+/* Бегущая строка клиентов */
+.ticker{display:flex;overflow:hidden;margin-top:clamp(30px,3.6vw,52px);padding-block:clamp(10px,1.4vw,20px);mask-image:linear-gradient(90deg,transparent,#000 8%,#000 92%,transparent)}
+.run{display:flex;flex:none;align-items:center;gap:clamp(56px,7vw,110px);padding-right:clamp(56px,7vw,110px)}
+.run li{display:flex;align-items:center;height:48px;flex:none}
+.run img{height:36px;width:auto}
+.run li:nth-child(2) img{height:42px}
+.run span{font:800 46px/1 var(--display);letter-spacing:.05em;color:var(--ink)}
+@media(prefers-reduced-motion:no-preference){.run{animation:run 26s linear infinite}.ticker:hover .run{animation-play-state:paused}}
+@keyframes run{to{transform:translateX(-100%)}}
+@media(prefers-reduced-motion:reduce){.ticker{justify-content:center;mask-image:none}.run{flex-wrap:wrap;justify-content:center;padding:0}.run[aria-hidden]{display:none}}
+@media(max-width:640px){.run img{height:28px}.run li:nth-child(2) img{height:32px}.run span{font-size:36px}.run{animation-duration:18s}}
