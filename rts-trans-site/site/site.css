@@ -389,3 +389,5 @@ footer .legal{margin-top:18px;font-size:15px;line-height:1.5}
 .transit .lead{max-width:62ch;margin-top:14px}
 .transit .links{margin-top:clamp(26px,3vw,38px)}
 @media(max-width:720px){.works{grid-template-columns:1fr}}
+.ceo{display:grid;gap:2px;margin-top:clamp(18px,2vw,28px);padding-top:16px;border-top:1px solid var(--rule-dark);font-size:16px;color:var(--on-dark)}
+.ceo span{font-size:14px;color:#9aa0a8}
