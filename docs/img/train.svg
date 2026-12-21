@@ -4,14 +4,14 @@ g,rect,path,circle{fill:#1e2023}.w{fill:#fff}
 .mv{animation:mv 16s linear infinite}
 .v{opacity:0;animation:16s linear infinite}
 .train{animation-name:a1}.truck{animation-name:a2}.plane{animation-name:a3}.ship{animation-name:a4}
-@keyframes mv{from{transform:translateX(0)}to{transform:translateX(712px)}}
+@keyframes mv{from{transform:translateX(0)}to{transform:translateX(780px)}}
 @keyframes a1{0%,24%{opacity:1}26%,100%{opacity:0}}
 @keyframes a2{0%,24%{opacity:0}26%,49%{opacity:1}51%,100%{opacity:0}}
 @keyframes a3{0%,49%{opacity:0}51%,74%{opacity:1}76%,100%{opacity:0}}
 @keyframes a4{0%,74%{opacity:0}76%,100%{opacity:1}}
 @media (prefers-reduced-motion:reduce){.mv,.v{animation:none}.mv{transform:translateX(380px)}.truck{opacity:1}}
 </style>
-<rect x="0" y="16.6" width="671" height="1.2"/>
+<rect x="-20" y="16.6" width="1000" height="1.2"/>
 <g class="mv">
 <g class="v train" transform="translate(-66 0.7)"><rect x="0" y="6" width="26" height="7" rx="1.5"/><rect x="1" y="12" width="25" height="1.5"/><circle cx="4" cy="14.6" r="1.6"/><circle cx="9" cy="14.6" r="1.6"/><circle cx="17" cy="14.6" r="1.6"/><circle cx="22" cy="14.6" r="1.6"/><path d="M28.5 13.5V2.5H37.5V6H59V12.3H61.5L66 15.6H60.5V13.5Z"/><rect class="w" x="30.5" y="4" width="5" height="3.2"/><rect x="52" y="3" width="3.2" height="3.5"/><rect x="43.5" y="4.6" width="4.5" height="2" rx="1"/><circle cx="33.5" cy="14.3" r="2.2"/><circle cx="40" cy="14.3" r="2.2"/><circle cx="46.5" cy="14.3" r="2.2"/><circle cx="54" cy="14.8" r="1.6"/><circle class="w" cx="33.5" cy="14.3" r=".7"/><circle class="w" cx="40" cy="14.3" r=".7"/><circle class="w" cx="46.5" cy="14.3" r=".7"/></g>
 <g class="v truck" transform="translate(-47.5 0)"><rect x="0" y="2" width="33.5" height="11.5"/><path d="M35 14V5H43.5L47.5 9.2V14Z"/><path class="w" d="M42.6 6.2H43.4L46.3 9.2H42.6Z"/><rect x="0" y="13" width="47.5" height="1.3"/><circle cx="5" cy="15.2" r="1.9"/><circle cx="9.5" cy="15.2" r="1.9"/><circle cx="27" cy="15.2" r="1.9"/><circle cx="42" cy="15.2" r="1.9"/><circle class="w" cx="5" cy="15.2" r=".6"/><circle class="w" cx="9.5" cy="15.2" r=".6"/><circle class="w" cx="27" cy="15.2" r=".6"/><circle class="w" cx="42" cy="15.2" r=".6"/></g>
