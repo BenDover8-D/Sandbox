@@ -412,3 +412,5 @@ footer .legal{margin-top:18px;font-size:15px;line-height:1.5}
 @keyframes run{to{transform:translateX(-100%)}}
 @media(prefers-reduced-motion:reduce){.ticker{justify-content:center;mask-image:none}.run{flex-wrap:wrap;justify-content:center;padding:0}.run[aria-hidden]{display:none}}
 @media(max-width:640px){.run img{height:28px}.run li:nth-child(2) img{height:32px}.run span{font-size:36px}.run{animation-duration:18s}}
+/* Фирменный узор из шестиугольников (брендбук PTC-ТРАНС) в тёмных блоках и подвале */
+.dark,footer{background-image:url(img/pattern.svg);background-size:186px 108px;background-repeat:repeat}
