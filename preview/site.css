@@ -244,6 +244,7 @@ figcaption{margin-top:10px;font-size:14px;line-height:1.4;color:var(--on-dark)}
 
 /* О компании */
 .years{margin-top:clamp(24px,3vw,42px)}
+.story{max-width:62ch;margin-top:14px}
 .years li{display:grid;grid-template-columns:clamp(92px,13vw,190px) minmax(0,1fr);gap:20px;align-items:baseline;padding-block:18px;border-top:1px solid var(--rule)}
 .years li:last-child{border-bottom:1px solid var(--rule)}
 .years b{font:800 clamp(42px,4.6vw,64px)/.9 var(--display)}
