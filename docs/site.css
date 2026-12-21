@@ -399,3 +399,8 @@ footer .legal{margin-top:18px;font-size:15px;line-height:1.5}
 .brands li{display:flex;align-items:center;justify-content:center;min-height:clamp(96px,10vw,140px);padding:12px;border-right:1px solid var(--rule);border-bottom:1px solid var(--rule);font:800 clamp(26px,2.8vw,40px)/1 var(--display);text-align:center;letter-spacing:.02em}
 @media(max-width:640px){.brands{grid-template-columns:1fr 1fr}.brands li{min-height:84px;font-size:26px}}
 @media(min-width:900px){.parts.four{grid-template-columns:repeat(2,minmax(0,1fr));max-width:980px}}
+.team{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr));gap:24px clamp(28px,4vw,60px);margin-top:clamp(22px,2.6vw,36px)}
+.team li{display:grid;align-content:start;gap:6px;padding-top:16px;border-top:1px solid var(--rule)}
+.team span{font-size:14px;color:var(--steel)}
+.team b{font:800 clamp(26px,2.6vw,34px)/1.05 var(--display)}
+.team a{font-size:17px}
