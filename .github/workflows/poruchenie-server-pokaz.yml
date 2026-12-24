@@ -1,7 +1,7 @@
 name: Программа на сервер, показ на вымышленных документах
 on:
   push:
-    paths: ['.github/workflows/poruchenie-server-pokaz.yml']
+    paths: ['.github/workflows/poruchenie-server-pokaz.yml', 'poruchenie-server/tools/pokaz.py']
 permissions:
   contents: write
 jobs:

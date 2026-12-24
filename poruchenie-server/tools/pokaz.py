@@ -18,8 +18,8 @@ app = subprocess.Popen([sys.executable, os.path.join(ROOT, 'app', 'main.py')], s
 url = app.stdout.readline().strip()
 try:
     with sync_playwright() as p:
-        browser = p.chromium.launch(channel=os.environ.get('CHANNEL') or None)
-        page = browser.new_page(viewport={'width': 1120, 'height': 860}, device_scale_factor=2, accept_downloads=True)
+        browser = p.chromium.launch(channel=os.environ.get('CHANNEL') or None, executable_path=os.environ.get('CHROME') or None)
+        page = browser.new_page(viewport={'width': 1120, 'height': 860}, device_scale_factor=2, accept_downloads=True, bypass_csp=True)
         page.goto(url)
         page.wait_for_function('S.version')
         if page.is_visible('#modelCard'):
@@ -29,8 +29,7 @@ try:
         page.wait_for_function(f'S.docs.length == {len([n for n in os.listdir(src) if n != "otvet.json"])} && !busy', timeout=300_000)
         page.fill('#company', company)
         page.click('#fill')
-        page.wait_for_function("S.job && S.job.stage == 'ИИ заполняет поля' && S.job.part > 0.3", timeout=1_800_000)
-        page.wait_for_timeout(1200)
+        page.wait_for_function("S.result || S.error || S.job && S.job.stage == 'ИИ заполняет поля' && S.job.part > 0.3", timeout=1_800_000)
         page.screenshot(path=f'{out}/1-ii-rabotaet.png')
         page.wait_for_function('S.result || S.error', timeout=1_800_000)
         state = page.evaluate('S')
@@ -41,9 +40,10 @@ try:
         with page.expect_download() as d:
             page.click('#xlsx')
         d.value.save_as(f'{out}/Poruchenie.xlsx')
-        browser.close()
+        page.click('#quit')
+        app.wait(30)
 finally:
-    app.terminate()
+    app.kill()
 with open(f'{out}/otvet-ii.json', 'w', encoding='utf-8') as f:
     json.dump({'model': state['model'], **state['result']}, f, ensure_ascii=False, indent=1)
 if want:
