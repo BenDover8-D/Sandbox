@@ -51,6 +51,9 @@ jobs:
       - run: python poruchenie-server/tools/priemka.py --quit
       - run: python poruchenie-server/tools/priemka.py
         if: matrix.model == '4b'
+      - name: Запуск планировщиком, когда в Windows никто не вошёл
+        run: python poruchenie-server/tools/priemka.py --quit --planirovshchik
+        if: matrix.model == '4b'
       - run: Get-Content "$env:LOCALAPPDATA\Poruchenie\ii.log" -Tail 60
         if: failure()
       - name: Удаление

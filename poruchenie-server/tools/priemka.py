@@ -23,6 +23,7 @@ else:
     DATA = os.path.join(os.environ['LOCALAPPDATA'], 'Poruchenie')
     PROGRAM, AI = 'pythonw.exe', 'llama-server.exe'
 RUN = os.path.join(DATA, 'zapushcheno.json')
+TASK = '--planirovshchik' in sys.argv
 
 
 def launch():
@@ -32,6 +33,15 @@ def launch():
         subprocess.Popen([APP + r'\python\pythonw.exe', APP + r'\app\main.py', '--no-browser'], cwd=APP)
 
 
+def planned():
+    """Запуск планировщиком Windows без входа пользователя, как после перезагрузки сервера: сеанс 0, экрана нет, переменных сборочной машины тоже."""
+    subprocess.run(['powershell', '-NoProfile', '-c', f"""$ErrorActionPreference = 'Stop'
+$a = New-ScheduledTaskAction -Execute '{APP}\\python\\pythonw.exe' -Argument '"{APP}\\app\\main.py" --no-browser' -WorkingDirectory '{APP}'
+$p = New-ScheduledTaskPrincipal -UserId $env:USERNAME -LogonType S4U
+Register-ScheduledTask Poruchenie -Action $a -Principal $p -Settings (New-ScheduledTaskSettingsSet -ExecutionTimeLimit 0) -Force | Out-Null
+Start-ScheduledTask Poruchenie"""], check=True)
+
+
 def running(name):
     if MAC:
         return len(subprocess.run(['pgrep', '-f', name], capture_output=True).stdout.split())
@@ -39,19 +49,23 @@ def running(name):
     return out.count(name.encode())
 
 
-t = time.time()
+t, start = time.time(), planned if TASK else launch
 if os.path.exists(RUN):  # осталось от аварийного закрытия
     old = open(RUN).read()
-    launch()
+    start()
     while open(RUN).read() == old:
         assert time.time() - t < 60, 'программа не запустилась после аварийного закрытия'
         time.sleep(0.2)
 else:
-    launch()
+    start()
 while not os.path.exists(RUN):
     assert time.time() - t < 60, 'программа не запустилась'
     time.sleep(0.2)
 print(f'программа открылась за {time.time() - t:.1f} с')
+if TASK:
+    session = subprocess.run(['powershell', '-NoProfile', '-c', '(Get-Process pythonw).SessionId'], capture_output=True, text=True).stdout.split()
+    print('запустил планировщик, сеанс', session)
+    assert session == ['0']
 url = urllib.parse.urlsplit(json.load(open(RUN))['url'])
 cookie = f'k{url.port}={urllib.parse.parse_qs(url.query)["k"][0]}'
 
@@ -151,7 +165,11 @@ def dialog():
     u.PostMessageW(ctypes.c_void_p(window), 0x111, 1, 0)
 
 
-if MAC or os.environ.get('CONTAINER'):
+if TASK:  # окно открылось бы там, где его никто не видит
+    status, body = call('POST', '/api/list/choose')
+    print('окно выбора файла без экрана:', json.loads(body)['error'])
+    assert status == 409
+if MAC or TASK or os.environ.get('CONTAINER'):
     assert call('POST', '/api/list/path', {'path': LIST})[0] == 200
 else:
     t = threading.Thread(target=dialog)
