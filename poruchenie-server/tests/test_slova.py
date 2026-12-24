@@ -52,7 +52,7 @@ LOADS = [('5 контейнеров 20 футов, в каждом 18 биг-б�
     ('Вес брутто контейнера с грузом до 30 480 кг', {}, {}),
     ('6 контейнеров, в каждом по 20 паллет, вес груза 24 т', {'places': 20, 'cargo_kg': 24000}, {}),
     ('Ставка 251 500 рублей за контейнер, в ставку входит вес до 28 т', {}, {}),
-    ('Нетто: 25.8 MT / cntr, Gross: 26.2 MT / cntr, 16 bundles/cntr', {'net_kg': 25800, 'gross_kg': 26200}, {})]
+    ('Нетто: 25.8 MT / cntr, Gross: 26.2 MT / cntr, 16 bundles/cntr', {'net_kg': 25800, 'gross_kg': 26200, 'places': 16}, {})]
 
 
 @pytest.mark.parametrize('text,box,piece', LOADS)
@@ -121,7 +121,8 @@ PACKAGES = [('Всего 96 мест', 96), ('Количество мест: 1 2
 
 @pytest.mark.parametrize('find,text,number', [(uliki.boxes, *x) for x in BOXES] + [(uliki.packages, *x) for x in PACKAGES])
 def test_how_many(find, text, number):
-    assert (find(file(text)) or (None,))[0] == number
+    found = find(file(text))
+    assert (next(iter(found)) if len(found) == 1 else None if find is uliki.packages else found[0]) == number if found else number is None
 
 
 OUR = 'ООО «Наша Логистика Тест»'

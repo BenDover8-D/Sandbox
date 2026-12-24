@@ -3,7 +3,7 @@ import re
 from datetime import date
 
 from fields import COUNTRY, DATES, DIGITS, FIELDS, NAMES, NUMBERS
-from strany import COUNTRIES, LETTERS, TITLES, country, low, named
+from strany import COUNTRIES, LETTERS, RUB, TITLES, country, low, named
 
 MONTHS = ['январ', 'феврал', 'март', 'апрел', 'ма', 'июн', 'июл', 'август', 'сентябр', 'октябр', 'ноябр', 'декабр']
 # слова, рядом с которыми число действительно означает это поле
@@ -45,14 +45,14 @@ def numbers_in(text):
         for part in re.split(r'[ \u00a0\u202f]', m[0]):  # «5 100 000»: 5 мест и 100 000 кг
             if part.isdigit():
                 found.add(float(part))
-    for m in re.finditer(r'(?<![\d.,])[1-9]\d{0,2}(?:,\d{3})+(?![\d,])', text):  # «14,880 KGS» по-английски это 14 880
-        found.add(float(m[0].replace(',', '')))
+    for m in re.finditer(r'(?<![\d.,/-])[1-9]\d{0,2}(?:,\d{3})+(?![\d,])|(?<![\d.,/-])[1-9]\d{0,2}(?:\.\d{3})+(?![\d.])', text):  # «14,880 KGS» по-английски это 14 880, бывает и «14.880 кг»
+        found.add(float(re.sub('[.,]', '', m[0])))
     return found
 
 
 def number_in(n, text):
     """Есть ли число в строке, в том числе в тоннах или тысячах рублей: 26 500 как «26,5 т»."""
-    return float(n) in numbers_in(text) or n >= 1000 and n / 1000 in numbers_in(text) and bool(re.search(r'(?<![а-яa-z])(т|тн|тонн\w*|тыс\w*|mt|tons?|tonnes?)(?![а-яa-z])', text, re.I))
+    return float(n) in numbers_in(text) or n >= 1000 and n / 1000 in numbers_in(text) and bool(re.search(r'(?<![а-яa-z])(т|t|тн|тонн\w*|тыс\w*|mt|tons?|tonnes?)(?![а-яa-z])', text, re.I))
 
 
 def date_in(d, text):
@@ -123,7 +123,7 @@ def locate(key, value, docs):
                 if ok and not re.search(NEAR[key], line, re.I):
                     weak, ok = weak or (n, line, False), False
             elif key in DIGITS:
-                ok = value in re.sub(r'(?<=\d)[ \u00a0](?=\d)', '', line)
+                ok = value in re.sub(r'(?<=\d)[ \u00a0](?=\d)', '', line) or key in ('tnved', 'gng') and value in re.sub(r'(?<=\d)[ \u00a0.](?=\d)', '', line)  # «8429.51.99»
             else:
                 ok = squash(value) in squash(line)
             if ok:
@@ -272,7 +272,7 @@ def other_rates(value, docs):
     mine, found = to_number(value) if value else None, []
     for name, text in docs:
         for line in text.split('\n'):
-            if not re.search(r'ставк|стоимост', line, re.I) or not re.search(r'руб|₽', line, re.I):
+            if not re.search(r'ставк|стоимост', line, re.I) or not re.search(RUB, low(line)):
                 continue
             for x in re.findall(r'\d{1,3}(?:[ \u00a0]\d{3})+(?!\d)|(?<![\d./-])\d{4,7}(?![\d./-])', line):
                 n = to_number(x)

@@ -6,8 +6,8 @@ from datetime import timedelta
 
 import sroki
 import uliki
-from check import date_in, misread, squash, to_date, to_number
-from strany import COUNTRIES, country, low
+from check import date_in, misread, normal, numbers_in, squash, to_date, to_number
+from strany import COUNTRIES, RUB, country, low
 from uliki import amount, human
 
 THOUGHT = 'thought'
@@ -60,7 +60,7 @@ def complete(found, docs, numbers):
     _places(found, value, sure)
     _money(found, docs, value, number, sure)
     line = low(found['rate']['line'])
-    if value('rate') and (m := re.search(r'\busd\b|\$|доллар\w*|\bcny\b|\brmb\b|юан\w*|\beur\b|€|\bевро\b|тенге|\bkzt\b', line)) and not re.search('руб|₽', line):
+    if value('rate') and (m := re.search(r'\busd\b|\$|доллар\w*|\bcny\b|\brmb\b|юан\w*|\beur\b|€|\bевро\b|тенге|\bkzt\b', line)) and not re.search(RUB, line):
         found['rate'].update(status='check', note=f'в документе ставка не в рублях, а «{m[0]}»: пересчитайте')
     _dates(found, docs, value, day, sure)
 
@@ -99,6 +99,8 @@ def _codes(found, docs, value, sure, literal):
     """Коды груза: ИИ путает ТН ВЭД, ГНГ и ЕТСНГ, а в документах они подписаны"""
     signed, names = uliki.codes(docs), {'tnved': 'ТН ВЭД', 'gng': 'ГНГ', 'etsng': 'ЕТСНГ'}
     for key in ('tnved', 'gng'):
+        if len(signed[key]) > 1:  # «код правильный 6303921000, прошлый не берите»
+            signed[key] = next((x for n in sroki.corrections(docs) if len(x := uliki.codes([n])[key]) == 1), signed[key])
         other = next((names[k] for k in signed if k != key and value(key) in signed[k] and value(key) not in signed[key]), None)
         if len(signed[key]) == 1 and value(key) not in signed[key]:
             code, place = next(iter(signed[key].items()))
@@ -112,6 +114,7 @@ def _codes(found, docs, value, sure, literal):
 def _sides(found, docs, value, sure, literal):
     """Реквизиты сторон, номер договора и реестра: целиком и дословно, как в документе. ИИ их часто сокращает."""
     for key, (text, *place) in uliki.labels(docs).items():
+        text = normal(key, text) or text  # «Страна происхождения: КНР»
         if not value(key):
             literal(key, text, place)
         elif not sure(key) and squash(text) != squash(value(key)) and key != 'cargo':
@@ -130,7 +133,7 @@ def _sides(found, docs, value, sure, literal):
         head, rest = (full[0][:cut.start()], full[0][cut.end():].strip(' :,')) if cut else (full[0], '')
         if value(name) and squash(head) != squash(value(name)) and (squash(value(name)) in squash(head) or rest and squash(value(name)) in squash(full[0])):
             literal(name, head, full[1:])
-        if rest and not value(address):
+        if rest and (not value(address) or found[address]['status'] == 'check' and not found[address]['file']):  # ИИ перевёл адрес, а надо списать
             literal(address, rest, full[1:])
     ours = [t for _, t in docs if value('forwarder_name') and squash(re.sub(rf'^{uliki.FORM}\\b', '', value('forwarder_name'))) in squash(t)]
     for key, rx in (('forwarder_inn', r'ИНН\W{0,3}(\d{12}|\d{10})\b'), ('sender_inn', r'ИНН\W{0,3}(\d{12}|\d{10})\b')):
@@ -141,6 +144,18 @@ def _sides(found, docs, value, sure, literal):
         hits = {m[1]: (n, line) for n, t in docs if t in ours for line in t.split('\n') for m in re.finditer(rx, line)}
         if (not value(key) or not sure(key)) and len(hits) == 1:
             literal(key, *next(iter(hits.items())))
+
+
+def counted(n, docs, count):
+    """Получается ли вес из чисел документа: одно на другое, одно на число контейнеров или сумма весов контейнеров, стоящих подряд."""
+    text = '\n'.join(t for _, t in docs)
+    known = {x for y in numbers_in(text) | {count or 1} for x in (y, y * 1000 if y < 100 else y)}
+    if n in known or any(b > 1 and b == int(b) and n / b in known for b in known if b <= 5000):
+        return True
+    row = [amount(m[0]) for m in re.finditer(uliki.NUMBER, text)]
+    row = [x * 1000 if x < 40 and x != int(x) else x for x in row]
+    row = [x for x in row if 300 <= x <= 40000]
+    return any(abs(sum(row[i::step][:count]) - n) < 1 for step in range(1, 6) for i in range(len(row))) if count and count > 1 else False
 
 
 def _cargo(found, docs, numbers, value, number, sure, literal):
@@ -157,7 +172,7 @@ def _cargo(found, docs, numbers, value, number, sure, literal):
             found[key].update(status='check', note=f'в документе {human(now)}, а {why} получается {human(n)}: сверьте')
 
     news = sroki.corrections(docs)
-    many, (one, piece), late = uliki.tables(docs), uliki.loads(docs), uliki.loads(news)  # сказанное в поправке важнее заявки, новые поправки впереди
+    many, (one, piece, batch), late = uliki.tables(docs), uliki.weights(docs), uliki.loads(news)  # сказанное в поправке важнее заявки, новые поправки впереди
     one, piece = one | late[0], piece | late[1]
     boxed = [t for t in many if t['boxes']]
     if numbers and number('containers') != len(numbers) and not sure('containers'):
@@ -166,6 +181,8 @@ def _cargo(found, docs, numbers, value, number, sure, literal):
         found['containers'].update(status='ok', note='столько же номеров контейнеров в документах')
     elif not numbers and (said := next((n for x in news if (n := uliki.boxes([x]))), None) or not sure('containers') and uliki.boxes(docs)):
         literal('containers', said[0], said[1:])
+    elif not numbers and not value('containers') and (said := uliki.single(docs)):
+        put(found, 'containers', 1, 'назван один контейнер, о других в документах не сказано: сверьте', 'check', said)
     count = number('containers')
 
     said = uliki.empty(docs)
@@ -185,6 +202,8 @@ def _cargo(found, docs, numbers, value, number, sure, literal):
             put(found, 'tare_kg', each, f'одинаковая во всех строках файла {t["file"]}', place=(t['file'], t['line']))
     elif 'tare_kg' in one and not sure('tare_kg') and number('tare_kg') != one['tare_kg'][0]:
         literal('tare_kg', one['tare_kg'][0], one['tare_kg'][1:])
+    elif value('empty') == 'Да' and not value('tare_kg') and (own := next((one[k] for k in ('cargo_kg', 'gross_kg', 'net_kg') if k in one and 1500 <= one[k][0] <= 8000), None)):  # «порожние контейнеры, вес каждого 3 940 кг»
+        put(found, 'tare_kg', own[0], 'вес одного порожнего контейнера', place=own[1:])
     if (tare := number('tare_kg')) and not 1500 <= tare <= 8000:  # пустой контейнер весит от двух до пяти тонн, другое число ИИ взял из чужого столбца
         if 1.5 <= tare <= 8:
             found['tare_kg']['value'] = str(amount(str(round(tare * 1000, 3))))
@@ -202,8 +221,12 @@ def _cargo(found, docs, numbers, value, number, sure, literal):
                 else:
                     settle(key, tare * count, f'порожние контейнеры, вес это их тара: {human(tare)} кг × {human(count)}', ('', ''), {tare})
         return
-    if (whole := uliki.packages(docs)) and 'places' not in one and (not sure('places') or number('places') == count != whole[0]):
-        literal('places', whole[0], whole[1:])
+    if (whole := uliki.packages(docs)) and 'places' not in one and (not sure('places') or number('places') == count):
+        n, *place = whole.get(number('places')) or next(iter(whole.values()))
+        if len(whole) == 1:
+            literal('places', n, place)
+        elif number('places') not in whole:
+            put(found, 'places', n, f'в документах названо и {", и ".join(human(x) for x in list(whole)[:3])} мест: сверьте', 'check', place)
     traps = {x for x in (tare, tare and count and tare * count) if x}  # вес тары вместо веса груза: частая ошибка и людей, и ИИ
     for key, unit in (('places', ''), ('net_kg', ' кг'), ('gross_kg', ' кг')):
         ways, named = [], lambda x: x[key][1:]
@@ -221,6 +244,27 @@ def _cargo(found, docs, numbers, value, number, sure, literal):
             ways.append((one['cargo_kg'][0] * count, f'{human(one["cargo_kg"][0])} кг в одном контейнере × {human(count)}, нетто это или брутто, не сказано', one['cargo_kg'][1:]))
         wrong = {*(traps if key != 'places' else {count}), *(t['same'].get(key) for t in many if len(t['rows']) > 1), *([one[key][0]] if key in one and (count or 0) > 1 else []),
                  *([piece[key][0], piece[key][0] * (count or 1)] if key in piece else []), *([one['with_box'][0], one['with_box'][0] * (count or 1)] if 'with_box' in one else [])}
+        if key != 'places' and not ways and count and (total := batch.get('row', {}).get((key, count))):
+            ways.append((total[0], f'сумма весов {human(count)} контейнеров', total[1:3]))
+        if key == 'gross_kg' and count and tare and not ways and len(only := list(batch.get('with_box', {}).values())) == 1:
+            ways.append((only[0][0] - tare * count, f'{human(only[0][0])} кг с контейнерами минус тара {human(tare)} кг × {human(count)}', only[0][1:3]))
+        told = list(batch.get(key, {}).values())
+        heavy = list(batch.get('gross_kg', {}))
+        if key == 'net_kg' and not ways and not told and len(heavy) == 1 and 'net_kg' not in one and len(only := [x for n, x in batch.get('cargo_kg', {}).items() if 0.8 * heavy[0] < n < heavy[0]]) == 1 and not sure(key):  # «рис 130 тонн, вес брутто 130,6 т»
+            put(found, key, only[0][0], 'вес груза без слова «нетто», а брутто названо отдельно', place=only[0][1:3])
+            continue
+        if key != 'places' and not ways and not value(key) and not {'net_kg', 'gross_kg'} & {*one, *batch, *(piece if key == 'gross_kg' else {k for k in piece if k == 'gross_kg'})} and len(only := list(batch.get('cargo_kg', {}).values())) == 1:
+            put(found, key, only[0][0], 'вес груза, а нетто это или брутто, не сказано', place=only[0][1:3])
+            continue
+        firm = [x for x in told if x[3]] or (told if not ways else [])  # «общий вес нетто 77 400 кг» или просто «нетто 77 400 кг»
+        if key not in late[0] and key not in late[1] and len(firm) == 1 and (not sure(key) or number(key) in wrong or number(key) * (count or 1) == firm[0][0]):
+            n, *place, strong = firm[0]
+            if strong or (count or 1) == 1 or n > 30500 or number(key) == n:
+                literal(key, n, place)
+                continue
+            if not value(key):
+                put(found, key, n, 'не сказано, вся это партия или один контейнер', 'check', place)
+                continue
         if key in late[0] or key in late[1]:  # прежнее число из заявки уже не действует
             wrong.add(number(key))
         elif ways:
@@ -229,6 +273,9 @@ def _cargo(found, docs, numbers, value, number, sure, literal):
             settle(key, *ways[0], wrong)
         elif key != 'places' and number(key) in wrong:
             found[key].update(status='check', note='похоже на вес самих контейнеров, а нужен вес груза')
+    for key in ('net_kg', 'gross_kg'):
+        if value(key) and found[key]['status'] == 'check' and not found[key]['file'] and not counted(number(key), docs, count):
+            put(found, key, '', f'ИИ назвал «{value(key)}», но в документах этого нет и расчётом не получается', 'missing')
     each, whole = piece.get('net_kg', (0,))[0], number('net_kg')
     if each and whole and not sure('places') and found['places']['status'] != THOUGHT and whole % each == 0 and whole / each > (count or 0):
         put(found, 'places', amount(str(whole / each)), f'{human(whole)} кг / {human(each)} кг одно место', place=piece['net_kg'][1:])
@@ -272,13 +319,18 @@ def _money(found, docs, value, number, sure):
             put(found, 'route', ' - '.join(better[0][0]), 'по станции назначения в заявке' if finish else f'получатель в другой стране: {abroad}', THOUGHT, better[0][1:])
             now = better[0][0]
     got = rate(found, docs)
-    fits = [w for w in ways if (not now or len(w[0]) >= len(now) + sure('route') and same(w[0][0], now[0]) and same(w[0][-1], now[-1]))]
-    if not fits and not sure('route'):  # ИИ назвал город вместо станции
-        fits = [w for w in ways if same(w[0][-1], now[-1]) or same(w[0][0], now[0])]
+    asked = [w for w in ways if not finish or meets(w[0], finish, -1)]  # в тарифе бывает другая станция назначения, а начало пути бывает морским
+    fits = [w for w in (asked if not now else ways) if (not now or len(w[0]) >= len(now) + sure('route') and same(w[0][0], now[0]) and same(w[0][-1], now[-1]))]
+    if not fits and now and not sure('route'):  # ИИ назвал город вместо станции
+        fits = [w for w in asked if same(w[0][-1], now[-1]) or same(w[0][0], now[0])]
     if got and len({squash(''.join(w[0])) for w in fits}) > 1:
         fits = [w for w in fits if squash(''.join(w[0])) in squash(got[0]['about'])] or fits
     if (not now or len(now) == 2 or not sure('route')) and len({squash(''.join(w[0])) for w in fits}) == 1:
         put(found, 'route', ' - '.join(fits[0][0]), '', 'ok', fits[0][1:])
+    elif not now and len(start) == len(finish) == 1:
+        put(found, 'route', f'{uliki.station(start[0])} - {uliki.station(finish[0])}', 'по станциям в заявке')
+    elif len(now) > 1 and ' - '.join(clean := [uliki.station(x) or x for x in now]) != value('route'):  # «ст. Ворсино (184408) – ст. Чэнду»
+        found['route']['value'] = ' - '.join(clean)
     if not got:
         alive = [r for r in uliki.rates(docs) if r['sum'] == number('rate')]
         if alive and all(r['dead'] for r in alive):
@@ -308,9 +360,10 @@ def _money(found, docs, value, number, sure):
 def _dates(found, docs, value, day, sure):
     """Готовность и доставка"""
     news = sroki.corrections(docs)  # сказанное в поправке важнее заявки
+    asks = [(n, t) for n, t in docs if not uliki.deal(t)]  # а сказанное в заявке важнее сроков действия тарифа
     days = sroki.transit(news) or sroki.transit(docs)
     for a, b, words in (('ready_from', 'ready_to', sroki.READY), ('delivery_from', 'delivery_to', sroki.ARRIVE)):
-        said = [sroki.periods(x, words) for x in (*([n] for n in news), docs)]
+        said = [sroki.periods(x, words) for x in (*([n] for n in news), asks, docs)]
         if spans := next((x for x in said if len({s[:2] for s in x}) == 1), ()):
             first, last, file, line, guessed = spans[0]
             on_line = lambda k: day(k) and date_in(day(k), line) and date_in(day(k), sroki.latest(sroki.plain(line)))  # но не «вместо 22-го»

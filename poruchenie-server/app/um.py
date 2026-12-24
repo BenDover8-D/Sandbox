@@ -56,6 +56,46 @@ znachenie: само значение. Для чисел можно записа�
 {fields}'''
 
 
+def doubts(found, docs):
+    """Каждое значение само по себе возможно, а вместе они не вяжутся: опытный сотрудник такое перечитывает. ИИ смотрит на эти поля ещё раз,
+    и если он подтвердил значение, пометка снимается. docs: уже собранные uliki.joined"""
+    v = {k: f['value'] for k, f in found.items()}
+    n = {k: check.to_number(v[k]) if v[k] else None for k in ('places', 'net_kg', 'gross_kg', 'containers')}
+    d = {k: check.to_date(v[k]) if v[k] else None for k in ('ready_from', 'ready_to', 'delivery_from', 'delivery_to')}
+
+    def doubt(why, *keys):
+        for k in keys:
+            if v[k] and found[k]['status'] != 'check':
+                found[k].update(was=(found[k]['status'], found[k]['note']), status='check', note=why)
+
+    count, loaded = n['containers'] or 0, v['empty'] != 'Да'
+    batch = uliki.weights(docs)[2] if count > 1 and loaded else {}
+    for k in ('net_kg', 'gross_kg'):
+        said = n[k] and (batch.get(k, {}).get(n[k]) or batch.get('cargo_kg', {}).get(n[k]))
+        if said and not said[3] and 3000 <= n[k] <= 31000 and '×' not in found[k]['note'] and 'сумма' not in found[k]['note']:
+            doubt(f'контейнеров {count}, а сказано ли это про всю партию или про один контейнер, неясно', k)
+        if loaded and count and (n[k] or 0) / count > 32500:
+            doubt(f'на один контейнер выходит {vyvod.human(round(n[k] / count))} кг, столько в него не грузят', k)
+    if n['net_kg'] and n['gross_kg'] and n['net_kg'] > n['gross_kg']:
+        doubt('вес нетто получился больше веса брутто', 'net_kg', 'gross_kg')
+    if count > 1 and loaded and n['places'] == count and found['places']['status'] != 'ok':
+        doubt('мест столько же, сколько контейнеров: похоже, это число контейнеров', 'places')
+    for a, b, why in (('ready_from', 'ready_to', 'первый день готовности позже последнего'), ('delivery_from', 'delivery_to', 'первый день доставки позже последнего'),
+                      ('ready_from', 'delivery_to', 'груз доставят раньше, чем он готов')):
+        if d[a] and d[b] and d[a] > d[b]:
+            doubt(why, a, b)
+    if d['ready_from'] and d['delivery_to'] and (d['delivery_to'] - d['ready_from']).days > 150:
+        doubt('от готовности груза до доставки больше пяти месяцев', 'ready_from', 'ready_to', 'delivery_from', 'delivery_to')
+    core = {k: pamyat.core(v[k].split(',')[0]) for k in ('sender_name', 'receiver_name', 'forwarder_name')}
+    if core['sender_name'] and core['sender_name'] == core['receiver_name']:
+        doubt('отправитель и получатель одинаковые', 'sender_name', 'receiver_name')
+    for k in ('sender_name', 'receiver_name'):
+        if core[k] and core[k] == core['forwarder_name'] and not re.search('отправител|получател|shipper|consign', low(found[k]['line'])):
+            doubt('это экспедитор, которому пишется поручение', k)
+    if len(vyvod.stations(v['route'])) == 1:
+        doubt('названа одна станция, а нужен путь от отправления до назначения', 'route')
+
+
 def questions(found, docs):
     """О чём спросить второй раз: {поле: в чём сомнение}"""
     text, out = low(' '.join(t for _, t in docs)), {}
@@ -134,6 +174,8 @@ def merge(found, answer, docs):
         raw, why = str(x.get('znachenie') or '').strip(), ' '.join(str(x.get('osnovanie') or '').split())[:200]
         computed = raw and k in NUMBERS and _count(raw, known)
         value = check.normal(k, computed or raw) if raw else None
+        if value and 'was' in found[k] and check.squash(value) == check.squash(found[k]['value']):  # ИИ перечитал и подтвердил
+            found[k]['status'], found[k]['note'] = found[k].pop('was')
         if not value or check.squash(value) in ('', 'нет', 'пусто', 'неуказано', check.squash(found[k]['value'])):
             continue
         place = check.locate(k, value, docs)
@@ -178,6 +220,9 @@ def parties(found, docs, company):
                 found[k] = {'value': '', 'status': 'missing', 'file': '', 'line': '', 'note': ''}
             vyvod.put(found, 'forwarder_name', re.split(r',\s*(?:ИНН|БИН|КПП|УНП|ОГРН|адрес|\d{6})', full[0])[0], '', 'ok', full[1:])
             vyvod.put(found, 'forwarder_details', full[0], '', 'ok', full[1:])
+    for k in ('number', 'date'):
+        if found[k]['value'] and any(n == found[k]['file'] and pachka.to_us(t, ours) for n, t in whole):
+            found[k] = {'value': '', 'status': 'missing', 'file': '', 'line': '', 'note': f'в документах есть поручение № {found[k]["value"]}, но его прислал нам заказчик' if k == 'number' else ''}
     said = f and next(((n, x) for n, t in f['docs'] if pachka.PARTIES.search(low(t)) and (x := uliki.contract(t))), None)
     if said and (check.squash(said[1][1]) not in check.squash(found['contract']['value']) or not re.search(r'\bот\b.*\d{4}', found['contract']['value'])):
         vyvod.put(found, 'contract', said[1][0], '', 'ok', (said[0], said[1][2]))
@@ -203,7 +248,12 @@ def first(answer, docs, past=(), memory=None, samples=(), library=None, company=
 
 
 def last(found, numbers, base, docs, past=(), memory=None, batch=(), company='', note=''):
+    unsure = {k: (f['value'], f['note']) for k, f in found.items() if 'was' in f}  # ИИ перечитал, но сомнение не снял
     vyvod.complete(found, docs, numbers)
+    for k, (value, why) in unsure.items():
+        if found[k]['value'] == value:
+            found[k].update(status='check', note=why)
+        found[k].pop('was', None)
     pamyat.rest(found, base, past, batch=batch)
     if memory:
         memory.correct(found)
@@ -235,6 +285,8 @@ def fill(engine, model, docs, company, progress, cancelled, past=(), memory=None
     docs, past = ours(docs), memory.past() if memory else past
     log['answer'] = answer = engine.extract(model, docs, company, progress, cancelled) if docs else {}
     found, numbers, base = first(answer, docs, past, memory, samples, library, company)
+    if docs:
+        doubts(found, joined(docs))
     if asked := docs and questions(found, joined(docs)):
         listed = '\n'.join(f'- {k}: {NAMES[k]}. ' + (f'Сейчас «{found[k]["value"]}», сомнение: {why}. ' if why else '') + TIPS[k][1] for k, why in asked.items())
         part = {'type': 'object', 'additionalProperties': False, 'required': ['osnovanie', 'znachenie'], 'properties': {'osnovanie': {'type': 'string'}, 'znachenie': {'type': 'string'}}}
@@ -249,6 +301,8 @@ def rules(answer, docs, company='', past=(), second=None):
     """То же по сохранённым ответам ИИ, без самого ИИ."""
     docs = ours(docs)
     found, numbers, base = first(answer, docs, past, company=company)
+    if docs:
+        doubts(found, joined(docs))
     if second:
         asked = questions(found, joined(docs))
         merge(found, {k: x for k, x in second.items() if k in asked}, docs)

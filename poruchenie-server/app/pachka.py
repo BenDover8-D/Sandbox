@@ -277,6 +277,11 @@ def our_role(text, ours):
     return ''
 
 
+def to_us(text, ours):
+    """Поручение или заявка, где экспедитор это мы: «к договору с ООО «Наша»», «Экспедитор: ООО «Наша»»."""
+    return any(len(x) > 3 and x in squash(m[1]) for m in re.finditer(r'(?:\bэкспедитор\w*|\bисполнител\w*|\bперевозчик\w*|\bкому|\bto|\bforwarder|\bс)\b\W{1,6}(?=([^|;\n]{3,90}))', low(text)) for x in ours)
+
+
 def families(contracts, ours):
     """Договор вместе с его приложениями и соглашениями: [{'id', 'title', 'who', 'name', 'docs', 'signs', 'ways', 'ours'}]. title: как назвать его человеку, who и name: с кем он."""
     out, whole = {}, dict(uliki.joined(contracts))

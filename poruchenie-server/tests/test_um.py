@@ -92,15 +92,15 @@ class Ai:
 
 
 def test_second_question():
-    text = 'Письмо от 11.01.2027\nВезём три сорокафутовых, в каждый кладём по 21 тонне. Вывоз с 5 по 10 марта 2027. Отправитель ООО «Комбинат-Тест», получатель Demo Co., Ltd, г. Сиань.'
+    text = 'Письмо от 11.01.2027\nВезём три сорокафутовых, как обычно под завязку: по 21 т. Вывоз с 5 по 10 марта 2027. Отправитель ООО «Комбинат-Тест», получатель Demo Co., Ltd, г. Сиань.'
     say = lambda z, o: {'znachenie': z, 'osnovanie': o}
     ai = Ai({'sender_name': 'ООО «Комбинат-Тест»', 'receiver_name': 'Demo Co., Ltd', 'containers': '3'},
-            {'net_kg': say('3*21000', 'три сорокафутовых по 21 тонне'), 'gross_kg': say('3*22000', 'обычно тяжелее'), 'forwarder_name': say('АО «Выдумка»', 'обычно работаем с ними'),
+            {'net_kg': say('3*21000', 'три сорокафутовых по 21 т'), 'gross_kg': say('3*22000', 'обычно тяжелее'), 'forwarder_name': say('АО «Выдумка»', 'обычно работаем с ними'),
              'delivery_from': say('05.03.2027', 'Вывоз с 5 по 10 марта 2027'), 'cargo': say('Картон', 'похоже на картон')})
     r = um.fill(ai, None, [('письмо.txt', text)], 'ООО «Наша»', lambda *a: None, lambda: False)
     (_, _, first), (_, asked, more) = ai.calls
     assert not first and {'net_kg', 'cargo'} <= set(asked) and 'sender_name' not in asked and '3*21000' in more[1] and json.loads(more[0])['containers'] == '3'
-    assert r['fields']['net_kg'] == {'value': '63000', 'status': 'thought', 'file': '', 'line': '', 'note': 'три сорокафутовых по 21 тонне'}
+    assert r['fields']['net_kg'] == {'value': '63000', 'status': 'thought', 'file': '', 'line': '', 'note': 'три сорокафутовых по 21 т'}
     assert not any(got(r, 'gross_kg', 'delivery_from').values())  # числа 22000 в документах нет, а срок вывоза это не срок доставки
     assert r['fields']['cargo']['status'] == 'check' and 'основания не видно' in r['fields']['cargo']['note']
 
