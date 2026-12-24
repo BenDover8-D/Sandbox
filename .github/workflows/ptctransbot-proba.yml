@@ -22,13 +22,15 @@ jobs:
       - run: npm ci
         env:
           TGCLOUD_TOKEN: ''
-      - name: Связь
+      - name: Фоновые задачи
         run: |
-          npx tgcloud run tasks/proba '{ net: true }'
-      - name: Мощность
-        if: always()
-        run: |
-          for a in '{ cpuMs: 700 }' '{ memMb: 100 }' '{ waits: 1 }' '{ waits: 3 }' '{ waits: 6 }' '{ waits: 12 }'; do
-            { r=$(npx tgcloud run tasks/proba "$a" 2>&1 || echo "не выдержал"); echo "== $a"; echo "$r"; } &
-          done
-          wait
+          # Загружается только файл проверки, обработчики сообщений бота не трогаются.
+          npx tgcloud push tgcloud/tasks/proba2.js --force
+          npx tgcloud run tasks/proba2 '{ step: "start", id: "cpu", cpu: true }'
+          npx tgcloud run tasks/proba2 '{ step: "start", id: "b5", bytes: 5000000 }'
+          npx tgcloud run tasks/proba2 '{ step: "start", id: "b14", bytes: 14000000 }'
+          npx tgcloud run tasks/proba2 '{ step: "start", id: "wait" }'
+          sleep 75
+          for i in cpu b5 b14 wait; do npx tgcloud run tasks/proba2 "{ step: \"read\", id: \"$i\" }"; done
+          npx tgcloud tasks
+          npx tgcloud webhook | grep -vi url
