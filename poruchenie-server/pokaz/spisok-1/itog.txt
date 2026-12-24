@@ -1,17 +1,21 @@
 интернет отключён
-1-dogovor.docx: 73 с
-2-dogovor-ru-en.pdf: 96 с
+1-dogovor.docx: 74 с
+2-dogovor-ru-en.pdf: 98 с
+5-dogovor-ru-cn.pdf: 113 с
 4-dogovor-skan.pdf: 29 с
-строка 1: 1-dogovor.docx, 1-list-soglasovaniya.pdf | {'partner': 'АО «Магистраль-Тест»', 'title': 'Договор транспортной экспедиции', 'number': 'МТ-118/26', 'date': '14.12.2026', 'term': '31.12.2027 с автопролонгацией на год', 'added': '+', 'in_do': '+', 'status': 'согласован', 'sheet': '+'}
-строка 2: 2-dogovor-ru-en.pdf, 2-list-s-zamechaniyami.pdf | {'partner': 'Demo Rail Chongqing Supply Chain Co., Ltd', 'title': 'Договор об организации железнодорожных перевозок', 'number': 'DR/2026-77', 'date': '09.12.2026', 'term': 'до 31.12.2027', 'added': '+', 'in_do': '+', 'status': 'согласован с замечаниями', 'sheet': '+'}
+строка 1: 1-dogovor.docx, 1-list-soglasovaniya.pdf | {'partner': 'АО «Магистраль-Тест»', 'title': 'Договор транспортной экспедиции', 'number': 'МТ-118/26', 'date': '14.12.2026', 'term': '31.12.2027 с автопролонгацией на год', 'founding': 'да', 'sent': '+', 'added': '+', 'in_do': '+', 'status': 'согласован', 'sheet': '+'}
+строка 2: 2-dogovor-ru-en.pdf, 2-list-s-zamechaniyami.pdf | {'partner': 'Demo Rail Chongqing Supply Chain Co., Ltd', 'title': 'Договор об организации железнодорожных перевозок', 'number': 'DR/2026-77', 'date': '09.12.2026', 'term': 'до 31.12.2027', 'founding': 'да', 'sent': '+', 'added': '+', 'in_do': '+', 'status': 'согласован', 'sheet': '+'}
+строка 3: 5-dogovor-ru-cn.pdf, 5-list-soglasovaniya.pdf | {'partner': 'Shenzhen Demo Example Supply Chain Co., Ltd', 'title': 'Договор транспортной экспедиции', 'number': 'SZ/2026-15', 'date': '16.12.2026', 'term': 'до 31.12.2027', 'founding': 'да', 'sent': '+', 'added': '+', 'in_do': '+', 'status': 'согласован', 'sheet': '+'}
   4-dogovor-skan.pdf, partner: ждали «ИП Образцова Мария Тестовна», получили «ИП Образцова М. Т.», отметка ok 
-строка 3: 4-dogovor-skan.pdf | {'partner': 'ИП Образцова М. Т.', 'title': 'Договор оказания складских услуг', 'number': 'б/н', 'date': '20.12.2026', 'term': 'до исполнения обязательств'}
-строка 4: 3-list-ne-soglasovan.pdf | {'partner': 'АО Контейнер-Проба', 'number': 'КП-77/26', 'date': '09.09.2026', 'title': 'Договор', 'added': '+', 'in_do': '+', 'status': 'не согласован', 'notes': 'Не указан лимит ответственности экспедитора, ставка в приложении не совпадает с заявкой. Вернуть контрагенту на доработку.', 'sheet': '+'}
+строка 4: 4-dogovor-skan.pdf | {'partner': 'ИП Образцова М. Т.', 'title': 'Договор оказания складских услуг', 'number': 'б/н', 'date': '20.12.2026', 'term': 'до исполнения обязательств'}
+строка 5: 3-list-ne-soglasovan.pdf | {'founding': 'да', 'sent': '', 'partner': 'АО Контейнер-Проба', 'number': 'КП-77/26', 'date': '09.09.2026', 'title': 'Договор', 'added': '+', 'in_do': '+', 'status': 'не согласован', 'notes': 'Не указан лимит ответственности экспедитора, ставка в приложении не совпадает с заявкой. Вернуть контрагенту на доработку.', 'sheet': '+'}
 сохранён: Договоры/Demo Rail Chongqing Supply Chain Co., Ltd, DR-2026-77 от 09.12.2026/2-dogovor-ru-en.pdf
 сохранён: Договоры/Demo Rail Chongqing Supply Chain Co., Ltd, DR-2026-77 от 09.12.2026/2-list-s-zamechaniyami.pdf
+сохранён: Договоры/Shenzhen Demo Example Supply Chain Co., Ltd, SZ-2026-15 от 16.12.2026/5-dogovor-ru-cn.pdf
+сохранён: Договоры/Shenzhen Demo Example Supply Chain Co., Ltd, SZ-2026-15 от 16.12.2026/5-list-soglasovaniya.pdf
 сохранён: Договоры/АО Контейнер-Проба, КП-77-26 от 09.09.2026/3-list-ne-soglasovan.pdf
 сохранён: Договоры/АО Магистраль-Тест, МТ-118-26 от 14.12.2026/1-dogovor.docx
 сохранён: Договоры/АО Магистраль-Тест, МТ-118-26 от 14.12.2026/1-list-soglasovaniya.pdf
 сохранён: Договоры/ИП Образцова М. Т, без номера от 20.12.2026/4-dogovor-skan.pdf
 модель: Qwen3.5 4B | в списке строк: 5
-адреса, к которым обращались программа, ИИ и распознавание:      16 "127.0.0.1"       1 "::1" 
+адреса, к которым обращались программа, ИИ и распознавание:      19 "127.0.0.1"       1 "::1" 
