@@ -1,5 +1,6 @@
 """ИИ: файл модели, запуск llama-server на этом компьютере и запрос к нему. Документы никуда не отправляются, пока человек сам не подключит ИИ на сервере (remote.py)."""
 import ctypes
+import glob
 import hashlib
 import http.client
 import json
@@ -165,9 +166,22 @@ def _kill_with_parent(proc):
     return job
 
 
+def simple(exe):
+    """Копия программы ИИ без новых наборов команд процессора: старая Windows поддерживает не все из них, и тогда ИИ закрывается сразу после запуска."""
+    to = os.path.join(data_dir(), 'llama-prostaya')
+    shutil.rmtree(to, ignore_errors=True)
+    os.makedirs(to, exist_ok=True)
+    for p in glob.glob(os.path.join(os.path.dirname(exe), '*')):
+        n = os.path.basename(p)
+        if os.path.isfile(p) and (not n.startswith('ggml-cpu-') or any(x in n for x in ('x64', 'sse42', 'sandybridge', 'haswell'))):
+            shutil.copy(p, to)
+    return os.path.join(to, os.path.basename(exe))
+
+
 class Engine:
     def __init__(self, remote=None):
         self.remote, self.by = remote, threading.local()  # by.names: кто отвечал на вопросы в этом потоке
+        self.simple = False  # в Windows: запускать копию из simple()
         self.proc, self.port, self.key, self.job, self.used, self.lock = None, 0, '', None, 0, threading.Lock()
         threading.Thread(target=self._idle, daemon=True).start()
 
@@ -201,16 +215,30 @@ class Engine:
         return c, c.getresponse()
 
     def start(self, model, cancelled=lambda: False):
+        """Запускает ИИ на этом компьютере. Если он закрылся при запуске, пробует ещё раз, в Windows без новых команд процессора."""
         if self.proc and self.proc.poll() is None:
             return
+        for attempt in 1, 2:
+            code = self._launch(model, cancelled, 'wb' if attempt == 1 else 'ab')
+            if code is None:
+                return
+            self.simple = WIN
+        raise AIError(f'ИИ не запустился (код {code}). Подробности записаны в файле ii.log, его путь внизу страницы.')
+
+    def _launch(self, model, cancelled, mode):
+        """None, когда ИИ готов отвечать, или код, с которым он закрылся."""
         exe = os.path.join(ROOT, 'llama', 'llama-server.exe' if WIN else 'llama-server')
         if not os.path.exists(exe):
             exe = os.environ.get('LLAMA_SERVER', 'llama-server')
+        elif self.simple:
+            exe = simple(exe)
         with socket.socket() as s:
             s.bind(('127.0.0.1', 0))
             self.port = s.getsockname()[1]
         self.key = secrets.token_hex(24)
-        log = open(os.path.join(data_dir(), 'ii.log'), 'wb')
+        log = open(os.path.join(data_dir(), 'ii.log'), mode)
+        log.write(f'{exe} | {os.environ.get("PROCESSOR_IDENTIFIER", sys.platform)} | ядер {os.cpu_count()}\n'.encode())
+        log.flush()
         flags = (subprocess.CREATE_NO_WINDOW | subprocess.BELOW_NORMAL_PRIORITY_CLASS) if WIN else 0
         t = str(self.threads())
         self.proc = subprocess.Popen(
@@ -225,14 +253,16 @@ class Engine:
             if cancelled():
                 self.stop()
                 raise AIError('Остановлено.')
-            if self.proc.poll() is not None:
-                self.proc = None
-                raise AIError('ИИ не запустился. Причина записана в файле ii.log, его путь внизу страницы.')
+            if (code := self.proc.poll()) is not None:
+                self.proc, code = None, f'{code:X}' if code > 255 else str(code)  # у Windows коды принято писать так: C000001D
+                with open(os.path.join(data_dir(), 'ii.log'), 'ab') as log:
+                    log.write(f'\nИИ закрылся при запуске, код {code}\n'.encode())
+                return code
             try:
                 c, r = self._http('GET', '/health', timeout=5)
                 c.close()
                 if r.status == 200:
-                    return
+                    return None
             except OSError:
                 pass
             time.sleep(0.5)

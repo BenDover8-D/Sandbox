@@ -64,10 +64,10 @@ class Exam:
             for i, s in enumerate(self.sets):
                 progress = lambda stage, share, i=i: self.now.update(stage=f'Поручение {i + 1} из {len(self.sets)}: {stage}', part=round((i + share) / len(self.sets), 3))
                 found = um.fill(self.engine, model, [tuple(d) for d in s['docs']], s['company'], progress, lambda: self.cancel, past=s['pamyat'])['fields']
-                marks += mark(s, found)
+                marks += [(*m, i + 1) for m in mark(s, found)]
             good = sum(m[2] == 'верно' for m in marks)
             self.result = {'title': model['title'], 'right': good, 'of': len(marks), 'percent': round(100 * good / len(marks)), 'known': self.known, 'seconds': round((time.time() - started) / len(self.sets)),
-                           'silent': sum(m[2] in ('ошибка', 'выдумка') and not m[4] for m in marks), 'wrong': [{'key': k, 'result': r, 'value': v[:80]} for k, _, r, v, _ in marks if r != 'верно']}
+                           'silent': sum(m[2] in ('ошибка', 'выдумка') and not m[4] for m in marks), 'wrong': [{'order': n, 'key': k, 'value': v[:80]} for k, _, r, v, _, n in marks if r != 'верно']}
         except llm.AIError as e:
             self.error = '' if self.cancel else str(e)
         except Exception as e:

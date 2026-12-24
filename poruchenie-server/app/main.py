@@ -20,11 +20,14 @@ else:
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import bot  # noqa: E402
 import epe  # noqa: E402
+import komputer  # noqa: E402
 import kontur  # noqa: E402
 import llm  # noqa: E402
 import output  # noqa: E402
 import pamyat  # noqa: E402
+import perenos  # noqa: E402
 import proshlye  # noqa: E402
+import proverka  # noqa: E402
 import reader  # noqa: E402
 import remote  # noqa: E402
 import spisok  # noqa: E402
@@ -32,7 +35,7 @@ import stroki  # noqa: E402
 import um  # noqa: E402
 from fields import FIELDS, LONG  # noqa: E402
 
-VERSION = '0.7'
+VERSION = '0.8'
 MAX_BODY, MAX_DOCS = 200 * 1024 * 1024, 100  # архив может быть больше одного файла
 QUIT_SECONDS = 10 * 60  # страницу закрыли, программа завершается сама
 FORGET_SECONDS = 10 * 60  # поручение выдано, документы и ответ забываются
@@ -53,7 +56,7 @@ class App:
         self.cancel, self.memory = False, pamyat.Memory()
         self.reset()
         self.contracts = stroki.Contracts(self, str(saved.get('list', '')), str(saved.get('folder', '')))
-        self.kontur, self.bot = kontur.Kontur(), bot.Bot(self)
+        self.kontur, self.bot, self.exam = kontur.Kontur(), bot.Bot(self), proverka.Exam(self.engine)
 
     def reset(self):
         self.docs, self.job, self.result, self.error, self.issued, self.place = [], None, None, '', 0, {}  # place: черновик этого поручения в Контуре
@@ -76,7 +79,7 @@ class App:
                 'models': [{k: m[k] for k in ('id', 'title', 'about', 'size', 'url', 'file')} for m in llm.MODELS],
                 'download': {'active': d.active, 'done': d.done, 'total': d.total, 'error': d.error, 'stage': d.stage},
                 'fields': [{'key': k, 'section': s, 'name': n, 'long': k in LONG} for k, (s, n, _) in FIELDS.items()],
-                'list': self.contracts.state(), 'bot': self.bot.state(), 'kontur': self.kontur.state(), 'draft': bool(self.place.get('draft')), 'memory': self.memory.state()}
+                'list': self.contracts.state(), 'bot': self.bot.state(), 'kontur': self.kontur.state(), 'draft': bool(self.place.get('draft')), 'memory': self.memory.state(), 'exam': self.exam.state()}
 
     def add(self, name, data, folder=''):
         if len(self.docs) >= MAX_DOCS:
@@ -280,6 +283,22 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 app.kontur.choose(data['box'])
             elif path == '/api/kontur/off':
                 app.kontur.disconnect()
+            elif path == '/api/exam':
+                app.exam.start()
+            elif path == '/api/exam/stop':
+                app.exam.cancel = True
+            elif path == '/api/computer':
+                return self.reply(komputer.look())
+            elif path == '/api/move/save':
+                to = data.get('path') or choose('Куда сохранить файл для переноса', save=perenos.name())
+                return self.reply(perenos.save(app, to, VERSION) if to else {})
+            elif path == '/api/move/load':
+                file = data.get('path') or choose('Выберите файл «Перенос программы»', kind='zip')
+                if not file:
+                    return self.reply({})
+                need = any('/' not in n for n in perenos.look(file)[2]) and not app.contracts.path
+                folder = data.get('folder') or need and choose('Выберите папку, куда положить список договоров и сами договоры', folder=True) or ''
+                return self.reply(perenos.load(app, file, folder) if folder or not need else {})
             elif path == '/api/ai/check':
                 app.engine.remote.check(data['url'], data.get('key', ''), data.get('model', ''))
             elif path == '/api/ai/on':
@@ -337,11 +356,11 @@ def message(text):
         print(text, flush=True)
 
 
-def choose(title, folder=False):
-    """Обычное окно выбора файла Excel или папки. Пустая строка: человек передумал."""
+def choose(title, folder=False, kind='xlsx', save=''):
+    """Обычное окно выбора файла Excel (или архива) либо папки. save: имя нового файла, тогда это окно «Сохранить как». Пустая строка: человек передумал."""
     if sys.platform == 'darwin':
-        what = f'folder with prompt "{title}"' if folder else (f'file with prompt "{title}" of type {{"org.openxmlformats.spreadsheetml.sheet", '
-                                                               '"org.openxmlformats.spreadsheetml.sheet.macroenabled"}')
+        types = {'xlsx': '"org.openxmlformats.spreadsheetml.sheet", "org.openxmlformats.spreadsheetml.sheet.macroenabled"', 'zip': '"public.zip-archive"'}[kind]
+        what = (f'folder with prompt "{title}"' if folder else f'file name with prompt "{title}" default name "{save}"' if save else f'file with prompt "{title}" of type {{{types}}}')
         return subprocess.run(['osascript', '-e', 'activate', '-e', f'POSIX path of (choose {what})'], capture_output=True, text=True).stdout.strip()
     if os.name != 'nt':
         return ''
@@ -355,6 +374,10 @@ def choose(title, folder=False):
 
     class BrowseInfo(ctypes.Structure):
         _fields_ = [('owner', P), ('root', P), ('name', P), ('title', W), ('flags', D), ('callback', P), ('data', P), ('image', ctypes.c_int)]
+    session = D()
+    ctypes.windll.kernel32.ProcessIdToSessionId(os.getpid(), ctypes.byref(session))
+    if not session.value:  # программу запустил планировщик, окно открылось бы там, где его никто не видит
+        raise spisok.ListError('Программа запущена без экрана, поэтому окно выбора не откроется. Впишите путь вручную.')
     u, shell, ole = ctypes.windll.user32, ctypes.windll.shell32, ctypes.windll.ole32
     u.CreateWindowExW.restype = shell.SHBrowseForFolderW.restype = P
     # невидимое окно поверх остальных: иначе окно выбора может открыться позади браузера
@@ -370,10 +393,11 @@ def choose(title, folder=False):
                 shell.SHGetPathFromIDListW(P(item), path)
                 ole.CoTaskMemFree(P(item))
             return path.value
-        kinds = ctypes.create_unicode_buffer('Excel\0*.xlsx;*.xlsm\0\0')
-        o = OpenFileName(size=ctypes.sizeof(OpenFileName), owner=owner, filter=ctypes.cast(kinds, P), file=ctypes.cast(path, P), max_file=4096,
-                         title=title, flags=0x81808 | 0x4)  # файл должен существовать, рабочую папку не менять
-        return path.value if ctypes.windll.comdlg32.GetOpenFileNameW(ctypes.byref(o)) else ''
+        kinds = ctypes.create_unicode_buffer('Архив ZIP\0*.zip\0\0' if save or kind == 'zip' else 'Excel\0*.xlsx;*.xlsm\0\0')
+        path.value, end = save, ctypes.create_unicode_buffer('zip')
+        o = OpenFileName(size=ctypes.sizeof(OpenFileName), owner=owner, filter=ctypes.cast(kinds, P), file=ctypes.cast(path, P), max_file=4096, default=ctypes.cast(end, P) if save else None,
+                         title=title, flags=0x8080E if save else 0x8180C)  # файл должен существовать, а при сохранении спросить о замене; рабочую папку не менять
+        return path.value if (ctypes.windll.comdlg32.GetSaveFileNameW if save else ctypes.windll.comdlg32.GetOpenFileNameW)(ctypes.byref(o)) else ''
     finally:
         ole.OleUninitialize()
         u.DestroyWindow(P(owner))
@@ -443,7 +467,7 @@ def main():
     open_browser(url)
 
     def watch():
-        while time.time() - app.seen < QUIT_SECONDS or app.job or app.contracts.now or app.download.active or app.bot.on:
+        while time.time() - app.seen < QUIT_SECONDS or app.job or app.contracts.now or app.download.active or app.exam.now or app.bot.on:
             app.forget()
             time.sleep(10)
         server.shutdown()

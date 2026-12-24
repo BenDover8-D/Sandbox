@@ -209,10 +209,21 @@ while (n := running(PROGRAM)) != 1 or time.time() - t < 3:
     time.sleep(0.5)
 print(f'три лишних нажатия на значок: через {time.time() - t:.0f} с осталась одна копия')
 assert call('GET', '/api/state')[0] == 200
-for p in glob.glob(os.path.join(DATA, '**', '*'), recursive=True):  # тексты документов на диск попадать не должны
-    if os.path.isfile(p) and not p.endswith(('.gguf', '.lock')):
-        raw = open(p, 'rb').read()
-        assert not any(x.encode() in raw for x in ('Северный Картон', 'Магистраль', 'МТ-118')), p
+def traces():
+    """Файлы программы, в которых есть слова из документов."""
+    out = []
+    for p in glob.glob(os.path.join(DATA, '**', '*'), recursive=True):
+        if os.path.isfile(p) and not p.endswith(('.gguf', '.lock')):
+            raw = open(p, 'rb').read()
+            if any(x.encode() in raw for x in ('Северный Картон', 'Магистраль', 'МТ-118')):
+                out.append(os.path.basename(p))
+    return out
+
+
+assert traces() == ['pamyat.json'] and state()['memory']['orders'] == 1, traces()  # на диск попадают только поля выданного поручения
+call('POST', '/api/memory/clear')
+assert not traces(), traces()
+print('на диске были только поля выданного поручения, кнопка очистки их убрала')
 if '--quit' in sys.argv:
     call('POST', '/api/quit')
 else:  # аварийное закрытие

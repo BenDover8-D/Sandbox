@@ -266,3 +266,44 @@ def test_broken_download_is_refused(monkeypatch, tmp_path):
     while d.active:
         time.sleep(0.05)
     assert 'с ошибкой' in d.error and not os.listdir(tmp_path / 'models')
+
+
+FAKE_AI = """#!{python}
+import http.server, os, sys
+mark = os.path.join(os.path.dirname(__file__), 'upal')
+if not os.path.exists(mark) or {always}:
+    open(mark, 'w').close()
+    os.kill(os.getpid(), 4)  # так закрывается ИИ, которому не хватило команд процессора
+class H(http.server.BaseHTTPRequestHandler):
+    log_message = lambda *a: None
+    def do_GET(self):
+        self.send_response(200); self.end_headers()
+http.server.HTTPServer(('127.0.0.1', int(sys.argv[sys.argv.index('--port') + 1])), H).serve_forever()
+"""
+
+
+@pytest.mark.parametrize('always', [False, True])
+def test_ai_that_dies_at_start(always, monkeypatch, tmp_path):
+    exe = tmp_path / 'llama-server'
+    exe.write_text(FAKE_AI.format(python=sys.executable, always=always))
+    exe.chmod(0o755)
+    monkeypatch.setenv('LLAMA_SERVER', str(exe))
+    monkeypatch.setenv('PORUCHENIE_DATA', str(tmp_path / 'data'))
+    engine = llm.Engine()
+    if always:
+        with pytest.raises(llm.AIError, match=r'не запустился \(код -4\)'):
+            engine.start({'path': 'x'})
+        assert (tmp_path / 'data' / 'ii.log').read_text().count('закрылся при запуске, код -4') == 2
+    else:  # со второго раза запустился
+        engine.start({'path': 'x'})
+        assert engine.proc
+        engine.stop()
+
+
+def test_simple_copy_of_ai(monkeypatch, tmp_path):
+    monkeypatch.setenv('PORUCHENIE_DATA', str(tmp_path / 'data'))
+    for n in ('llama-server.exe', 'llama.dll', 'ggml-cpu-x64.dll', 'ggml-cpu-haswell.dll', 'ggml-cpu-icelake.dll', 'ggml-cpu-zen4.dll'):
+        (tmp_path / n).write_text(n)
+    for _ in range(2):
+        exe = llm.simple(str(tmp_path / 'llama-server.exe'))
+    assert os.path.basename(exe) == 'llama-server.exe' and sorted(os.listdir(os.path.dirname(exe))) == ['ggml-cpu-haswell.dll', 'ggml-cpu-x64.dll', 'llama-server.exe', 'llama.dll']

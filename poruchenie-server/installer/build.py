@@ -7,6 +7,7 @@ import re
 import shutil
 import subprocess
 import sys
+import time
 import urllib.request
 import zipfile
 
@@ -20,7 +21,15 @@ TESSDATA = 'https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/874164
 
 
 def get(url, sha=None):
-    data = urllib.request.urlopen(url, timeout=120).read()
+    for wait in 5, 20, 60, 0:  # сайт может попросить подождать
+        try:
+            data = urllib.request.urlopen(url, timeout=120).read()
+            break
+        except OSError as e:
+            if not wait:
+                raise
+            print(url, e, f'жду {wait} с', flush=True)
+            time.sleep(wait)
     got = hashlib.sha256(data).hexdigest()
     print(url.rsplit('/', 1)[1], len(data), got)
     if sha and got != sha:
@@ -48,6 +57,9 @@ for p in glob.glob(os.path.dirname(server) + '/*'):
     if p.endswith('.dll') or os.path.basename(p) == 'llama-server.exe' or 'LICENSE' in p.upper():
         shutil.copy(p, f'{W}/llama')
 shutil.rmtree(f'{W}/llama_all')
+# Команды AMX новых процессоров Intel в Windows Server 2019 не работают, а llama.cpp этого не проверяет и закрывается при запуске.
+os.remove(f'{W}/llama/ggml-cpu-sapphirerapids.dll')
+print('наборы команд процессора:', *(os.path.basename(p)[9:-4] for p in sorted(glob.glob(f'{W}/llama/ggml-cpu-*.dll'))))
 # Библиотеки Visual C++ кладём рядом: на сервере их может не быть, а ставить их пользователь не может.
 crt = sorted(glob.glob(r'C:\Program Files\Microsoft Visual Studio\2022\*\VC\Redist\MSVC\*\x64\Microsoft.VC143.CRT'))[-1]
 for n in ('msvcp140.dll', 'vcruntime140.dll', 'vcruntime140_1.dll'):

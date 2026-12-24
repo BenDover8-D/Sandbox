@@ -72,7 +72,7 @@ def other(name):
     with urllib.request.urlopen(f'https://huggingface.co/api/models/{repo}?blobs=true', timeout=60) as r:
         info = json.load(r)
     f = next(x for x in info['siblings'] if x['rfilename'] == file)
-    model = {'id': name, 'file': file, 'size': f['size'], 'sha256': f['lfs']['sha256'], 'url': f'https://huggingface.co/{repo}/resolve/{info["sha"]}/{file}'}
+    model = {'id': name, 'title': name, 'file': file, 'size': f['size'], 'sha256': f['lfs']['sha256'], 'url': f'https://huggingface.co/{repo}/resolve/{info["sha"]}/{file}'}
     print(json.dumps(model))
     return model
 

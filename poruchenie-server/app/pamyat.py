@@ -73,6 +73,18 @@ class Memory:
                     self.fixes = [f for f in self.fixes if (f['key'], squash(f['was'])) != (k, squash(was))][-MAX_ORDERS + 1:] + [{'key': k, 'was': was, 'now': now, 'from': title(values)}]
             self.save()
 
+    def join(self, orders, fixes):
+        """Память с другого компьютера. Своё остаётся, одинаковое не повторяется. Возвращает, сколько поручений добавилось."""
+        with self.lock:
+            key = lambda f: tuple(squash(str(f.get(k, ''))) for k in ('number', 'date', 'forwarder_inn'))
+            ids, known = {o['id'] for o in self.orders}, {key(o['fields']) for o in self.orders if o['fields'].get('number')}
+            new = [{'id': str(o['id']), 'fields': {k: str(v) for k, v in o['fields'].items()}} for o in orders if o['id'] not in ids and key(o['fields']) not in known]
+            mine = {(f['key'], squash(f['was'])) for f in self.fixes}
+            self.orders = (new + self.orders)[-MAX_ORDERS:]
+            self.fixes = ([{k: str(f[k]) for k in ('key', 'was', 'now', 'from')} for f in fixes if f['key'] in STABLE and (f['key'], squash(f['was'])) not in mine] + self.fixes)[-MAX_ORDERS:]
+            self.save()
+            return len(new)
+
     def clear(self):
         with self.lock:
             self.orders, self.fixes = [], []

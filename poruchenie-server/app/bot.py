@@ -530,6 +530,13 @@ class Bot:
         if self.tg:
             threading.Thread(target=self._greet, args=(self.tg, id), daemon=True).start()
 
+    def join(self, people):
+        """Люди с другого компьютера. Возвращает, сколько добавилось."""
+        new = {int(k): str(v)[:80] for k, v in people.items() if int(k) not in self.people}
+        self.people.update(new)
+        self.save()
+        return len(new)
+
     def _greet(self, tg, id):
         with contextlib.suppress(TelegramError):  # человек ещё не писал боту, тогда поздороваться нельзя
             tg.call('sendMessage', chat_id=id, text='Вам открыли доступ.\n\n' + HELLO, reply_markup=KEYS)

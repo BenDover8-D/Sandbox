@@ -12,7 +12,7 @@ button.main{background:var(--blue);border-color:var(--blue);color:#fff;font-weig
 button.link{border:0;background:none;color:var(--blue);padding:2px 6px}
 :focus-visible{outline:3px solid #8fc1f3;outline-offset:1px}
 .drop{border:2px dashed #aebccb;border-radius:8px;padding:22px;text-align:center}.drop.over{border-color:var(--blue);background:#eef5fc}
-#docs,#bList{list-style:none;padding:0;margin:12px 0 0}#docs li,#bList li{display:flex;justify-content:space-between;align-items:center;border-top:1px solid var(--line);padding:6px 0}
+#docs,#bList,#zList{list-style:none;padding:0;margin:12px 0 0}#docs li,#bList li,#zList li{display:flex;justify-content:space-between;align-items:center;border-top:1px solid var(--line);padding:6px 0}
 input[type=text],input[type=password],textarea{font:inherit;width:100%;padding:7px 9px;border:1px solid var(--line);border-radius:6px;background:#fff;color:inherit}
 textarea{resize:vertical;min-height:38px}
 .row{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-top:14px}
@@ -38,11 +38,11 @@ summary{cursor:pointer}
 </style></head><body><main>
 <h1>Поручение экспедитору</h1>
 <div class="soft noprint"><span id="where">Программа читает документы на этом компьютере и никуда их не отправляет.</span> Поручение программа готовит как черновик, проверяет и подписывает человек.</div>
-<div class="tabs noprint" role="tablist"><button role="tab" id="t1" aria-selected="true" aria-controls="p1">Поручение</button><button role="tab" id="t2" aria-selected="false" aria-controls="p2">Список договоров</button><button role="tab" id="t3" aria-selected="false" aria-controls="p3">Telegram-бот</button><button role="tab" id="t4" aria-selected="false" aria-controls="p4">Контур</button></div>
+<div class="tabs noprint" role="tablist"><button role="tab" id="t1" aria-selected="true" aria-controls="p1">Поручение</button><button role="tab" id="t2" aria-selected="false" aria-controls="p2">Список договоров</button><button role="tab" id="t3" aria-selected="false" aria-controls="p3">Telegram-бот</button><button role="tab" id="t4" aria-selected="false" aria-controls="p4">Контур</button><button role="tab" id="t5" aria-selected="false" aria-controls="p5">Настройки</button></div>
 <div id="old" class="card" hidden>Этот браузер слишком старый. Скопируйте адрес страницы и откройте его в Edge или Chrome.</div>
 <script>if(!window.fetch)document.getElementById('old').hidden=false</script>
 
-<section class="card noprint" id="modelCard" hidden><h2>Нужен файл с ИИ</h2>
+<section class="card noprint" id="modelCard" hidden><h2 id="modelHead"></h2><p id="modelWhy"></p>
 <div id="modelList"></div><div id="dl" hidden><div class="bar"><i></i></div><span id="dlText"></span> <button class="link" id="dlStop">Остановить</button></div>
 <div class="err" id="dlErr" hidden></div>
 <details class="small soft" style="margin-top:12px"><summary>На этом компьютере нет интернета</summary>
@@ -116,6 +116,24 @@ summary{cursor:pointer}
 <div id="cErr" class="err" role="alert" hidden></div>
 <p class="small soft">Пароль и электронная подпись программе не нужны. Она только создаёт черновики: подписывает и отправляет человек в Контуре, экспедитор черновика не видит. Лучше подключать под отдельным сотрудником, которому разрешено создавать документы и не разрешено подписывать. Черновики смогут создавать и те, кому отвечает Telegram-бот. Ключ хранится только на этом компьютере.</p></section></div>
 
+<div id="p5" role="tabpanel" aria-labelledby="t5" class="noprint" hidden>
+<section class="card"><h2>Какой ИИ читает документы</h2><p id="aInfo"></p><div id="aBad" class="notes" hidden></div>
+<div class="f"><label for="aUrl">Адрес сервера с ИИ</label><input type="text" id="aUrl" autocomplete="off" spellcheck="false" placeholder="http://10.0.0.5:11434"></div>
+<div class="f"><label for="aKey">Ключ, если он нужен</label><input type="password" id="aKey" autocomplete="off"></div>
+<div class="row"><button class="main" id="aCheck">Проверить связь</button><button id="aFind">Найти ИИ на этом компьютере</button><button id="aOn" hidden>Снова читать на сервере</button><button id="aOff" hidden>Вернуться к модели на этом компьютере</button><button class="link" id="aForget" hidden>Удалить адрес и ключ</button></div>
+<div id="aOk" class="card done" role="status" hidden></div><div id="aErr" class="err" role="alert" hidden></div>
+<p class="small soft">Адрес и ключ даёт айтишник. Подходит Ollama и любой сервер с API в формате OpenAI, например vLLM. При проверке уходит только вымышленная заявка. Когда вы подключите сервер, туда будет уходить текст документов, поэтому он должен стоять внутри компании. Если сервер не ответит, программа возьмёт модель на этом компьютере и напишет об этом. Ключ хранится только здесь.</p></section>
+<section class="card"><h2>Хорошо ли он работает</h2><p style="margin-top:0">ИИ заполнит несколько вымышленных поручений, а программа посчитает, сколько полей верны.</p><div class="row"><button id="eGo">Проверить ИИ</button></div>
+<div id="eJob" hidden><div class="bar"><i></i></div><span id="eText"></span> <button class="link" id="eStop">Остановить</button></div><div id="eOk" class="card done" role="status" hidden></div><div id="eErr" class="err" role="alert" hidden></div></section>
+<section class="card"><h2>Перенос на другой компьютер</h2>
+<div class="row"><button id="vSave">Собрать файл для переноса</button><button id="vLoad">Загрузить файл переноса</button></div>
+<div id="vOk" class="card done" role="status" hidden></div><div id="vErr" class="err" role="alert" hidden></div>
+<p class="small soft">В файл войдут настройки, память о прошлых поручениях, люди, которым отвечает бот, «Список договоров» и папка с договорами. Токен бота и ключи не войдут, их вписывают на новом компьютере заново. В файле настоящие договоры: не отправляйте его почтой, в чат или через облако, а после переноса удалите.</p>
+<details class="small soft"><summary>Указать путь вручную</summary>
+<div class="row" style="flex-wrap:nowrap"><input type="text" id="vTo" aria-label="Куда сохранить файл переноса" placeholder="D:\Перенос программы.zip"><button id="vSave2" style="white-space:nowrap">Собрать сюда</button></div>
+<div class="row" style="flex-wrap:nowrap"><input type="text" id="vFrom" aria-label="Файл переноса" placeholder="D:\Перенос программы.zip"><input type="text" id="vDir" aria-label="Папка для списка и договоров" placeholder="D:\Договоры отдела"><button id="vLoad2" style="white-space:nowrap">Загрузить отсюда</button></div></details></section>
+<section class="card"><h2>Проверка компьютера</h2><p style="margin-top:0">Программа посмотрит, открыты ли с этого компьютера нужные адреса и хватает ли места и памяти.</p><div class="row"><button id="zGo">Проверить компьютер</button></div><ul id="zList"></ul></section></div>
+
 <p class="small soft noprint">Заявки, выгрузки и другие документы программа держит только в оперативной памяти и забывает через 10 минут после выдачи поручения или при закрытии. На диск она сохраняет поля выданных поручений и ваши исправления, список договоров, его прежние копии, сами договоры с листами согласования и свои настройки.</p>
 <p class="small soft noprint">Версия <span id="ver"></span>. ИИ: <span id="mname"></span>. Служебная папка: <code id="ddir"></code>
 <button class="link small" id="quit">Закрыть программу</button></p>
@@ -129,7 +147,7 @@ timer=setTimeout(tick,S.job||S.list&&S.list.now||S.download&&S.download.active?1
 function draw(){$('ver').textContent=S.version;$('ddir').textContent=S.data;$('mdir').textContent=S.models_dir;$('mname').textContent=S.model||'не установлен';
 for(const i of['company','company2'])if(document.activeElement!==$(i))$(i).value=S.company;
 if(!$('kBy').length){$('kBy').append(...Object.entries(S.transports).map(([k,v])=>el('option',{value:k,textContent:v})));$('kBy').value=S.transport;$('kWho').value=S.signer}
-show('modelCard',!S.model||S.download.active);
+const need=!S.model||tab===5&&!S.spare;show('modelCard',need||S.download.active);$('modelHead').textContent=S.model?'Запасная модель ИИ':'Нужен ИИ';$('modelWhy').textContent=S.model?'Скачайте её, чтобы программа работала и тогда, когда сервер с ИИ не отвечает.':'Скачайте модель на этот компьютер. Если ИИ уже работает на сервере компании, подключите его на вкладке «Настройки».';
 if(!$('modelList').children.length)for(const m of S.models){
  $('modelList').append(el('div',{className:'row'},el('button',{className:$('modelList').children.length?'':'main',textContent:'Скачать '+gb(m.size),onclick:()=>post('/api/download',{id:m.id}).then(tick)}),el('span',{},m.title+'. '+m.about)));
  $('mlinks').append(el('li',{},el('a',{href:m.url,textContent:m.file,rel:'noreferrer'}),' '+gb(m.size)))}
@@ -140,7 +158,7 @@ $('fill').disabled=!S.docs.length||!S.model||!!S.job||busy>0;$('reset').disabled
 show('job',S.job||busy);if(S.job){const s=Math.round(Date.now()/1000-S.job.started);$('job').querySelector('i').style.width=100*S.job.part+'%';
 $('jobText').textContent=S.job.stage+(S.job.part?' '+Math.round(100*S.job.part)+'%':'')+', прошло '+Math.floor(s/60)+' мин '+s%60+' с'}else if(busy)$('jobText').textContent='Читаю файлы, сканы читаются дольше';show('cancel',S.job);
 show('err',S.error);$('err').textContent=S.error;show('forget',S.forget);$('forget').textContent=`Поручение выдано. Через ${S.forget} мин программа забудет документы и этот черновик. Забыть сейчас: кнопка «Начать заново».`;
-drawList();drawBot();drawKontur();drawMemory();const id=S.result?JSON.stringify(S.result):'';if(id!==shown){shown=id;S.result?result(S.result):show('resultCard',0)}}
+drawList();drawBot();drawKontur();drawMemory();drawAi();const id=S.result?JSON.stringify(S.result):'';if(id!==shown){shown=id;S.result?result(S.result):show('resultCard',0)}}
 function result(r){show('resultCard',1);$('form').replaceChildren();let sec='',n={ok:0,thought:0,past:0,check:0,missing:0};
 const T={ok:'есть в документе',thought:'додумано',past:'из прошлых поручений',check:'проверить',missing:'не найдено'};
 for(const f of S.fields){const v=r.fields[f.key];n[v.status]++;if(f.section!==sec)$('form').append(el('h3',{textContent:sec=f.section}));
@@ -149,7 +167,7 @@ const tag=el('div',{className:'tag '+v.status,textContent:T[v.status]});const bo
 const src=[v.note,v.file&&v.file+': '+v.line].filter(Boolean).join('. ');if(src)box.append(el('div',{className:'src',textContent:src}));
 i.oninput=()=>{box.className='f';tag.className='tag edited';tag.textContent='исправлено вами';later()};$('form').append(box)}
 $('summary').textContent=`Заполнено ${S.fields.length-n.missing} полей из ${S.fields.length} за ${Math.floor(r.seconds/60)} мин ${r.seconds%60} с. Из документов: ${n.ok}, додумано: ${n.thought}, из прошлых поручений: ${n.past}, проверить: ${n.check}, не найдено: ${n.missing}. `
-+(r.base?`За основу взято похожее ${r.base}. `:'')+'Под полем написано, откуда значение. Просмотрите все поля, даже с пометкой «есть в документе»: значение могло относиться к другому полю.';
++(r.base?`За основу взято похожее ${r.base}. `:'')+(r.reserve?r.reserve+' ':'')+'Под полем написано, откуда значение. Просмотрите все поля, даже с пометкой «есть в документе»: значение могло относиться к другому полю.';
 show('kBad',0);show('kOk',0);show('kErr',0);$('cont').value=r.containers.map(c=>c.number+(c.cargo_kg?' '+c.cargo_kg:'')).join('\n');notes(r.remarks);$('resultCard').scrollIntoView({behavior:'smooth'})}
 const values=()=>Object.fromEntries(S.fields.map(f=>[f.key,$('f_'+f.key).value]));
 const conts=()=>$('cont').value.split('\n').map(s=>s.trim()).filter(Boolean).map(s=>{const m=s.match(/^([A-Za-z]{4}[ -]?\d{6}[ -]?\d)\s*(.*)$/);return m?{number:m[1].replace(/[ -]/g,'').toUpperCase(),cargo_kg:m[2]}:{number:s,cargo_kg:''}});
@@ -180,7 +198,7 @@ $('kBad').replaceChildren(...points('В черновике не хватает:'
 $('kOk').replaceChildren(el('b',{textContent:`Черновик в Контуре ${r.again?'обновлён':'создан'}, организация ${r.org}. `}),el('a',{href:S.kontur.web,target:'_blank',rel:'noreferrer',textContent:'Открыть Диадок'}),', раздел «Черновики».',
 el('div',{style:'margin-top:8px'},...points('Проверьте:',r.notes)),'Подписать и отправить поручение можно только в Контуре.')}}
 catch(x){$('kErr').textContent='Программа не ответила, попробуйте ещё раз.';show('kErr',1)}b.disabled=false;await tick()};
-let tab=1;const go=n=>{tab=n;for(const i of[1,2,3,4]){show('p'+i,i===n);$('t'+i).setAttribute('aria-selected',i===n)}};$('t1').onclick=()=>go(1);$('t2').onclick=()=>go(2);$('t3').onclick=()=>go(3);$('t4').onclick=()=>go(4);
+let tab=1;const go=n=>{tab=n;for(const i of[1,2,3,4,5]){show('p'+i,i===n);$('t'+i).setAttribute('aria-selected',i===n)}if(S.version)draw()};$('t1').onclick=()=>go(1);$('t2').onclick=()=>go(2);$('t3').onclick=()=>go(3);$('t4').onclick=()=>go(4);$('t5').onclick=()=>go(5);
 
 // Память о прошлых поручениях
 let sure=0;function drawMemory(){const m=S.memory;$('mInfo').textContent=m.orders?`Помню поручений: ${m.orders}, ваших исправлений: ${m.fixes}. Последнее: ${m.last}.`:'Пока пусто.';
@@ -233,9 +251,9 @@ $('lGet').onclick=async()=>{const r=await fetch('/api/list/file');if(!r.ok){$('l
 save(await r.blob(),S.list.path.split(/[\\/]/).pop())};
 
 // Telegram-бот
-let people='',change=false;function drawBot(){const b=S.bot;$('where').textContent=(b.on?'Документы читает ИИ на этом компьютере. Включён Telegram-бот: то, что присылают ему, и его ответы проходят через Telegram.':'Программа читает документы на этом компьютере и никуда их не отправляет.')+(S.kontur.on?' В Контур уходит только черновик поручения.':'');
+let people='',change=false;function drawBot(){const b=S.bot;$('where').textContent=(S.ai.on?`Документы читает ИИ на сервере ${S.ai.now.url}, их текст уходит туда. `+(b.on?'Включён Telegram-бот: то, что присылают ему, и его ответы проходят через Telegram.':''):b.on?'Документы читает ИИ на этом компьютере. Включён Telegram-бот: то, что присылают ему, и его ответы проходят через Telegram.':'Программа читает документы на этом компьютере и никуда их не отправляет.')+(S.kontur.on?' В Контур уходит только черновик поручения.':'');
 $('bInfo').textContent=b.on?b.problem||`Бот @${b.name} работает.`+(b.busy?` Сейчас отвечает людям: ${b.busy}.`:''):b.problem||(b.token?`Бот @${b.name} выключен.`:'Бот не подключён.');
-const todo=[!S.model&&'Скачайте файл ИИ.',!S.company&&'На вкладке «Поручение» впишите нашу компанию, иначе ИИ может принять её за контрагента.',!S.list.titles&&'На вкладке «Список договоров» выберите файл списка.'].filter(Boolean);
+const todo=[!S.model&&'Скачайте файл ИИ или подключите ИИ на сервере.',!S.company&&'На вкладке «Поручение» впишите нашу компанию, иначе ИИ может принять её за контрагента.',!S.list.titles&&'На вкладке «Список договоров» выберите файл списка.'].filter(Boolean);
 show('bTodo',b.token&&todo.length);$('bTodo').replaceChildren(...todo.map(t=>el('div',{textContent:t})));
 show('bNew',!b.token||change);show('bOn',b.token&&!b.on&&!change);show('bOff',b.on);show('bChange',b.token&&!change);show('bForget',b.token);show('bPeople',b.token);
 const now=JSON.stringify([b.asks,b.people]);if(now===people)return;people=now;
@@ -253,5 +271,32 @@ const choose=!k.ask&&k.orgs.length>1&&(!k.org||picking);show('cOrgs',choose);if(
 show('cNew',!k.on&&!k.ask&&!k.orgs.length);for(const i of['cId','cKey'])$(i).placeholder=k.key?'сохранён, можно не вписывать':'';show('cAdd',!k.on&&!k.ask&&!k.orgs.length);show('cPick',k.on&&!picking);show('cOff',k.key||k.ask);$('cOff').textContent=k.ask?'Отменить':'Отключить и удалить ключ'}
 $('cAdd').onclick=e=>wait(e.target,async()=>{if(await ask('/api/kontur/on',{client:$('cId').value,secret:$('cKey').value},'cErr'))$('cId').value=$('cKey').value=''});
 $('cPick').onclick=e=>wait(e.target,async()=>{picking=await ask('/api/kontur/orgs',{},'cErr')&&S.kontur.orgs.length>1;drawKontur()});$('cOff').onclick=e=>wait(e.target,()=>ask('/api/kontur/off',{},'cErr'));
+
+// Настройки: ИИ на сервере, проверка ИИ, перенос, проверка компьютера
+let known='';function drawAi(){const a=S.ai,t=a.trial,n=a.now,e=S.exam;if(n&&known!==n.url){known=n.url;$('aUrl').value=n.url}$('aKey').placeholder=n&&n.key?'сохранён, можно не вписывать':'';
+$('aInfo').textContent=a.on?`Сейчас ${n.model} на сервере ${n.url}. Запасная модель: ${S.spare||'не скачана, поэтому без сервера поручения не заполнятся'}.`:S.spare?`Сейчас ${S.spare} на этом компьютере.`:'Сейчас никакой. Подключите ИИ на сервере или скачайте модель выше.';
+show('aBad',a.problem);$('aBad').textContent=a.problem&&a.problem+(S.spare?' Документы пока читает запасная модель на этом компьютере.':'');
+show('aOn',!a.on&&n&&!t);show('aOff',a.on);show('aForget',n);const now=JSON.stringify(t);if($('aOk').dataset.now!==now){$('aOk').dataset.now=now;show('aOk',t);
+if(t){const pick=t.models.length>1&&el('select',{ariaLabel:'Модель'},...t.models.map(m=>el('option',{value:m,textContent:m})));if(pick){pick.value=t.model;pick.onchange=()=>checkAi(t.url,pick.value)}
+$('aOk').replaceChildren(el('b',{textContent:`Связь есть. Модель ${t.model} ответила верно за ${String(t.seconds).replace('.',',')} с.`}),...(pick?[el('div',{style:'margin-top:8px'},'Модель: ',pick)]:[]),
+...(t.outside?[el('div',{className:'err',textContent:'Этот адрес в интернете, а не внутри компании. Из-за NDA подключайте его, только если это точно сервер компании.'})]:[]),
+el('div',{className:'row'},el('button',{className:t.outside?'':'main',textContent:t.outside?'Всё равно читать документы этим ИИ':'Читать документы этим ИИ',onclick:()=>ask('/api/ai/on',{},'aErr')})))}}
+show('eJob',e.now);$('eGo').disabled=!!e.now||!S.model;if(e.now){$('eJob').querySelector('i').style.width=100*e.now.part+'%';$('eText').textContent=e.now.stage}show('eErr',e.error);$('eErr').textContent=e.error;
+const r=e.result;show('eOk',r);const said=JSON.stringify(r);if(r&&$('eOk').dataset.now!==said){$('eOk').dataset.now=said;const name=k=>S.fields.find(f=>f.key===k).name;
+$('eOk').replaceChildren(el('b',{textContent:`${r.title}: верно ${r.right} из ${r.of} полей, это ${r.percent}%. В среднем ${Math.floor(r.seconds/60)} мин ${r.seconds%60} с на поручение.`}),el('div',{textContent:'Для сравнения на этих же поручениях: '+r.known.map(k=>`${k.title} ${k.percent}%`).join(', ')+'.'}),
+...(r.wrong.length?[el('details',{style:'margin-top:8px'},el('summary',{textContent:'Где ошибся'}),el('ul',{},...[...new Set(r.wrong.map(w=>w.order))].map(n=>{const part=empty=>r.wrong.filter(w=>w.order===n&&!w.value===empty),bad=part(false),no=part(true);
+return el('li',{textContent:`Поручение ${n}. `+[bad.length&&'Неверно: '+bad.map(w=>`${name(w.key)} «${w.value}»`).join(', ')+'.',no.length&&'Не заполнил: '+no.map(w=>name(w.key)).join(', ')+'.'].filter(Boolean).join(' ')})})))]:[]))}}
+const checkAi=(url,model)=>{const b=$('aCheck');b.textContent='Проверяю, до пары минут…';$('aFind').disabled=true;return wait(b,()=>ask('/api/ai/check',{url,key:$('aKey').value,model:model||''},'aErr')).then(()=>{b.textContent='Проверить связь';$('aFind').disabled=false})};
+$('aCheck').onclick=()=>checkAi($('aUrl').value);$('aFind').onclick=()=>checkAi('127.0.0.1');$('aOn').onclick=e=>wait(e.target,()=>ask('/api/ai/on',{},'aErr'));$('aOff').onclick=e=>wait(e.target,()=>ask('/api/ai/off',{},'aErr'));
+$('aForget').onclick=e=>wait(e.target,()=>ask('/api/ai/off',{forget:true},'aErr').then(()=>{$('aUrl').value=$('aKey').value='';known=''}));
+$('eGo').onclick=()=>post('/api/exam').then(tick);$('eStop').onclick=()=>post('/api/exam/stop').then(tick);
+const move=async(b,u,data,text)=>{show('vOk',0);show('vErr',0);b.disabled=true;$('vOk').textContent='Работаю, большая папка с договорами копируется несколько минут…';show('vOk',1);
+try{const a=await post(u,data),r=await a.json(),s=a.ok&&Object.keys(r).length;show('vOk',s);if(s)$('vOk').replaceChildren(...text(r).filter(Boolean).map(t=>el('div',{textContent:t})));else if(!a.ok){$('vErr').textContent=r.error;show('vErr',1)}}
+catch(x){show('vOk',0);$('vErr').textContent='Программа не ответила, попробуйте ещё раз.';show('vErr',1)}b.disabled=false;await tick()};
+const saved=r=>['Готово: '+r.path,`Внутри: поручений в памяти ${r.orders}, людей у бота ${r.people}`+(r.list?`, договоров в списке ${r.rows}, файлов договоров ${r.files}`:'')+`. Размер ${(r.size/1e6).toFixed(1).replace('.',',')} МБ.`,S.bot.on&&'Перед включением бота на новом компьютере выключите его здесь: один бот не может работать в двух местах сразу.'];
+const loaded=r=>[`Загружено, файл собран ${r.made}. Поручений добавлено в память: ${r.orders}, людей у бота: ${r.people}.`,r.list&&`Список договоров: ${r.list}, файлов договоров: ${r.files}.`,r.kept&&'Список договоров в этой программе уже выбран, его я не менял.','Осталось подключить ИИ и вписать токен бота. Файл переноса больше не нужен, удалите его.'];
+$('vSave').onclick=e=>move(e.target,'/api/move/save',{},saved);$('vSave2').onclick=e=>move(e.target,'/api/move/save',{path:$('vTo').value},saved);
+$('vLoad').onclick=e=>move(e.target,'/api/move/load',{},loaded);$('vLoad2').onclick=e=>move(e.target,'/api/move/load',{path:$('vFrom').value,folder:$('vDir').value},loaded);
+$('zGo').onclick=e=>wait(e.target,async()=>{$('zList').replaceChildren(el('li',{textContent:'Проверяю…'}));const r=await(await post('/api/computer')).json();$('zList').replaceChildren(...r.map(x=>el('li',{},el('span',{textContent:x.name}),el('span',{className:x.ok?'tag ok':'tag missing',style:'padding:0;text-align:right;max-width:62%',textContent:x.text}))))});
 tick();
 </script></body></html>
