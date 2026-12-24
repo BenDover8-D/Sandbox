@@ -1,0 +1,26 @@
+name: Программа на сервер, выпуск
+# Выкладывает уже проверенный установщик: в vypusk.txt номер запуска сборки и версия.
+on:
+  push:
+    paths: ['poruchenie-server/vypusk.txt']
+permissions:
+  contents: write
+  actions: read
+jobs:
+  vypusk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env: {GH_TOKEN: '${{ github.token }}', GH_REPO: '${{ github.repository }}'}
+    steps:
+      - uses: actions/checkout@v5
+      - run: |
+          read run version < poruchenie-server/vypusk.txt
+          test "$(gh run view $run --json conclusion -q .conclusion)" = success
+          gh run download $run -n Poruchenie-Setup -D .
+          sum=$(sha256sum Poruchenie-Setup.exe | cut -d' ' -f1)
+          (cd poruchenie-server/primer/b && zip -q "$GITHUB_WORKSPACE/primer-dokumenty.zip" [1-5]*)
+          gh release create "poruchenie-$version" Poruchenie-Setup.exe primer-dokumenty.zip --prerelease --target "$(gh run view $run --json headSha -q .headSha)" \
+            --title "Поручение экспедитору $version (пробная)" --notes "$(cat poruchenie-server/installer/o-programme.txt)
+
+          SHA-256 установщика: $sum"
+          gh release view "poruchenie-$version" --json url,assets

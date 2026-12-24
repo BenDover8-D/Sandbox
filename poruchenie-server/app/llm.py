@@ -7,10 +7,13 @@ import os
 import secrets
 import shutil
 import socket
+import ssl
 import subprocess
 import threading
 import time
 import urllib.request
+
+import certifi
 
 from fields import FIELDS
 
@@ -86,7 +89,7 @@ class Download:
         except AIError as e:
             self.error = str(e)
         except OSError as e:
-            self.error = f'Не удалось скачать: {type(e).__name__}. Возможно, на сервере закрыт интернет.'
+            self.error = f'Не удалось скачать, возможно, на сервере закрыт интернет. Причина для IT: {getattr(e, "reason", None) or type(e).__name__}'
         finally:
             self.active = False
 
@@ -99,7 +102,10 @@ class Download:
         self.stage = 'скачиваю'
         if have < model['size']:
             req = urllib.request.Request(model['url'], headers={'User-Agent': 'curl/8', **({'Range': f'bytes={have}-'} if have else {})})
-            with urllib.request.urlopen(req, timeout=60) as r:  # системный прокси и сертификаты Windows учитываются
+            # Корневые сертификаты Windows (в них может быть корпоративный) и свой набор: на серверах системный бывает неполным.
+            trust = ssl.create_default_context()
+            trust.load_verify_locations(certifi.where())
+            with urllib.request.urlopen(req, timeout=60, context=trust) as r:  # системный прокси учитывается
                 if have and r.status != 206:
                     have = 0
                 with open(part, 'ab' if have else 'wb') as f:
