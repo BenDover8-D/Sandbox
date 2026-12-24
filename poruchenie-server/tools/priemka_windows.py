@@ -47,13 +47,13 @@ s = state()
 print('диск, свободно ГБ:', s['free_gb'], '| модель:', s['model'])
 if not s['model']:
     t = time.time()
-    call('POST', '/api/download', {'id': s['models'][0]['id']})
+    call('POST', '/api/download', {'id': os.environ.get('MODEL', '4b')})
     time.sleep(5)
     call('POST', '/api/download-stop')  # обрыв и продолжение
     while state()['download']['active']:
         time.sleep(0.5)
     print('остановлено на', state()['download']['done'], state()['download']['error'])
-    call('POST', '/api/download', {'id': s['models'][0]['id']})
+    call('POST', '/api/download', {'id': os.environ.get('MODEL', '4b')})
     while (s := state())['download']['active']:
         time.sleep(2)
     assert s['model'], s['download']

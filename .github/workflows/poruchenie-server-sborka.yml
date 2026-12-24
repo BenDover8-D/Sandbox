@@ -32,7 +32,10 @@ jobs:
     needs: sborka
     runs-on: windows-2022
     timeout-minutes: 45
-    env: {PYTHONUTF8: '1'}
+    strategy:
+      fail-fast: false
+      matrix: {model: [4b, 35b]}
+    env: {PYTHONUTF8: '1', PYTHONUNBUFFERED: '1', MODEL: '${{ matrix.model }}'}
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6
@@ -47,6 +50,7 @@ jobs:
           Remove-Item Env:Path; $env:Path = "C:\Windows\System32;C:\Windows"  # без Visual C++, Tesseract и Python сборочной машины в пути
       - run: python poruchenie-server/tools/priemka_windows.py --quit
       - run: python poruchenie-server/tools/priemka_windows.py
+        if: matrix.model == '4b'
       - run: Get-Content "$env:LOCALAPPDATA\Poruchenie\ii.log" -Tail 60
         if: failure()
       - name: Удаление

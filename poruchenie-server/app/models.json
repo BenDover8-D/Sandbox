@@ -1,5 +1,8 @@
 [
- {"id": "4b", "title": "Qwen3.5 4B", "about": "Небольшая и быстрая.",
+ {"id": "35b", "title": "Qwen3.6 35B", "about": "Точная, рекомендуем. Займёт примерно 13 ГБ памяти, пока работает.",
+  "file": "Qwen3.6-35B-A3B-UD-Q2_K_XL.gguf", "size": 12290628576, "sha256": "96b9c0af5c77a4ecaabe3983175112b5ece763261c1ece12b2494b692a70dad7",
+  "url": "https://huggingface.co/unsloth/Qwen3.6-35B-A3B-GGUF/resolve/a483e9e6cbd595906af30beda3187c2663a1118c/Qwen3.6-35B-A3B-UD-Q2_K_XL.gguf"},
+ {"id": "4b", "title": "Qwen3.5 4B", "about": "Быстрее и меньше, но чаще ошибается, например в ставке.",
   "file": "Qwen3.5-4B-Q4_K_M.gguf", "size": 2740937888, "sha256": "00fe7986ff5f6b463e62455821146049db6f9313603938a70800d1fb69ef11a4",
   "url": "https://huggingface.co/unsloth/Qwen3.5-4B-GGUF/resolve/e87f176479d0855a907a41277aca2f8ee7a09523/Qwen3.5-4B-Q4_K_M.gguf"}
 ]
