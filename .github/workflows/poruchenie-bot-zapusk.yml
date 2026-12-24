@@ -10,6 +10,16 @@ concurrency:
   group: poruchenie-bot
   cancel-in-progress: true
 jobs:
+  spisok:  # отдельно, потому что журнал основной задачи виден только после её остановки
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+      - run: python3 -m venv ~/venv && ~/venv/bin/pip install -q -r poruchenie-bot/requirements.txt
+      - run: ~/venv/bin/python poruchenie-bot/bot.py --check
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          ALLOWED_USERS: ${{ secrets.ALLOWED_USERS }}
   bot:
     runs-on: ubuntu-latest
     timeout-minutes: 140

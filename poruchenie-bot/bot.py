@@ -200,6 +200,8 @@ def main():
         except Exception:
             pass  # человек ещё не нажал «Старт»
     log(f'в списке: {len(allowed)}, странной длины: {odd}, уже нажали «Старт»: {started}')
+    if '--check' in sys.argv:
+        return
     Bot(tg, allowed).run(minutes * 60)
     log('время вышло, бот остановлен')
 
