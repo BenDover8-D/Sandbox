@@ -20,6 +20,18 @@ jobs:
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           ALLOWED_USERS: ${{ secrets.ALLOWED_USERS }}
+  ii:  # настоящий ИИ на вымышленных документах
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - run: sudo apt-get update -q && sudo apt-get install -yq --no-install-recommends libreoffice-calc poppler-utils fonts-liberation python3-venv
+      - run: python3 -m venv ~/venv && ~/venv/bin/pip install -q -r poruchenie-bot/requirements.txt
+      - run: ~/venv/bin/python poruchenie-bot/tools/proba_ii.py
+        env:
+          AI_URL: ${{ secrets.AI_KEY && 'https://foundation-models.api.cloud.ru/v1' || '' }}  # без ключа работает Яндекс
+          AI_MODEL: GigaChat/GigaChat-4-708B-A41
+          AI_KEY: ${{ secrets.AI_KEY }}
   bot:
     runs-on: ubuntu-latest
     timeout-minutes: 140
@@ -33,6 +45,9 @@ jobs:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           ALLOWED_USERS: ${{ secrets.ALLOWED_USERS }}
           OUR_COMPANY: ${{ secrets.OUR_COMPANY }}
+          AI_URL: ${{ secrets.AI_KEY && 'https://foundation-models.api.cloud.ru/v1' || '' }}  # без ключа работает Яндекс
+          AI_MODEL: GigaChat/GigaChat-4-708B-A41
+          AI_KEY: ${{ secrets.AI_KEY }}
           YANDEX_API_KEY: ${{ secrets.YANDEX_API_KEY }}
           YANDEX_FOLDER_ID: ${{ secrets.YANDEX_FOLDER_ID }}
           YANDEX_MODEL: qwen3.6-35b-a3b  # модель меняется здесь

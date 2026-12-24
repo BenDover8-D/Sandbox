@@ -73,6 +73,8 @@ class Bot:
                 hello += f'\n\nСвои документы пока присылать нельзя: вас нет в списке сотрудников. Ваш номер для списка: {user}'
             elif not ai.connected():
                 hello += '\n\nИИ ещё не подключён, документы пока не присылайте.'
+            if user in self.allowed:
+                hello += f'\n\nВаш номер в списке сотрудников: {user}'
             return self.say(chat, hello)
         if user not in self.allowed:
             return self.say(chat, f'Вас нет в списке сотрудников. Ваш номер для списка: {user}')
