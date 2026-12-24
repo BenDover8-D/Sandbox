@@ -28,6 +28,7 @@ jobs:
       - name: Мощность
         if: always()
         run: |
-          for a in '{ cpuMs: 1000 }' '{ cpuMs: 5000 }' '{ cpuMs: 20000 }' '{ memMb: 30 }' '{ memMb: 100 }'; do
-            echo "== $a"; npx tgcloud run tasks/proba "$a" || echo "не выдержал"
+          for a in '{ cpuMs: 700 }' '{ memMb: 100 }' '{ waits: 1 }' '{ waits: 3 }' '{ waits: 6 }' '{ waits: 12 }'; do
+            { r=$(npx tgcloud run tasks/proba "$a" 2>&1 || echo "не выдержал"); echo "== $a"; echo "$r"; } &
           done
+          wait

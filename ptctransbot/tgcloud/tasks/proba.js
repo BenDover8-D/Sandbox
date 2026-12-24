@@ -35,5 +35,11 @@ export default async function (input) {
     console.log('Яндекс, сканы:', await reach('https://ai.api.cloud.yandex.net/ocr/v1/recognizeText', {}));
     console.log('большая отправка 5 МБ:', await reach('https://ai.api.cloud.yandex.net/ocr/v1/recognizeText', { content: 'A'.repeat(5e6) }));
   }
+  // Долгое ожидание ответа: ИИ думает до минуты, а то и больше.
+  for (let i = 1; i <= (input?.waits ?? 0); i++) {
+    const t = Date.now();
+    const res = await fetch('https://httpbin.org/delay/10');
+    console.log(`ожидание ${i}: ответ ${res.status} за ${Date.now() - t} мс`);
+  }
   return 'готово';
 }
