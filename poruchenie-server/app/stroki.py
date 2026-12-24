@@ -22,7 +22,7 @@ class Rows:
         return self._propose(name, data, found, people, '', True)
 
     def add_contract(self, name, data, text, progress, cancelled):
-        found, hint = dogovor.contract(self.app.engine, llm.find_model(), name, text, self.app.company, progress, cancelled)
+        found, hint = dogovor.contract(self.app.engine, self.app.engine.model(), name, text, self.app.company, progress, cancelled)
         return self._propose(name, data, found, [], hint, False)
 
     def _propose(self, name, data, found, people, hint, is_sheet):
@@ -163,8 +163,8 @@ class Contracts(Rows):
             return self.add_sheet(name, data, text)
         if spisok.is_list(name, data):
             raise reader.ReadError('это сам список договоров. Укажите его выше кнопкой «Выбрать файл».')
-        if not llm.find_model():
-            raise reader.ReadError('договор читает ИИ, а его файл ещё не скачан.')
+        if not self.app.engine.model():
+            raise reader.ReadError('договор читает ИИ, а он ещё не подключён.')
         with self.app.lock:
             self.jobs.append({'name': name, 'text': text, 'data': data})
             if not self.now:

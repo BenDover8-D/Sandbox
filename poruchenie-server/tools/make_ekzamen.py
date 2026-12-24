@@ -1,5 +1,6 @@
-"""Экзамен для ИИ: 12 вымышленных комплектов, где часть полей надо не списать, а вывести, как это делает опытный сотрудник. Нужен LibreOffice.
-n1..n6 для настройки, k1..k6 контрольные: по ним правила не подгоняются, в них смотрят только на итог.
+"""Экзамен для ИИ: вымышленные комплекты, где часть полей надо не списать, а вывести, как это делает опытный сотрудник. Нужен LibreOffice.
+Запуск: make_ekzamen.py ВРЕМЕННАЯ_ПАПКА [n|k|z …], без букв пересоздаются все комплекты.
+n1..n6 для настройки, k1..k6 контрольные: по ним правила не подгоняются, в них смотрят только на итог. z1..z6 написаны после настройки, их прогоняют один раз.
 В otvet.json у каждого поля: k (откуда ответ: документ, додумать, память, пусто) и что считать верным: est (одно из значений), slova (все слова, «а|б» значит любое), net (этих слов быть не должно), ot/do (дата в промежутке)."""
 import glob
 import json
@@ -58,7 +59,7 @@ def contract(f, extra=(), long=False):
 
 class Set:
     def __init__(self, name):
-        self.name, self.dir = name, os.path.join(OUT, name)
+        self.name, self.dir = name, os.path.join(OUT if not sys.argv[2:] or name[0] in sys.argv[2:] else TMP, name)
         shutil.rmtree(self.dir, ignore_errors=True)
         os.makedirs(self.dir)
 
@@ -297,6 +298,93 @@ s.answer('СЭ', sender_name=words('дзержинскаяхимиятест'), 
          receiver_address=words('алматы', 'складская'), route=words('дзержинск', 'озинки', 'алматы'), destination=words('алматы', k='додумать'), ready_from=think('20.05.2027'), ready_to=think('20.05.2027'), delivery_from=ANY,
          delivery_to=think('05.06.2027'), cargo=words('смолаэпоксидная'), gng=think('39073000'), tnved=d('3907300009'), origin=think('Россия'), places=think('64'), net_kg=think('51200'), gross_kg=think('52000'), containers=d('2'),
          tare_kg=d('2250'), rate=d('76300'), service=words('76300', 'терминал'))
+
+# z1: заявка по-английски, даты словами по-английски, ставки таблицей со столбцами по размерам контейнера
+s, me = Set('z1'), inn('990001515')
+s.word('Booking request', ['BOOKING REQUEST No. BR-118 / 28 May 2027', f'Shipper: LLC "Amur Soya Test", INN {me}, 4 Demonstratsionnaya str., Blagoveshchensk, Amur region, Russia',
+                           'Consignee: Harbin Demo Oil & Fat Co., Ltd., 77 Example Road, Daoli District, Harbin', "Commodity: soybean meal in big bags, HS code 2304000001", "Equipment: 6 x 20'DC",
+                           'Per container: 21 big bags, net 21,000 kg, gross 21,126 kg', 'Cargo ready: June 7-9, 2027', 'Delivery to Harbin not later than July 1, 2027', 'Our buying rate for you: RUB 175,000 per container'], pdf=True)
+s.word('Договор ВК-77', contract('ВК'), pdf=True)
+s.word('Приложение 5 тарифы', ['Приложение № 5 от 25.05.2027 к договору № ВК-77 от 10.11.2026', 'Тарифы Экспедитора за единицу оборудования, рублей, без НДС (0%):'], table=[
+    ('Направление', "20'DC", "40'HC"), ('Благовещенск – Забайкальск (эксп.) – Харбин', '132 600', '171 900'), ('Благовещенск – Гродеково (эксп.) – Далянь', '139 000', '183 400'),
+    ('В тариф входит', 'провозная плата, контейнер, охрана', 'провозная плата, контейнер, охрана')])
+s.answer('ВК', sender_name=words('amursoyatest|амурсоятест|амурскаясоятест'), sender_inn=d(me), sender_country=d('Россия'), sender_address=words('blagoveshchensk|благовещенск', 'demonstratsionnaya|демонстрационная'),
+         receiver_name=words('harbindemooil'), receiver_country=think('Китай'), receiver_address=words('exampleroad', 'harbin'), route=words('благовещенск', 'забайкальск', 'харбин', net=['гродеково', 'далянь']),
+         destination=words('harbin|харбин', k='додумать'), ready_from=think('07.06.2027'), ready_to=think('09.06.2027'), delivery_from=ANY, delivery_to=think('01.07.2027'), cargo=words('soybean|соев|шротсо'),
+         gng=think('23040000'), tnved=d('2304000001'), origin=think('Россия'), places=think('126'), net_kg=think('126000'), gross_kg=think('126756'), containers=d('6'), tare_kg=NO, rate=d('132600'), service=words('охрана'))
+
+# z2: импорт электроники, итоги в инвойсе, срок «до конца месяца», тара в выгрузке, у заказчика своя ставка
+s, me = Set('z2'), inn('990001616')
+s.text('Переписка.txt', f'''
+02.06.2027, отдел закупок ООО «Ногинск Электро Тест» (ИНН {me}):
+Здравствуйте! Поставщик в Шэньчжэне подтвердил отгрузку, забрать груз можно 14 июня. Инвойс во вложении.
+Конечная станция Электроугли, оттуда машиной на наш склад: Московская обл., г. Ногинск, ул. Складская-Тестовая, 15.
+Груз нужен нам на складе до 31 июля. Вашу цену 498 000 рублей согласовали.''')
+s.word('Invoice SZ-5521', ['COMMERCIAL INVOICE SZ-5521, 1 June 2027', 'Seller: Shenzhen Demo Electronics Ltd., Block 6, Sample Industrial Park, Shenzhen, Guangdong', f'Buyer: OOO Noginsk Elektro Test, Skladskaya-Testovaya 15, Noginsk'],
+       table=[('Item', 'HS code', 'Cartons', 'Net, kg', 'Gross, kg'), ('LED panel 600x600', '9405110090', '420', '5040', '5460'), ('LED driver', '9405990008', '440', '4420', '4860'), ('TOTAL', '', '860', '9460', '10320')], pdf=True)
+s.excel('1С заявка 5521', [['Заявка покупателя', 'ЗП-5521'], ['Контейнер', 'Тип', 'Собственный вес, кг'], [box(570001), '40HC', 3860]])
+s.word('Договор МТ-204', contract('МТ', long=True), pdf=True)
+s.word('ДС 11', ['Дополнительное соглашение № 11 от 31.05.2027', 'к договору транспортной экспедиции № МТ-204 от 18.05.2026', 'Клиент поручает, а Экспедитор принимает к исполнению перевозки по маршруту Шэньчжэнь – Достык – Электроугли.',
+                 'Цена услуг Экспедитора: 356 500 рублей за один 40-футовый контейнер, в том числе вывоз со склада поставщика и железнодорожный тариф.'])
+s.answer('МТ', sender_name=words('shenzhendemo'), sender_inn=NO, sender_country=think('Китай'), sender_address=words('sampleindustrialpark', 'shenzhen'), receiver_name=words('ногинскэлектротест|noginskelektrotest'),
+         receiver_country=think('Россия'), receiver_address=words('ногинск|noginsk', 'складская|skladskaya'), route=words('шэньчжэнь', 'достык', 'электроугли'), destination=words('ногинск|noginsk|электроугли', k='додумать'),
+         ready_from=think('14.06.2027'), ready_to=think('14.06.2027'), delivery_from=ANY, delivery_to=think('31.07.2027'), cargo=words('led|светильник|панел|светодиод'), gng=ANY, tnved=ANY, origin=think('Китай'),
+         places=d('860'), net_kg=d('9460'), gross_kg=d('10320'), containers=think('1'), tare_kg=d('3860'), rate=d('356500'), service=words('356500', 'вывозсосклада'))
+
+# z3: порожние словами «парк», масса тары в тоннах, срок промежутком, ставка в самом договоре
+s, me = Set('z3'), inn('990001717')
+s.word('Обращение', ['ООО «Уральский Терминал Тест»', f'ИНН {me}, Свердловская обл., г. Березовский, ул. Контейнерная-Тестовая, 2', '17.06.2027', 'Прошу вернуть собственнику 20 порожних сорокафутовых контейнеров.',
+                     'Отправка с нашей станции Екатеринбург-Товарный в период 21–25 июня, выгрузка на терминале в Чэнду.', 'Получает Chengdu Sample Containers Ltd, 12 Depot Demo Road, Qingbaijiang, Chengdu.', 'Масса тары одного контейнера 3,85 т.'], pdf=True)
+s.word('Договор СЭ-12', contract('СЭ', ['3.1. За каждый порожний 40-футовый контейнер на направлении Екатеринбург-Товарный – Достык (эксп.) – Чэнду Клиент платит Экспедитору 37 800 рублей, за гружёный 144 600 рублей. Цена включает платформу и тариф.']), pdf=True)
+s.text('Номера.txt', '; '.join(boxes(580001, 20)))
+s.answer('СЭ', sender_name=words('уральскийтерминалтест'), sender_inn=d(me), sender_country=think('Россия'), sender_address=words('березовский', 'контейнерная'), receiver_name=words('chengdusample'), receiver_country=think('Китай'),
+         receiver_address=words('depotdemo', 'chengdu'), route=words('екатеринбург', 'достык', 'чэнду'), destination=words('chengdu|чэнду', k='додумать'), ready_from=think('21.06.2027'), ready_to=think('25.06.2027'), delivery_from=NO, delivery_to=NO,
+         cargo=words('порожн'), gng=ANY, tnved=ANY, origin=ANY, empty=d('Да'), places=think('20'), net_kg=think('77000'), gross_kg=think('77000'), containers=d('20'), tare_kg=think('3850'), rate=d('37800'), service=words('37800', 'платформ'))
+
+# z4: Киргизия, в переписке поправка: контейнеров стало больше
+s, me = Set('z4'), inn('990001818')
+s.text('Переписка с заказчиком.txt', f'''
+21.06.2027 10:12 ООО «Подшипник Тест», ИНН {me}, г. Саратов, пр. Энтузиастов-Тестовый, 64
+Просим организовать доставку подшипников (код 8482109008) в Бишкек, получатель ОсОО «Бишкек Механик Тест», ул. Фрунзе-Тестовая, 300. Нужны 3 контейнера по 20 футов, в каждом 24 ящика, нетто 18 тонн, брутто 18,6 тонны.
+Готовы грузить 1 июля, доставить просим не позднее 20 июля.
+
+21.06.2027 15:40 ООО «Подшипник Тест»
+Поправка к утреннему письму: контейнеров будет 4, а не 3. Остальное без изменений.''')
+s.word('Договор СЭ-12', contract('СЭ'))
+s.word('Протокол цен', ['Протокол согласования договорной цены № 9 от 18.06.2027 к договору № СЭ-12 от 02.09.2026', 'Саратов-2 – Озинки – Аламедин', 'Экспедитору за контейнер 20 футов: 88 400 рублей. Включено: тариф, контейнер, раскредитование.'], pdf=True)
+s.answer('СЭ', sender_name=words('подшипниктест'), sender_inn=d(me), sender_country=think('Россия'), sender_address=words('саратов', 'энтузиастов'), receiver_name=words('бишкекмеханиктест'), receiver_country=think('Кыргызстан'),
+         receiver_address=words('фрунзе'), route=words('саратов', 'озинки', 'аламедин'), destination=words('бишкек|фрунзе|аламедин', k='додумать'), ready_from=think('01.07.2027'), ready_to=think('01.07.2027'), delivery_from=ANY,
+         delivery_to=think('20.07.2027'), cargo=words('подшипник'), gng=think('84821000'), tnved=d('8482109008'), origin=think('Россия'), places=think('96'), net_kg=think('72000'), gross_kg=think('74400'), containers=d('4'),
+         tare_kg=NO, rate=d('88400'), service=words('раскредитование'))
+
+# z5: повтор прошлой перевозки, но груз на контейнер другой
+s = Set('z5')
+s.text('Письмо.txt', '''
+От кого: Северный Картон Тест
+Когда: 05.07.2027
+Добрый день. Нужна ещё одна партия картона в Сямынь для Xiamen Demo Board Trading Ltd, условия те же, что и раньше.
+Отгружаем 5 контейнеров с 19 по 21 июля. В контейнер теперь входит 34 места, 24,5 тонны нетто и 24,9 тонны брутто.''')
+memory = [order('ВК', '14', '01.06.2027', **BOARD, ready_from='07.06.2027', ready_to='09.06.2027', delivery_from='05.07.2027', delivery_to='10.07.2027', containers='2', places='60', net_kg='50000', gross_kg='50900', tare_kg='3900'),
+          order('МТ', '58', '20.06.2027', **PULP, ready_from='25.06.2027', ready_to='27.06.2027', delivery_from='15.07.2027', delivery_to='20.07.2027', containers='3', places='312', net_kg='78000', gross_kg='79560', tare_kg='3800'),
+          order('СЭ', '31', '28.06.2027', **FLOUR, ready_from='01.07.2027', ready_to='01.07.2027', delivery_from='11.07.2027', delivery_to='11.07.2027', containers='6', places='2880', net_kg='144000', gross_kg='144720', tare_kg='2250')]
+s.answer('ВК', memory, number=past('15'), sender_name=words('северныйкартонтест'), sender_inn=past(SND), sender_country=past('Россия'), sender_address=words('новодвинск', k='память'), receiver_name=words('xiamendemoboard'),
+         receiver_country=past('Китай'), receiver_address=words('harbourdemo', k='память'), route=words('новодвинск', 'забайкальск', 'сямынь', k='память'), destination=words('harbourdemo|сямынь', k='память'), ready_from=think('19.07.2027'),
+         ready_to=think('21.07.2027'), delivery_from=ANY, delivery_to=ANY, cargo=words('картон'), gng=past('48051900'), tnved=past('4805199000'), origin=past('Россия'), places=think('170'), net_kg=think('122500'),
+         gross_kg=think('124500'), containers=d('5'), tare_kg=ANY, rate=past('83900'), service=words('83900', k='память'))
+
+# z6: вес в выгрузке вместе с тарой, в 1С вместо груза стоит масса контейнеров, ставка изменилась, срок в днях от погрузки
+s, me = Set('z6'), inn('990001919')
+s.word('Заявка на июль', ['Заявка № 312 от 08.07.2027', 'Наименование груза: карбамид марки Б в мешках, код ТН ВЭД ЕАЭС 3102101000', f'Кто отправляет: {party("ООО «Пермские Удобрения Тест»", me)}, г. Пермь, ул. Промышленная-Тестовая, 96',
+                          'Кому: ТОО «Караганда Агро Тест», БИН 990540000036', 'Куда: г. Караганда, ул. Элеваторная-Тестовая, 5', '3 контейнера 20 футов, в каждом 480 мешков', 'Погрузка 15 июля', 'Срок доставки 12–14 дней с даты погрузки',
+                          'Вес груза в каждом контейнере: нетто 24 000 кг, брутто 24 048 кг'])
+s.excel('Реализация 1С', [['Заявка 312'], ['Номер контейнера', 'Тара, кг', 'Масса с контейнером, кг'], *[[b, 2210, 26258] for b in boxes(590001, 3)], ['Итого, кг', 6630, 78774], ['Цена реализации, руб.', 101500]])
+s.word('Договор МТ-204', contract('МТ'), pdf=True)
+s.word('Приложения о ставках', ['Приложение № 12 от 01.04.2027 к договору № МТ-204 от 18.05.2026', 'Пермь-Сортировочная – Карталы – Караганда-Сортировочная: ставка Экспедитора 71 200 рублей за контейнер 20 футов.',
+                                'Приложение № 14 от 01.07.2027 к договору № МТ-204 от 18.05.2026', 'Пермь-Сортировочная – Карталы – Караганда-Сортировочная: ставка Экспедитора 74 900 рублей за контейнер 20 футов, включая контейнер, тариф и подачу под выгрузку.'], pdf=True)
+s.answer('МТ', sender_name=words('пермскиеудобрениятест'), sender_inn=d(me), sender_country=think('Россия'), sender_address=words('пермь', 'промышленная'), receiver_name=words('карагандаагротест'), receiver_country=think('Казахстан'),
+         receiver_address=words('караганда', 'элеваторная'), route=words('пермь', 'карталы', 'караганда'), destination=words('караганда', k='додумать'), ready_from=think('15.07.2027'), ready_to=think('15.07.2027'),
+         delivery_from=think('27.07.2027'), delivery_to=think('29.07.2027'), cargo=words('карбамид'), gng=think('31021000'), tnved=d('3102101000'), origin=think('Россия'), places=think('1440'), net_kg=think('72000'), gross_kg=think('72144'),
+         containers=d('3'), tare_kg=d('2210'), rate=d('74900'), service=words('74900', 'подачуподвыгрузку|подачаподвыгрузку'))
 
 subprocess.run(['soffice', '--headless', '--convert-to', 'pdf', '--outdir', TMP, *[p for p, _ in pdfs + scans]], check=True, capture_output=True)
 for p, to in pdfs:

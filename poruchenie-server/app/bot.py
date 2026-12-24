@@ -37,7 +37,7 @@ FILL, LIST, GET, RESET = 'Заполнить поручение', 'Добави�
 KEYS = {'keyboard': [[{'text': FILL}], [{'text': LIST}], [{'text': GET}], [{'text': RESET}]], 'resize_keyboard': True, 'is_persistent': True}
 HELLO = (f'Пришлите документы: PDF, Word, Excel, скан, фото или архив ZIP с ними. Потом нажмите кнопку внизу.\n\n«{FILL}»: по заявке, договору и выгрузке из 1С '
          f'пришлю поручение экспедитору в Excel, а потом сделаю из него черновик для Контура.\n\n«{LIST}»: прочитаю договор или лист согласования из 1С и предложу строку.\n\n«{GET}»: пришлю текущий файл.\n\n'
-         'Документы читает ИИ на компьютере компании. После ответа я их забываю, в этом чате всё остаётся. Поля проверенных поручений программа помнит, чтобы заполнять похожие перевозки. Договоры и листы согласования сохраняются вместе со списком.')
+         'Документы читает ИИ внутри компании. После ответа я их забываю, в этом чате всё остаётся. Поля проверенных поручений программа помнит, чтобы заполнять похожие перевозки. Договоры и листы согласования сохраняются вместе со списком.')
 # как сотрудник может назвать столбец, когда исправляет строку
 COLUMN = (('in_do', '^наличие|1сдо'), ('added', '^добавлениев|^добавленв'), ('founding', 'учредительн'), ('sheet', '^лист|листасогл'), ('sent', '^направл'), ('notes', '^примечани'),
           ('status', '^статус'), ('term', '^срок'), ('date', '^дата'), ('number', '^номер'), ('title', '^наименованиедог|^названи|^договор$'), ('partner', '^контрагент|контрагента$|^компания'))
@@ -267,15 +267,15 @@ class Chat:
     def fill(self):
         if not self.docs:
             raise BotError('Сначала пришлите заявку, договор и выгрузку из 1С. Документы старше часа я забываю.')
-        if not (model := llm.find_model()):
-            raise BotError('На компьютере компании ещё не скачан файл ИИ.')
+        if not (model := self.app.engine.model()):
+            raise BotError('На компьютере компании ещё не подключён ИИ.')
         docs, start = list(self.docs), time.time()
         with self.bot.line.place(self.wait_text('Заполняю поручение, обычно это минута или две.')):
             r = self.app.infer(model, docs, lambda *a: None, lambda: False)
         seconds, values = time.time() - start, {k: f['value'] for k, f in r['fields'].items()}
         self.order = {'id': uuid.uuid4().hex[:8], 'values': values, 'found': r['fields'], 'containers': r['containers'], 'signer': '', 'asked': ''}  # asked: что из него уже просили сделать
         full = sum(bool(v) for v in values.values())
-        self.send_excel(r['remarks'], f'Черновик поручения. Заполнено {full} полей из {len(values)} за {max(1, round(seconds / 60))} мин.')
+        self.send_excel(r['remarks'], f'Черновик поручения. Заполнено {full} полей из {len(values)} за {max(1, round(seconds / 60))} мин. ' + r['reserve'])
         name = NAMES.get
         points = lambda status: '\n'.join(f'• {name(k)}: {f["value"][:150]}\n   {f["note"]}' for k, f in r['fields'].items() if f['status'] == status)
         missing = [name(k).lower() for k, f in r['fields'].items() if f['status'] == 'missing']
@@ -366,8 +366,8 @@ class Chat:
                     row = self.rows.add_sheet(x['name'], x['data'], x['text'])
                 elif spisok.is_list(x['name'], x['data']):
                     raise BotError('это сам список договоров, его добавлять не нужно')
-                elif not llm.find_model():
-                    raise BotError('договор читает ИИ, а его файл на компьютере компании ещё не скачан')
+                elif not self.app.engine.model():
+                    raise BotError('договор читает ИИ, а на компьютере компании он ещё не подключён')
                 else:
                     with self.bot.line.place((lambda ahead: None) if told else self.wait_text('Читаю договор, обычно это меньше минуты.')):
                         told = True

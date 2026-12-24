@@ -14,6 +14,7 @@ import llm  # noqa: E402
 import reader  # noqa: E402
 import um  # noqa: E402
 from fields import DATES, DIGITS, FIELDS, NUMBERS  # noqa: E402
+from proverka import mark  # noqa: E402
 
 PRIMER = os.path.join(ROOT, 'primer')
 OTHERS = {'9b': 'unsloth/Qwen3.5-9B-GGUF/Qwen3.5-9B-Q4_K_M.gguf'}  # модели только для сравнения, в программе их нет
@@ -36,33 +37,6 @@ def load(name):
     return want, docs
 
 
-def right(spec, value):
-    if spec['k'] == 'пусто':
-        return not value
-    if not value:
-        return False
-    if 'ot' in spec:
-        d = check.to_date(value)
-        return bool(d) and check.to_date(spec['ot']) <= d <= check.to_date(spec['do'])
-    if 'est' in spec:
-        same = lambda s: check.COUNTRIES.get(s.lower(), s.lower())
-        return same(value) in map(same, spec['est'])
-    v = check.squash(value)
-    return all(any(x in v for x in w.split('|')) for w in spec['slova']) and not any(x in v for x in spec.get('net', ()))
-
-
-def mark(want, found):
-    """[(поле, откуда ответ, итог, значение, помечено ли)]: верно, пусто, ошибка, выдумка"""
-    out = []
-    for k, spec in want['fields'].items():
-        value, status = found[k]['value'], found[k]['status']
-        if spec['k'] == 'не важно' or k == 'date' and spec['k'] == 'пусто' and status != 'ok':  # сегодняшняя дата с пометкой не ошибка
-            continue
-        good = right(spec, value)
-        out.append((k, spec['k'], 'верно' if good else 'выдумка' if spec['k'] == 'пусто' else 'ошибка' if value else 'пусто', value, status != 'ok'))
-    return out
-
-
 def total(marks):
     n = lambda *w: sum(m[2] in w for m in marks)
     silent = sum(m[2] in ('ошибка', 'выдумка') and not m[4] for m in marks)
@@ -76,7 +50,7 @@ def report(results, quiet=()):
         want, _ = load(name) if name not in CACHE else CACHE[name]
         CACHE[name] = (want, None)
         marks = mark(want, found)
-        everything.setdefault((model, 'контрольные' if name[0] == 'k' else 'для настройки' if name[0] == 'n' else 'прежние a, b, c'), []).extend(marks)
+        everything.setdefault((model, {'k': 'контрольные', 'n': 'для настройки', 'z': 'свежие'}.get(name[0], 'прежние a, b, c')), []).extend(marks)
         print(f'{model} {name}: {total(marks)}')
         if name[0] not in quiet:
             for k, kind, result, value, flagged in marks:
@@ -106,7 +80,7 @@ def other(name):
 def main():
     if sys.argv[1] == '--log':
         lines = [json.loads(x.split('##', 1)[1]) for p in sys.argv[2:] for x in open(p, encoding='utf-8') if '##{' in x]
-        return report([(x['model'], x['set'], x['fields']) for x in lines], quiet='k')
+        return report([(x['model'], x['set'], x['fields']) for x in lines], quiet='kz')
     model = next((m for m in llm.MODELS if m['id'] == sys.argv[1]), None) or other(sys.argv[1])
     model['path'] = os.path.join(llm.models_dir(), model['file'])
     if not os.path.exists(model['path']):
@@ -123,11 +97,15 @@ def main():
             print(f'{name}: {e}')
             continue
         seconds = round(time.time() - t)
+        text = ''.join(t for _, t in docs)
+        c, answer = engine._http('POST', '/tokenize', {'content': text})
+        print(f'{name}: знаков {len(text)}, из них цифр {sum(x.isdigit() for x in text)}, токенов {len(json.loads(answer.read())["tokens"])}', flush=True)
+        c.close()
         print('##' + json.dumps({'model': model['id'], 'set': name, 'seconds': seconds, 'fields': r['fields'], 'remarks': r['remarks'], **more}, ensure_ascii=False), flush=True)
         print(f'{model["id"]} {name}: {seconds} с', flush=True)
         results.append((model['id'], name, r['fields']))
     engine.stop()
-    report(results, quiet='k')
+    report(results, quiet='kz')
 
 
 if __name__ == '__main__':

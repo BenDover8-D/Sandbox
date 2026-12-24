@@ -1,4 +1,4 @@
-"""Локальный ИИ: файл модели, запуск llama-server на этом компьютере и запрос к нему. Документы никуда не отправляются."""
+"""ИИ: файл модели, запуск llama-server на этом компьютере и запрос к нему. Документы никуда не отправляются, пока человек сам не подключит ИИ на сервере (remote.py)."""
 import ctypes
 import hashlib
 import http.client
@@ -42,8 +42,26 @@ PROMPT = '''Ты заполняешь поручение экспедитору 
 Ответ: только JSON, где ключи это коды полей, а значения строки.'''
 
 
+TOO_LONG = 'Документы слишком длинные и целиком в ИИ не помещаются. Уберите лишние файлы или оставьте только нужные страницы договора.'
+
+
 class AIError(Exception):
     """Текст ошибки показывается сотруднику."""
+
+
+class Down(AIError):
+    """ИИ на сервере недоступен: можно взять запасную модель на этом компьютере."""
+
+
+def parse(text, fields):
+    """Ответ ИИ: {код поля: текст}, во втором вопросе {код поля: объект}. Рассуждения и текст вокруг JSON отбрасываются."""
+    plain = lambda v: ', '.join(map(str, v)) if isinstance(v, list) else str(v or '')
+    try:
+        text = text.rpartition('</think>')[2]
+        answer = json.loads(text[text.index('{'):text.rindex('}') + 1])
+        return {k: v if isinstance(v := answer.get(k), dict) and f['type'] == 'object' else plain(v) for k, f in fields.items()}
+    except (ValueError, AttributeError) as e:
+        raise AIError('ИИ ответил непонятно. Попробуйте ещё раз.') from e
 
 
 def data_dir():
@@ -148,7 +166,8 @@ def _kill_with_parent(proc):
 
 
 class Engine:
-    def __init__(self):
+    def __init__(self, remote=None):
+        self.remote, self.by = remote, threading.local()  # by.names: кто отвечал на вопросы в этом потоке
         self.proc, self.port, self.key, self.job, self.used, self.lock = None, 0, '', None, 0, threading.Lock()
         threading.Thread(target=self._idle, daemon=True).start()
 
@@ -166,6 +185,10 @@ class Engine:
             self.proc.kill()
             self.proc.wait()
             self.proc = None
+
+    def model(self):
+        """Кто читает документы: ИИ на сервере, если его подключили, иначе файл на этом компьютере. None: никакого ИИ пока нет."""
+        return self.remote.card() if self.remote and self.remote.on else find_model()
 
     def threads(self):
         """Не больше половины процессора: сервер общий."""
@@ -230,13 +253,25 @@ class Engine:
             if cancelled():
                 raise AIError('Остановлено.')
         try:
-            return self._ask(model, system, user, fields, progress, cancelled, more)
+            if model.get('remote'):
+                try:
+                    return self._by(model, self.remote.ask(model, system, user, fields, progress, cancelled, more))
+                except Down as e:
+                    self.remote.problem = f'{e} ({time.strftime("%H:%M")})'
+                    if model.get('strict') or not (spare := find_model()):
+                        raise
+                    model = spare
+            return self._by(model, self._ask(model, system, user, fields, progress, cancelled, more))
         except (OSError, http.client.HTTPException) as e:
             self.stop()
             raise AIError('Связь с ИИ прервалась. Попробуйте ещё раз.') from e
         finally:
             self.used = time.time()
             self.lock.release()
+
+    def _by(self, model, answer):
+        self.by.names = [*getattr(self.by, 'names', []), model['title']]
+        return answer
 
     def _ask(self, model, system, user, fields, progress, cancelled, more):
         progress('Запускаю ИИ', 0)
@@ -275,9 +310,4 @@ class Engine:
             c.close()
         if finish == 'length':
             raise AIError('Ответ ИИ не поместился. Уберите лишние файлы и попробуйте ещё раз.')
-        try:
-            text = text.rpartition('</think>')[2]
-            answer = json.loads(text[text.index('{'):text.rindex('}') + 1])
-            return {k: (answer.get(k) if isinstance(answer.get(k), dict) else {}) if f['type'] == 'object' else str(answer.get(k) or '') for k, f in fields.items()}
-        except (ValueError, AttributeError) as e:
-            raise AIError('ИИ ответил непонятно. Попробуйте ещё раз.') from e
+        return parse(text, fields)

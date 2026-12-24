@@ -26,6 +26,7 @@ import output  # noqa: E402
 import pamyat  # noqa: E402
 import proshlye  # noqa: E402
 import reader  # noqa: E402
+import remote  # noqa: E402
 import spisok  # noqa: E402
 import stroki  # noqa: E402
 import um  # noqa: E402
@@ -41,7 +42,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 class App:
     def __init__(self):
         self.token, self.seen, self.lock = secrets.token_urlsafe(24), time.time(), threading.RLock()
-        self.engine, self.download = llm.Engine(), llm.Download()
+        self.engine, self.download = llm.Engine(remote.Remote()), llm.Download()
         self.settings_path = os.path.join(llm.data_dir(), 'nastroiki.json')
         try:
             with open(self.settings_path, encoding='utf-8') as f:
@@ -65,12 +66,12 @@ class App:
                 self.reset()
 
     def state(self):
-        model = llm.find_model()
+        model, spare = self.engine.model(), llm.find_model()
         d = self.download
         return {'version': VERSION, 'docs': [{'name': x['name'], 'folder': x['folder'], 'scan': x['scan'], 'past': bool(x['past'])} for x in self.docs],
                 'forget': self.issued and max(1, round((self.issued + FORGET_SECONDS - time.time()) / 60)),
                 'company': self.company, 'signer': self.signer, 'transport': self.transport, 'transports': epe.TRANSPORT, 'job': self.job, 'error': self.error, 'result': self.result,
-                'model': model and model['title'], 'data': llm.data_dir(), 'models_dir': llm.models_dir(),
+                'model': model and model['title'], 'spare': spare and spare['title'], 'ai': self.engine.remote.state(), 'data': llm.data_dir(), 'models_dir': llm.models_dir(),
                 'free_gb': round(shutil.disk_usage(llm.data_dir()).free / 1e9),
                 'models': [{k: m[k] for k in ('id', 'title', 'about', 'size', 'url', 'file')} for m in llm.MODELS],
                 'download': {'active': d.active, 'done': d.done, 'total': d.total, 'error': d.error, 'stage': d.stage},
@@ -108,8 +109,11 @@ class App:
 
     def infer(self, model, docs, progress, cancelled):
         """Поручение по документам из программы или бота: ИИ, выводы, память и сохранённые договоры."""
-        return um.fill(self.engine, model, [(x['name'], x['text']) for x in docs if not x['past']], self.company, progress, cancelled, memory=self.memory,
-                       samples=[x['past'] for x in docs if x['past']], library=self.contracts.saved)
+        self.engine.by.names = []
+        r = um.fill(self.engine, model, [(x['name'], x['text']) for x in docs if not x['past']], self.company, progress, cancelled, memory=self.memory,
+                    samples=[x['past'] for x in docs if x['past']], library=self.contracts.saved)
+        reserve = [n for n in self.engine.by.names if n != model['title']]
+        return {**r, 'ai': ' и '.join(dict.fromkeys(self.engine.by.names)), 'reserve': reserve and f'{self.engine.remote.problem} Работала запасная модель {reserve[0]} на этом компьютере.' or ''}
 
     def set_company(self, company):
         self.company = ' '.join(company.split())[:200]
@@ -141,7 +145,7 @@ class App:
 
     def fill(self):
         with self.lock:
-            model = llm.find_model()
+            model = self.engine.model()
             if self.job or not self.docs or not model:
                 return
             self.job, self.result, self.error, self.cancel = {'stage': 'Запускаю ИИ', 'part': 0, 'started': time.time()}, None, '', False
@@ -276,6 +280,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 app.kontur.choose(data['box'])
             elif path == '/api/kontur/off':
                 app.kontur.disconnect()
+            elif path == '/api/ai/check':
+                app.engine.remote.check(data['url'], data.get('key', ''), data.get('model', ''))
+            elif path == '/api/ai/on':
+                app.engine.remote.turn_on()
+            elif path == '/api/ai/off':
+                app.engine.remote.turn_off(data.get('forget', False))
             elif path == '/api/download':
                 app.download.start(next(m for m in llm.MODELS if m['id'] == data['id']))
             elif path == '/api/download-stop':
@@ -312,7 +322,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.reply({})
         except reader.ReadError as e:
             self.reply({'error': str(e)}, status=422)
-        except (spisok.ListError, bot.BotError, kontur.KonturError) as e:
+        except (spisok.ListError, bot.BotError, kontur.KonturError, llm.AIError) as e:
             self.reply({'error': str(e)}, status=409)
         except (KeyError, ValueError, TypeError, StopIteration):
             self.reply({'error': 'неверный запрос'}, status=400)
