@@ -11,7 +11,7 @@ import uliki
 import vyvod
 from fields import DATES, FIELDS, NAMES, NUMBERS
 from strany import low
-from sroki import ARRIVE, READY, periods
+from sroki import ARRIVE, OTHER, READY, periods, written
 from uliki import COUNT, FORM, joined, ours
 
 # поле: (есть ли о чём спрашивать, как рассуждает опытный сотрудник)
@@ -36,7 +36,7 @@ TIPS = {
     'gng': (r'гнг', 'только из документов'),
     'tnved': (r'тн ?вэд|hs ?code|код товара', 'только из документов'),
     'origin': (r'происхожд|origin|made in|производ', 'где произведён груз; если не сказано, страна отправителя'),
-    'places': (r'мест|кип|рулон|пакет|пал+ет|короб|ящик|мешк|боч|бэг|биг|ctns|cartons|cases|pkgs|шт', 'сколько всего мешков, рулонов, пакетов, ящиков; если названо на один контейнер, умножь на число контейнеров; число контейнеров сюда не пиши'),
+    'places': (r'(?<!в)мест|кип|рулон|пакет|пал+ет|короб|ящик|мешк|боч|бэг|биг|ctns|cartons|cases|pkgs|шт', 'сколько всего мешков, рулонов, пакетов, ящиков; если названо на один контейнер, умножь на число контейнеров; число контейнеров сюда не пиши'),
     'net_kg': (r'нетто|вес|масс|тонн|\bт\b|кг|n\.?w|net', 'чистый вес всего груза в килограммах без тары; вес на один контейнер умножь на число контейнеров'),
     'gross_kg': (r'брутто|вес|масс|тонн|\bт\b|кг|g\.?w|gross', 'вес всего груза с упаковкой в килограммах, без веса самих контейнеров'),
     'containers': (r'контейнер|40|20|hc', 'сколько контейнеров едет'),
@@ -90,6 +90,40 @@ def _count(text, known):
     return str(vyvod.amount(str(round(n, 3)))) if n > 0 else None
 
 
+def _quoted(why, docs):
+    """Строка документа, на которую ИИ сослался: (файл, строка, дата документа) или None"""
+    words = lambda s: {check.squash(w) for w in re.findall(r'[\w.,-]{3,}', s)} - {''}
+    said, best = words(why), (0, None)
+    for name, text in docs if len(said) > 1 else ():
+        for line in text.split('\n'):
+            mine = words(line)
+            both = len(said & mine)
+            score = both > 1 and max(both / len(said), both / len(mine))
+            if score > best[0]:
+                best = score, (name, line, written(text))
+    return best[1] if best[0] >= 0.7 else None
+
+
+def _dated(k, value, why, docs, found):
+    """Срок по словам, на которые сослался ИИ: он находит нужное место, а «третью декаду октября» в числа переводит программа. (дата, место) или None"""
+    mine, other = (ARRIVE, READY) if k.startswith('delivery') else (READY, ARRIVE)
+    hit = _quoted(why, docs)
+    if hit and (re.search(mine, low(hit[1])) or not re.search(other, low(hit[1]))):
+        name, line, when = hit
+        text = (f'Дата: {when:%d.%m.%Y}\n' if when else '') + line
+        spans = {s[:2] for s in periods([(name, text)], mine if re.search(mine, low(line)) else '') if s[3] == line}
+        if len(spans) == 1:
+            first, last = next(iter(spans))
+            return (last if k.endswith('_to') or not first else first), (name, line)
+    if k.startswith('delivery') and (day := check.to_date(value)):  # ИИ сам прибавил срок в пути к дню готовности
+        waits = {int(m[1]) * (7 if m[2] == 'нед' else 1) for _, t in docs for x in low(t).split('\n') if not re.search(OTHER, x)
+                 for m in re.finditer(r'(?<!\d)(\d{1,3})\W{0,2}(?:[а-я]{1,12} )?(сут|дн|нед|day)', x) if re.search(rf'(?<!\d){m[1]}(?!\d)', why)}
+        for x in ('ready_from', 'ready_to'):
+            if (ready := check.to_date(found[x]['value'])) and (day - ready).days in waits:
+                return day, hit[:2] if hit else ('', '')
+    return None
+
+
 def merge(found, answer, docs):
     """Второй ответ ИИ. Берётся то, что подтверждается документами: само значение, цитата или расчёт."""
     text = ' '.join(t for _, t in docs)
@@ -110,6 +144,10 @@ def merge(found, answer, docs):
             days = lambda rx: {d for span in periods(text_docs, rx) for d in span[:2] if d}
             if check.to_date(value) in days(other) - days(mine):
                 continue
+            if exact := _dated(k, value, why, docs, found):
+                if exact[0].strftime('%d.%m.%Y') != found[k]['value'] or found[k]['status'] == 'check':
+                    vyvod.put(found, k, exact[0].strftime('%d.%m.%Y'), why, vyvod.THOUGHT, exact[1])
+                continue
             if not place and check.to_date(value) not in days(''):  # даты, которых в документах нет ни прямо, ни расчётом
                 continue
         words = [check.squash(w) for w in re.findall(r'[\w.,-]{4,}', why)]
@@ -118,7 +156,8 @@ def merge(found, answer, docs):
             continue
         note = why if proved else 'ИИ предположил это сам, в документах основания не видно' + (f': {why}' if why else '')
         vyvod.put(found, k, value, note or 'ИИ нашёл со второго раза', vyvod.THOUGHT if proved else 'check', place[:2] if place else ('', ''))
-        if not (place and place[2]) and not (computed and computed != raw) or k == 'places' and value == found['containers']['value']:
+        loose = k == 'places' and computed != raw and not any((p := check.locate(k, n, docs)) and p[2] for n in re.findall(r'\d+', raw.split('=')[0]) if n != found['containers']['value'])  # «2*4», а двух мест в документах нет
+        if not (place and place[2]) and not (computed and computed != raw) or loose or k == 'places' and value == found['containers']['value']:
             found[k]['guess'] = True  # рассуждение ИИ слабее того, что было в прошлом поручении
 
 
@@ -211,5 +250,6 @@ def rules(answer, docs, company='', past=(), second=None):
     docs = ours(docs)
     found, numbers, base = first(answer, docs, past, company=company)
     if second:
-        merge(found, second, docs)
+        asked = questions(found, joined(docs))
+        merge(found, {k: x for k, x in second.items() if k in asked}, docs)
     return last(found, numbers, base, docs, past)

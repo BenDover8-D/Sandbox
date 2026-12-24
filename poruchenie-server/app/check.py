@@ -3,11 +3,11 @@ import re
 from datetime import date
 
 from fields import COUNTRY, DATES, DIGITS, FIELDS, NAMES, NUMBERS
-from strany import COUNTRIES, TITLES, country, named
+from strany import COUNTRIES, LETTERS, TITLES, country, low, named
 
 MONTHS = ['январ', 'феврал', 'март', 'апрел', 'ма', 'июн', 'июл', 'август', 'сентябр', 'октябр', 'ноябр', 'декабр']
 # слова, рядом с которыми число действительно означает это поле
-NEAR = {'places': r'мест|кип|рулон|пакет|паллет|поддон|короб|ящик|боч|бэг|мешк|ctns|cartons|cases|packages|pkgs|pallets', 'net_kg': r'нетто|n\.? ?w\b|\bnet\b',
+NEAR = {'places': r'(?<!в)мест|кип|рулон|пакет|паллет|поддон|короб|ящик|боч|бэг|мешк|ctns|cartons|cases|packages|pkgs|pallets', 'net_kg': r'нетто|n\.? ?w\b|\bnet\b',
         'gross_kg': r'брутто|g\.? ?w\b|\bgross\b', 'containers': r'контейнер|количество|кол-во|\d\s?[xх×*]\s?(20|40|45)|container', 'tare_kg': r'тар[аы]|собственн\w+ (вес|масс)|\btare\b', 'rate': r'ставк|стоимост|руб|цена'}
 
 
@@ -45,6 +45,8 @@ def numbers_in(text):
         for part in re.split(r'[ \u00a0\u202f]', m[0]):  # «5 100 000»: 5 мест и 100 000 кг
             if part.isdigit():
                 found.add(float(part))
+    for m in re.finditer(r'(?<![\d.,])[1-9]\d{0,2}(?:,\d{3})+(?![\d,])', text):  # «14,880 KGS» по-английски это 14 880
+        found.add(float(m[0].replace(',', '')))
     return found
 
 
@@ -59,6 +61,12 @@ def date_in(d, text):
         if (int(m[1]), int(m[2])) == (d.day, d.month) and (not m[3] or int(m[3]) % 100 == d.year % 100):
             return True
     return d.isoformat() in t or bool(re.search(rf'(?<!\d)0?{d.day}(?!\d)', t) and MONTHS[d.month - 1] in t)
+
+
+def date_of_paper(d, line):
+    """Дата в строке это дата самого документа, а не срок перевозки."""
+    t = re.sub(rf'(?:\bот|№\s*\S+|\b(?:дата|date|dated|sent|отправлено|когда)\b(?:\s*(?:документа|письма|заявки|договора|составления))?\s*[:|]?)\s*[«"]?\s*0?{d.day}[»"]?(?:[./-]0?{d.month}|\s+{MONTHS[d.month - 1]}[а-я]*)[./\s-]*(?:{d.year}|{d.year % 100:02})?', ' ', line.lower())
+    return t != line.lower() and not date_in(d, t)
 
 
 MISREAD = str.maketrans('OОоoQDЗзБбlI|!ВSТ', '00000033661111857')
@@ -108,6 +116,8 @@ def locate(key, value, docs):
         for line in t.split('\n'):
             if key in DATES:
                 ok = date_in(to_date(value), line)
+                if ok and key not in ('date', 'number') and date_of_paper(to_date(value), line):  # «Приложение № 8 от 01.10.2027», «Дата: 01.10.2027»
+                    weak, ok = weak or (n, line, False), False
             elif key in NUMBERS:
                 ok = number_in(to_number(value), line)
                 if ok and not re.search(NEAR[key], line, re.I):
@@ -143,7 +153,7 @@ def normal(key, raw):
     if key == 'empty':
         return 'Да' if raw.lower().startswith('да') else 'Нет'
     if key in COUNTRY:
-        return TITLES.get(COUNTRIES.get(raw.lower()), raw)
+        return TITLES.get(COUNTRIES.get(low(raw).replace('.', '').strip()) or LETTERS.get(raw.strip(' .').upper()), raw)  # «PRC», «CN»
     if raw.count('«') > raw.count('»'):  # ИИ иногда закрывает «кавычку другим знаком"
         raw = re.sub(r'(«[^»"]*)"', r'\1»', raw)
     return raw

@@ -387,7 +387,13 @@ class Chat:
     def _run(self, p, units):
         """Заполняет поручения пачки по одному. В своём потоке, поэтому сотрудник может сразу исправлять готовые."""
         alive, start, total = lambda: self.pack is p and self.bot.chats.get(self.id) is self, time.time(), len(p['plan']['units'])
-        bad, drafts, failed, tell, p['left'] = [], [], 0, self.wait_text(None), list(units)
+        bad, drafts, failed, busy, tell, p['left'] = [], [], 0, True, self.wait_text(None), list(units)
+
+        def free():
+            """Раньше последнего сообщения: в ответ на него сразу могут прислать ещё документ или нажать кнопку."""
+            nonlocal busy
+            if busy:
+                p['run'] = busy = False
         try:
             for u in units:
                 if not alive() or failed > 1:  # два раза подряд: дело не в документах
@@ -415,17 +421,21 @@ class Chat:
                         drafts.append(f'{no}. {u["title"]}: {e}')
                 tell, self.used = lambda ahead: None, time.time()
             if alive():
+                free()
                 again = {'reply_markup': {'inline_keyboard': [[{'text': AGAIN, 'callback_data': f'b:{p["id"]}:r:0'}]]}} if p['left'] else {}
                 self.say('\n\n'.join(x for x in (
                     f'Готово, поручений: {len(p["done"])} из {total}, за {max(1, round((time.time() - start) / 60))} мин. Посмотрите каждое.' if p['done'] else '',
                     'Не получилось:\n' + '\n'.join(bad) if bad else '', 'Черновики в Контуре не создал:\n' + '\n'.join(drafts) if drafts else '', f'Ещё не начинал: {len(p["left"]) - len(bad)}.' if len(p['left']) > len(bad) else '', 'Чтобы исправить поле, ответьте на файл нужного поручения, например «Вес нетто, кг: 78000».' if p['done'] else '',
                     '' if p['left'] else 'Документы я забыл, поля поручений помню ещё час.') if x), **again)
         except TelegramError as e:
+            free()
             self.sorry(f'Telegram не дал мне это сделать, ошибка {e.code}. Попробуйте ещё раз.')
         except Exception as e:
+            free()
             self.sorry(f'Не получилось, внутренняя ошибка {type(e).__name__}. Попробуйте ещё раз.')
         finally:
-            p['run'], self.used = False, time.time()
+            free()
+            self.used = time.time()
             if not p['left']:
                 p['docs'] = []
 

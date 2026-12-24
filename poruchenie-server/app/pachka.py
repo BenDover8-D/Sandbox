@@ -17,7 +17,7 @@ from strany import CHINA, cities, low
 NEW, ALL, NOBODY = 'новое', 'всем', 'никому'  # что человек может решить о документе, кроме ключа поручения
 MAX_UNITS = 60
 CONTRACT = re.compile(r'\W*(?:договор|контракт|дополнительное соглашение|доп\.? ?соглашение|приложени[ея]|протокол|соглашение|дс \d|contract|agreement|annex|appendix|addendum)\b')
-PARTIES = re.compile(r'именуем\w+ (?:в дальнейшем|далее)|\(\s*далее\b|предмет договора|hereinafter|referred to as')
+PARTIES = re.compile(r'именуем\w+\s+(?:в дальнейшем|дал[ие]е|как\b)|именуем\w+\s*[«"“]|\(\s*(?:в )?дал(?:[ие]е|ьнейшем)\b|с одной стороны|предмет договора|hereinafter|referred to as')
 REQUEST = re.compile(r'\W*(?:транспортн\w+ |shipping |transport(?:ation)? |delivery )?(?:заявк[аи]|заказ(?! клиент| покупател| поставщик)|поручение|инструкци[яи]|запрос на|форма (?:на |для )?(?:перевоз|заяв|достав)|докладная|служебная записка|'
                      r'обращение|request|order|booking|instructions?|si \d)')
 PAPER = re.compile(r'\W*(?:commercial |proforma |pro-forma |про?форма[- ])?(?:invoice|inv\b|ci \w*\d|pl \w*\d|packing|proforma|pro-forma|инвойс|упаковочн|сч[её]т|накладн|смгс|cmr|сертификат|certificate|декларац|declaration|паспорт|реестр|список|'
@@ -267,9 +267,9 @@ ENGLISH = {'client': 'клиент', 'customer': 'заказчик', 'forwarder'
 def our_role(text, ours):
     """Кем договор называет нашу компанию: «клиент», «экспедитор» … или пусто."""
     text, start = low(text), 0
-    for m in re.finditer(r'(?:именуем\w+|\(\s*(?:в |именуем\w+ )?дал[ие]е|referred to as|hereinafter)[^«"“]{0,40}[«"“](\w+)', text):
+    for m in re.finditer(r'\(\s*(?:в\s+)?дал(?:[ие]е|ьнейшем)\s*(?:по тексту\s*)?[–—:-]?\s*(\w+)\s*\)|(?:именуем\w+|\(\s*(?:в |именуем\w+ )?дал[ие]е|referred to as|hereinafter)[^«"“]{0,40}[«"“](\w+)', text):
         if any(len(x) > 3 and x in squash(text[start:m.start()]) for x in ours):
-            return ENGLISH.get(m[1], m[1])
+            return ENGLISH.get(m[1] or m[2], m[1] or m[2])
         start = m.end()
     for m in re.finditer(r'(?m)^\W*(?:\w+\s*/\s*)?(клиент|заказчик|экспедитор|исполнитель)\b\W{0,4}([^\n]*(?:\n[^\n]*)?)', text):  # подписи в конце: «Клиент:», под ним наша компания
         if any(len(x) > 3 and x in squash(m[2]) for x in ours):
@@ -279,13 +279,14 @@ def our_role(text, ours):
 
 def families(contracts, ours):
     """Договор вместе с его приложениями и соглашениями: [{'id', 'title', 'who', 'name', 'docs', 'signs', 'ways', 'ours'}]. title: как назвать его человеку, who и name: с кем он."""
-    out = {}
-    for name, text in contracts:
+    out, whole = {}, dict(uliki.joined(contracts))
+    for name, source in contracts:
+        text = whole[name]  # PDF режет названия сторон на строки
         head = low(re.sub(r'(?<=\w)-\n(?=\w)', '-', text[:1500]))
         base = re.search(r'к договору[^\n]{0,60}?(?:№|\bn\b|\bno\b\.?)\s*([\w/-]*\d[\w/-]*)', head) or DEAL.search(head)
         id = number_key(base[1]) if base else name
         f = out.setdefault(id, {'id': id, 'title': f'№ {base[1].upper()}' if base else name, 'who': '', 'docs': [], 'signs': {}, 'ways': set(), 'ours': '', 'name': ''})
-        f['docs'].append((name, text))
+        f['docs'].append((name, source))
         f['signs'].update(signs(text, ours, name))
         f['ways'] |= ways(text)
         f['ours'] = f['ours'] or our_role(text, ours)

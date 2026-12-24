@@ -7,7 +7,7 @@ from datetime import timedelta
 import sroki
 import uliki
 from check import date_in, misread, squash, to_date, to_number
-from strany import country, low
+from strany import COUNTRIES, country, low
 from uliki import amount, human
 
 THOUGHT = 'thought'
@@ -59,6 +59,9 @@ def complete(found, docs, numbers):
     _cargo(found, docs, numbers, value, number, sure, literal)
     _places(found, value, sure)
     _money(found, docs, value, number, sure)
+    line = low(found['rate']['line'])
+    if value('rate') and (m := re.search(r'\busd\b|\$|доллар\w*|\bcny\b|\brmb\b|юан\w*|\beur\b|€|\bевро\b|тенге|\bkzt\b', line)) and not re.search('руб|₽', line):
+        found['rate'].update(status='check', note=f'в документе ставка не в рублях, а «{m[0]}»: пересчитайте')
     _dates(found, docs, value, day, sure)
 
 
@@ -113,6 +116,9 @@ def _sides(found, docs, value, sure, literal):
             literal(key, text, place)
         elif not sure(key) and squash(text) != squash(value(key)) and key != 'cargo':
             put(found, key, text, 'так подписано в документе', place=place)
+    for key, (text, *place) in uliki.sides(docs).items():
+        if not value(key):
+            literal(key, text, place)
     for key, name in (('client', value('client')), ('forwarder_details', value('forwarder_name') or value('forwarder_details'))):
         full = uliki.company(docs, name.split(',')[0])
         if full and squash(full[0]) != squash(value(key)) and (not sure(key) or squash(value(key)) in squash(full[0])):
@@ -151,14 +157,14 @@ def _cargo(found, docs, numbers, value, number, sure, literal):
             found[key].update(status='check', note=f'в документе {human(now)}, а {why} получается {human(n)}: сверьте')
 
     news = sroki.corrections(docs)
-    many, (one, piece), late = uliki.tables(docs), uliki.loads(docs), uliki.loads(news)  # сказанное в поправке важнее заявки
+    many, (one, piece), late = uliki.tables(docs), uliki.loads(docs), uliki.loads(news)  # сказанное в поправке важнее заявки, новые поправки впереди
     one, piece = one | late[0], piece | late[1]
     boxed = [t for t in many if t['boxes']]
     if numbers and number('containers') != len(numbers) and not sure('containers'):
         put(found, 'containers', len(numbers), 'посчитаны номера контейнеров в документах')
     elif numbers and number('containers') == len(numbers) and not sure('containers'):
         found['containers'].update(status='ok', note='столько же номеров контейнеров в документах')
-    elif not numbers and (said := uliki.boxes(news) or not sure('containers') and uliki.boxes(docs)):
+    elif not numbers and (said := next((n for x in news if (n := uliki.boxes([x]))), None) or not sure('containers') and uliki.boxes(docs)):
         literal('containers', said[0], said[1:])
     count = number('containers')
 
@@ -179,7 +185,12 @@ def _cargo(found, docs, numbers, value, number, sure, literal):
             put(found, 'tare_kg', each, f'одинаковая во всех строках файла {t["file"]}', place=(t['file'], t['line']))
     elif 'tare_kg' in one and not sure('tare_kg') and number('tare_kg') != one['tare_kg'][0]:
         literal('tare_kg', one['tare_kg'][0], one['tare_kg'][1:])
-    tare = number('tare_kg')
+    if (tare := number('tare_kg')) and not 1500 <= tare <= 8000:  # пустой контейнер весит от двух до пяти тонн, другое число ИИ взял из чужого столбца
+        if 1.5 <= tare <= 8:
+            found['tare_kg']['value'] = str(amount(str(round(tare * 1000, 3))))
+        else:
+            put(found, 'tare_kg', '', '', 'missing')
+        tare = number('tare_kg')
 
     if value('empty') == 'Да':
         if count:
@@ -236,6 +247,8 @@ def _places(found, value, sure):
             put(found, key, place[0], place[1] + (f'. В документе стоит «{value(key)}», но адрес {title} в другой стране' if value(key) else ''))
         elif place and not sure(key):
             put(found, key, *place)
+    if value('origin') and low(value('origin')) not in COUNTRIES and (place := country(value('origin'))):  # «Республика Хакасия», «Wuhan, China»
+        put(found, 'origin', *place, place=(found['origin']['file'], found['origin']['line']))
     if (not value('origin') or found['origin']['status'] == 'check' and not found['origin']['file']) and value('sender_country') and value('empty') != 'Да':
         put(found, 'origin', value('sender_country'), 'в документах не названа, взята страна грузоотправителя')
     if not value('destination'):
@@ -249,8 +262,16 @@ def _places(found, value, sure):
 
 def _money(found, docs, value, number, sure):
     """Маршрут, ставка и услуга экспедитора"""
-    ways, got = uliki.routes(docs), rate(found, docs)
-    now = stations(value('route'))
+    ways, (start, finish) = uliki.routes(docs), uliki.ends(docs)
+    now, meets = stations(value('route')), lambda way, places, i: any(same(way[i], x) for x in places)
+    if now and not meets(now, finish, -1):  # ИИ списал первую строку тарифа, а в заявке другая станция назначения или получатель в другой стране
+        abroad, land = value('receiver_country'), lambda way: (country(way[-1]) or [''])[0]
+        better = [w for w in ways if meets(w[0], finish, -1) and (not start or meets(w[0], start, 0))] if finish else \
+            [w for w in ways if same(w[0][0], now[0]) and land(w[0]) == abroad] if abroad and land(now) not in ('', abroad) and not any(squash(now[-1]) in squash(t) for n, t in docs if n not in {w[1] for w in ways}) else []
+        if better and len({squash(''.join(w[0])) for w in better}) == 1:
+            put(found, 'route', ' - '.join(better[0][0]), 'по станции назначения в заявке' if finish else f'получатель в другой стране: {abroad}', THOUGHT, better[0][1:])
+            now = better[0][0]
+    got = rate(found, docs)
     fits = [w for w in ways if (not now or len(w[0]) >= len(now) + sure('route') and same(w[0][0], now[0]) and same(w[0][-1], now[-1]))]
     if not fits and not sure('route'):  # ИИ назвал город вместо станции
         fits = [w for w in ways if same(w[0][-1], now[-1]) or same(w[0][0], now[0])]
@@ -286,12 +307,13 @@ def _money(found, docs, value, number, sure):
 
 def _dates(found, docs, value, day, sure):
     """Готовность и доставка"""
-    days = sroki.transit(docs)
+    news = sroki.corrections(docs)  # сказанное в поправке важнее заявки
+    days = sroki.transit(news) or sroki.transit(docs)
     for a, b, words in (('ready_from', 'ready_to', sroki.READY), ('delivery_from', 'delivery_to', sroki.ARRIVE)):
-        spans = sroki.periods(docs, words)
-        if len({s[:2] for s in spans}) == 1:
+        said = [sroki.periods(x, words) for x in (*([n] for n in news), docs)]
+        if spans := next((x for x in said if len({s[:2] for s in x}) == 1), ()):
             first, last, file, line, guessed = spans[0]
-            on_line = lambda k: day(k) and date_in(day(k), line)
+            on_line = lambda k: day(k) and date_in(day(k), line) and date_in(day(k), sroki.latest(sroki.plain(line)))  # но не «вместо 22-го»
             for key, d in ((a, first), (b, last)):
                 if d and day(key) != d and not on_line(key):
                     put(found, key, d.strftime('%d.%m.%Y'), 'год взят по дате документа' if guessed else '', THOUGHT if guessed else 'ok', (file, line))
@@ -320,7 +342,7 @@ def rate(found, docs):
     why = []
     for reason, fits in (('размер контейнера', lambda r: not boxes or not r['sizes'] or r['sizes'] & boxes), ('порожние или гружёные', lambda r: r['empty'] is None or r['empty'] == (value('empty') == 'Да')),
                          ('срок действия', lambda r: not ready or not r['span'] or (r['span'][0] or ready) <= ready <= (r['span'][1] or ready)),
-                         ('маршрут', lambda r: not way or not re.search(r'\s[-–—]\s', r['about']) or all(s in squash(r['about']) for s in (way[0], way[-1])))):
+                         ('маршрут', lambda r: not way or not re.search(r'\s[-–—]\s', r['about']) or 0 <= squash(r['about']).find(way[0]) < squash(r['about']).rfind(way[-1]))):
         left = [r for r in some if fits(r)]
         if left and len(left) < len(some):
             some, why = left, [*why, reason]
@@ -329,6 +351,9 @@ def rate(found, docs):
         if dates and len({r['sum'] for r in some}) > 1:
             left = [r for r in some if when(r) == max(dates)]
             some, why = left, [*why, reason] if len(left) < len(some) else why
+    sums, count = {r['sum'] for r in some}, to_number(value('containers')) if value('containers') else None
+    some = [r for r in some if r['sum'] == sum(sums) / 2] if len(sums) > 2 and sum(sums) / 2 in sums else some  # «тариф, платформа, вознаграждение, итого»
+    some = [r for r in some if r['sum'] / count not in sums] if count and count > 1 else some  # сумма за всю партию, а нужна за один контейнер
     if len({r['sum'] for r in some}) > 1 and {r['tax'] for r in some} == {True, False}:  # одна цена, записанная без НДС и с НДС
         some = [r for r in some if r['sum'] == now] or [r for r in some if r['tax']]
     return (some[0], ', '.join(why)) if some and len({r['sum'] for r in some}) == 1 else None

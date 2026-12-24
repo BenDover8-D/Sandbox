@@ -6,8 +6,8 @@ from datetime import date
 from check import MONTHS, to_date
 from strany import low
 
-READY = r'готов|отгру[зж]|погру[зж]|грузи[мтл]|грузить|вывоз|вывез|подач|подад|загру[зж]к|загрузим|загружа|забра|забир|забер|отправк|отправля|отправим|отправлени|отда(?:ть|ст|дут|дим)|ready|loading|shipment|pick ?-?up|\betd\b'
-ARRIVE = r'(?<!пре)достав|прибы|привез|привоз|приед|придет|срок\w* поставки|поставить|груз нужен|нуж[а-я]* (?:[а-я]+ ){0,3}(?:до|к) (?=\d|конц|начал)|успеть|deliver|arriv|\beta\b'
+READY = r'готов|предъявл|затарк|затарив|stuffing|dispatch|отгру[зж]|погру[зж]|грузи[мтл]|грузить|вывоз|вывез|подач|подад|загру[зж]к|загрузим|загружа|забра|забир|забер|забор\b|отправк|отправля|отправим|отправлени|отда(?:ть|ст|дут|дим)|ready|readiness|loading|shipment|pick ?-?up|\betd\b'
+ARRIVE = r'(?<!пре)достав|прибы|прибуд|привез|привоз|довез|довоз|выгруз|разгруз|получить (?:груз|товар|надо|нужно|хо[тч]|должн)|приед|придет|срок\w* поставки|поставить|груз нужен|нуж[а-я]* (?:[а-я]+ ){0,3}(?:до|к) (?=\d|конц|начал)|успеть|deliver|arriv|\beta\b'
 DAYS = r'(?:сут|дн|ден|day)'
 MONTH = r'(январ|феврал|март|апрел|ма[йяе]|июн|июл|август|сентябр|октябр|ноябр|декабр)[а-я]*'
 YEAR = r'(?:\s*(\d{4})(?!\d))?'
@@ -19,6 +19,7 @@ PERIODS = [  # в скобках: какие группы это день, ме�
     (re.compile(rf'(\d{{1,2}})\s+{MONTH}{YEAR}{TO}(\d{{1,2}})\s+{MONTH}{YEAR}'), (1, 2, 3, 4, 5, 6)),
     (re.compile(rf'(\d{{1,2}}){TO}(\d{{1,2}})\s+{MONTH}{YEAR}'), (1, 3, 4, 2, 3, 4)),
     (re.compile(rf'{MONTH}{YEAR}[^.;|\d]{{0,20}}(\d{{1,2}}){TO}(\d{{1,2}})\s+числ'), (3, 1, 2, 4, 1, 2)),
+    (re.compile(rf'(?<![\d.])(\d{{1,2}})(?:\s*,\s*\d{{1,2}})*\s*(?:,|и)\s*(\d{{1,2}})\s+{MONTH}{YEAR}'), (1, 3, 4, 2, 3, 4)),  # «14, 16 и 18 августа»
     (re.compile(rf'(\d{{1,2}})\s+{MONTH}{YEAR}'), (1, 2, 3, 1, 2, 3)),
     (re.compile(NUMERIC), (1, 2, 3, 1, 2, 3))]
 CASES = 'января февраля марта апреля мая июня июля августа сентября октября ноября декабря'.split()
@@ -27,7 +28,30 @@ TH = r'(?:st|nd|rd|th)?'
 PARTS = (  # часть месяца: первый и последний день, 0 это конец месяца
     (r'(?:перв\w+|1-?[яй]?|i) декад\w*', 1, 10), (r'(?:втор\w+|2-?[яй]?|ii) декад\w*', 11, 20), (r'(?:трет\w+|последн\w+|3-?[яй]?|iii) декад\w*', 21, 0), (r'перв\w+ половин\w*', 1, 15), (r'втор\w+ половин\w*', 16, 0),
     (r'перв\w+ недел\w*', 1, 7), (r'последн\w+ недел\w*', -6, 0), (r'начал[оеау]', 1, 10), (r'середин\w*', 11, 20), (r'кон(?:ец|це|ца|цу)', 21, 0), (r'течени[еи]', 1, 0))
-FIX = re.compile(r'поправк|уточнен|уточняем|перенос|перенест|сдвига|изменил|изменени[яе] (?:к|по|в) (?:заяв|пись)|исправ|вместо|теперь|а не \d|correction|revised|instead of')
+FIX = re.compile(r'поправк|уточнен|уточняем|перенос|перенес|сдви[гн]|передви|отложи|изменил|изменени[яе] (?:к|по|в) (?:заяв|пись)|поменял|меняется|меняются|увеличи|уменьши|сократи|скорректир|исправ|вместо|теперь|а не \d|correction|revised|amend|updated|changed to|postpone|reschedul|instead of')
+COUNT = {w: n for n, words in enumerate(('один одного одном одним', 'два двух две двумя', 'три трех тремя', 'четыре четырех четырьмя', 'пять пяти пятью', 'шесть шести шестью', 'семь семи семью', 'восемь восьми восемью',
+                                         'девять девяти девятью', 'десять десяти десятью', 'одиннадцать одиннадцати', 'двенадцать двенадцати'), 1) for w in words.split()}
+ANY = rf'(?:\d+(?:[ \u00a0]\d{{3}})*(?:[.,/]\d+)*(?:\s*[-–—]\s*\d+(?:[.,/]\d+)*)?(?:-?(?:го|ого|ое|е|й|х|ти|ми|му))?|{"|".join(sorted(COUNT, key=len, reverse=True))})(?![а-яa-z\d])'
+THING = rf'{ANY}(?:\s*(?:контейнер\w*|ктк|шт\w*\.?|единиц\w*|мест\w*|мешк\w*|рулон\w*|пал+ет\w*|пакет\w*|короб\w*|ящик\w*|биг-?бэг\w*|боч[ек]\w*|пач\w*|кип\w*|{MONTH}|числ\w*|тонн\w*|т\b|кг|containers?|units?|\d{{4}}(?!\d)(?:\s*г\w*\.?)?))*'
+OLD = [(re.compile(rx), new) for rx, new in (  # как люди пишут о переменах: прежнее значение убирается, остаётся новое
+    (rf'\(\s*(?:ранее|раньше|прежде|было|был|была)\W{{1,3}}(?:[а-я]+\s+){{0,2}}{THING}\s*\)', ' '),
+    (rf'\bне\s+{THING}\s*,?\s*а\s+(?=(?:уже\s+|на\s+)?{ANY})', ' '),
+    (rf'\s*,?\s*\bа\s+не\s+(?:на\s+)?{THING}', ' '),
+    (rf'\bвместо\s+(?:(?:прежн|заявленн|заказанн|запланированн|указанн|согласованн)\w+\s+|ранее\s+[а-я]+\s+)*{THING}', ' '),
+    (rf'((?:перен[оеё]с|сдви[гн]|передви|отлож|поменя|меня[ею]|измен)[^.;|\d]{{0,60}}?)\bс[о]?\s+{THING}\s+(на)\s+(?={ANY})', r'\1'),
+    (rf'((?:увелич|уменьш|сокра[тщ]|измен|поменя)[^.;|\d]{{0,60}}?)\bс[о]?\s+{THING}\s+(?:на|до)\s+(?={ANY})', r'\1'),
+    (rf'\b(?:раньше\s+|ранее\s+)?был[оаи]?\s+(?:[а-я]+\s+)?{THING}\s*[,;–—-]*\s*(?:а\s+)?(?:стало|станет|теперь|будет|нужно|надо)\s+(?=(?:[а-я]+\s+)?{ANY})', ' '),
+    (rf'{THING}\s*(?:→|->|=>)\s*(?={ANY})', ' '),
+    (rf'\binstead\s+of\s+{THING}', ' '), (rf'\bnot\s+{THING},?\s*but\s+(?={ANY})', ' '), (rf',?\s*\bnot\s+{THING}', ' '),
+    (rf'((?:chang|increas|mov|postpon|reduc|shift|reschedul|amend)[^.;|\d]{{0,60}}?)\bfrom\s+{THING}\s+to\s+(?={ANY})', r'\1'))]
+
+
+def latest(t):
+    """«7 контейнеров, а не 5», «с 22 на 27 сентября», «не 5, а 7»: остаётся только новое значение. t: строка маленькими буквами."""
+    if re.search(r'\d|' + '|'.join(COUNT), t):
+        for rx, new in OLD:
+            t = rx.sub(new, t)
+    return t
 
 
 def _month(word):
@@ -43,7 +67,7 @@ def plain(text):
         ru = lambda word: CASES['jan feb mar apr may jun jul aug sep oct nov dec'.split().index(word[:3])]
         year = lambda y: f' {y if len(y) == 4 else "20" + y}' if y else ''
         t = re.sub(rf'(?<!\d)(\d{{1,2}}){TH}\s*(?:[-–—]|to|and|till)\s*(\d{{1,2}}){TH}[\s-]+(?:of\s+)?{ENGLISH},?(?:[\s-]*(\d{{4}})(?!\d))?', lambda m: f'{m[1]}-{m[2]} {ru(m[3])}{year(m[4])}', t)
-        t = re.sub(rf'(?<!\d)(\d{{1,2}}){TH}[\s-]+(?:of\s+)?{ENGLISH},?(?:[\s-]*(\d{{4}}|\d{{2}})(?![\d:]))?', lambda m: f'{m[1]} {ru(m[2])}{year(m[3])}', t)
+        t = re.sub(rf'(?<!\d)(\d{{1,2}}){TH}[\s-]+(?:of\s+)?{ENGLISH},?(?:[\s-]*(\d{{4}})(?!\d)|[\s-]?(\d{{2}})(?![\d:]|\s?[a-z]))?', lambda m: f'{m[1]} {ru(m[2])}{year(m[3] or m[4])}', t)
         t = re.sub(rf'{ENGLISH}\s*(\d{{1,2}}){TH}(?:\s*(?:[-–—]|to|and|till)\s*(\d{{1,2}}){TH})?(?!\d),?(?:\s*(\d{{4}})(?!\d))?', lambda m: f'{m[2]}{"-" + m[3] if m[3] else ""} {ru(m[1])}{year(m[4])}', t)
     if 'числ' not in t:
         for rx, first, last in PARTS:
@@ -75,7 +99,7 @@ def written(text):
 def _pieces(line):
     """Предложения, а в таблице пары «название | значение»."""
     line = re.sub(r'^\W*(?:\d|1\d)(?:\.\d){1,3}\.?(?=\s+[^\W\d])|^\W*(?:\d|1\d)(?:\.\d{1,2}){1,3}\.(?=\s+[^\W\d])', '', line)  # «2.4. Клиент обязан» это номер пункта, а не дата
-    t = re.sub(r'(?<=\d)\s*(г|года?)\.', ' г', plain(line))
+    t = re.sub(r'(?<=\d)\s*(г|года?)\.', ' г', latest(plain(line)))
     out = ['']
     for cell in t.split(' | '):
         if re.search(r'\d', out[-1]) and not re.search(r'\d', cell):
@@ -105,7 +129,7 @@ def periods(docs, words):
         when = written(text)
         for line in text.split('\n'):
             for part in _pieces(line):
-                if not re.search(words, part) or re.search('(?<!до)ставк|руб', part) or not (part := _about(part, words)):
+                if not re.search(words, part) or re.search(r'\bставк|руб', part) or not (part := _about(part, words)):
                     continue
                 for rx, groups in PERIODS:
                     m = next((m for m in rx.finditer(part) if not re.search(r'(\bот|№\s*\S*)\s*$', part[:m.start()])), None)
@@ -113,47 +137,102 @@ def periods(docs, words):
                         break
                 else:
                     continue
+                end = m
+                while (gap := re.match(r'\s*(?:,|;|и\b|and\b)\s*(?:и\s+|and\s+)?', part[end.end():])) and groups[:3] == groups[3:] and (more := rx.match(part, end.end() + gap.end())):
+                    end = more  # «14 августа, 16 августа и 18 августа»: с первой даты по последнюю
                 days, guessed = [], False
-                for d, mon, y in (groups[:3], groups[3:]):
-                    month = int(m[mon]) if m[mon].isdigit() else _month(m[mon])
-                    year = m[y] or m[groups[5]]
+                for x, (d, mon, y) in ((m, groups[:3]), (end, groups[3:])):
+                    month = int(x[mon]) if x[mon].isdigit() else _month(x[mon])
+                    year = x[y] or end[groups[5]]
                     guessed = guessed or not year
                     try:
                         if year:
-                            days.append(date(int(year) + (2000 if len(year) == 2 else 0), month, int(m[d])))
+                            days.append(date(int(year) + (2000 if len(year) == 2 else 0), month, int(x[d])))
                         elif when:
-                            day = date(when.year, month, int(m[d]))
+                            day = date(when.year, month, int(x[d]))
                             days.append(day if (when - day).days < 60 else day.replace(year=when.year + 1))
                     except ValueError:
                         pass
                 if len(days) == 2 and days[0] <= days[1]:
-                    limit = days[0] == days[1] and re.search(r'(\bдо|не позднее|не позже|\bк|\bby|until|before|later than)\W*$', part[:m.start()])
+                    after = part[end.end():]
+                    limit = days[0] == days[1] and (re.search(r'(\bдо|не позднее|не позже|\bк|\bby|until|before|later than)\W*$', part[:m.start()]) or re.match(r'\W{0,3}(?:не поздн?ее|не позже|крайн|at the latest|latest)', after))
                     out.append((None if limit else days[0], days[1], name, line, guessed))
     return out
 
 
+MANY = rf'(\d{{1,3}}|{"|".join(sorted(COUNT, key=len, reverse=True))})(?:\s*(?:[-–—]|до|to)\s*(\d{{1,3}}|{"|".join(sorted(COUNT, key=len, reverse=True))}))?(?![а-яa-z\d])(?:\s*\([^)\d]*\))?'
+UNIT = r'(?:-?(?:ти|х|и))?\s*(?:календарн\w+ |полн\w+ |calendar )?(сут|дн|ден|day|недел|week)'
+WAY = r'(?:транзит\w*|в пути|(?:срок\w*|врем\w+) (?:доставк|перевозк|транспортиров|следован|хода|движени)\w*|transit|\bt/t\b|доставк\w*|доставим|доставить|довез\w+|довоз\w*|доехать|доедет|доедут|дойд[её]т|дорог\w+|груз (?:идет|едет|придет)|ехать|delivery(?: time| period)?|lead time)'
+TRANSIT = [re.compile(rx) for rx in (
+    rf'{WAY}[^\d\n;]{{0,60}}?(?<![\d.,/№-]){MANY}\s*{UNIT}', rf'(?<![\d.,/№-]){MANY}\s*{UNIT}\w*\s+(?:в пути|в дороге|на дорогу|на доставку|на перевозку|транзит|transit|хода|от станции|от погрузки до)',
+    rf'{WAY}[^\d\n;|:]{{0,25}}?(сут|дн|ден|day|недел|week)[^\d\n;|:]{{0,20}}[|:]\s*{MANY}\W*(?:$|\|)', rf'через\s+{MANY}\s*{UNIT}\w*\s+(?:после|с даты|со дня|с момента|от)\s+(?:даты\s+)?(?:отгруз|погруз|отправ|выезд|выход)')]
+OTHER = r'просроч|\bпен[яи]|штраф|оплат|\bсчет|претензи|хранени|прост[оа][йя]|документ|(?:после|с момента|с даты) (?:доставк|прибыти|выгрузк)|уведомл|чем за|до начала|пользовани|возврат|банковск|рабочих дн|payment|invoice|free time|demurrage'  # другие сроки в сутках
+
+
 def transit(docs):
-    """(от, до, файл, строка): сколько суток груз в пути"""
+    """(от, до, файл, строка): сколько суток груз в пути. Сказанное в заявке или приложении важнее общих слов договора."""
+    out = []
     for name, text in docs:
+        deal = bool(re.search(r'именуем|предмет договора|\(далее\W', low(text)))
         for line in text.split('\n'):
-            t = low(line)
-            m = re.search(rf'(?:транзит\w*|в пути|срок\w* (?:доставки|перевозки|транспортировки)|врем\w+ в пути|transit)[^\n.;|]{{0,50}}?(\d{{1,3}})(?:\s*[-–—]\s*(\d{{1,3}}))?\s*(?:\([^)]*\)\s*)?(?:календарн\w+ |рабоч\w+ )?{DAYS}', t) \
-                or re.search(rf'(\d{{1,3}})(?:\s*[-–—]\s*(\d{{1,3}}))?\s*(?:календарн\w+ )?{DAYS}\w*\s+(?:в пути|транзит)', t)
-            if m:
-                return int(m[1]), int(m[2] or m[1]), name, line
-    return None
+            t = re.sub(r'(?<=[а-я])\.(?=\s*[а-я\d|:)])', '', latest(low(line)))  # «ориент. 25 сут. в пути»
+            for part in re.split(r'[.!]\s+(?=\D)', t):
+                if re.search(OTHER, part) or not (m := next((m for rx in TRANSIT if (m := rx.search(part))), None)):
+                    continue
+                unit = next(x for x in m.groups() if x and re.fullmatch(r'сут|дн|ден|day|недел|week', x))
+                a, b = [x for x in m.groups() if x != unit]
+                days = [(int(x) if x.isdigit() else COUNT[x]) * (7 if unit in ('недел', 'week') else 1) for x in (a, b or a)]
+                if 0 < days[0] <= days[1] <= 150:
+                    out.append((deal, *days, name, line))
+    return min(out, key=lambda x: x[0])[1:] if out else None
+
+
+HEAD = re.compile(r'\W*(?:от|от кого|from)\s*:\s*\S')
+META = re.compile(r'\W*(?:дата|date|sent|отправлено|когда|кому|to|cc|копия|тема|subject)\s*:')
+WROTE = re.compile(r'(?:написал\(?а?\)?|написали|пишет|wrote)\s*:\s*$|^\W*-{2,}\s*(?:исходное|пересыла|original|forwarded)')
+CHAT = re.compile(r'\s*\[?\s*(?:[^\n:\[\d]{2,40},?\s+\[?)?(\d{1,2})[./](\d{1,2})(?:[./](\d{4}|\d{2}))?,?\s+(?:в\s+)?\d{1,2}:\d{2}')
+
+
+def letters(text):
+    """Переписка по письмам или сообщениям чата, от старых к новым: [(дата или None, текст)]"""
+    lines, cuts, chat = text.split('\n'), [], False
+    for i, line in enumerate(lines):
+        t = low(line)
+        if CHAT.match(line) and not META.match(t) and not HEAD.match(t):
+            chat = True
+            cuts.append(i)
+        elif WROTE.search(t) or HEAD.match(t) and any(META.match(low(x)) for x in lines[i + 1:i + 5]):
+            if not cuts or not all(META.match(low(x)) or HEAD.match(low(x)) or not x.strip() for x in lines[cuts[-1]:i]):  # «Пётр написал:» и сразу «От: …» это одно письмо
+                cuts.append(i)
+    out = []
+    for a, b in zip([0, *cuts], [*cuts, len(lines)]):
+        part = '\n'.join(lines[a:b])
+        if part.strip():
+            m, when = CHAT.match(lines[a]), written('\n'.join(lines[a:min(b, a + 7)]))
+            if chat and m:
+                try:
+                    when = date(int(m[3]) + (2000 if len(m[3]) == 2 else 0) if m[3] else written(text).year, int(m[2]), int(m[1]))
+                except (ValueError, AttributeError):
+                    pass
+            out.append((when, part))
+    dates = [d for d, _ in out if d]
+    return out[::-1] if len(dates) > 1 and dates[0] > dates[-1] else out
 
 
 def corrections(docs):
-    """Поправки к заявке: [(имя, текст)]. Это часть переписки после слов «поправка», «уточнение», «вместо». Сказанное в них важнее того, что было раньше."""
+    """Поправки к заявке, новые впереди: [(имя, текст)]. Это письмо переписки или часть документа после слов «поправка», «уточнение», «вместо». Сказанное в них важнее того, что было раньше."""
     out = []
     for name, text in docs:
-        lines = text.split('\n')
-        at = next((i for i, x in enumerate(lines) if FIX.search(low(x))), None)
-        if at is not None and not re.search(r'именуем|предмет договора|реквизиты|(?m:^\W*(?:договор|приложение|дополнительное соглашение|протокол|спецификация)\b)', low(text)):
-            when = written(text)
-            out.append((when or date.min, name, (f'Дата: {when:%d.%m.%Y}\n' if when else '') + '\n'.join(lines[at:])))
-    return [(name, text) for _, name, text in sorted(out, key=lambda x: x[0], reverse=True)]
+        if re.search(r'именуем|предмет договора|реквизиты|(?m:^\W*(?:договор|приложение|дополнительное соглашение|протокол|спецификация)\b)', low(text)):
+            continue
+        parts = letters(text)
+        for n, (when, part) in enumerate(parts):
+            lines = part.split('\n')
+            at = next((i for i, x in enumerate(lines) if FIX.search(low(x))), None)
+            if at is not None:
+                when = when or written(text)
+                out.append((when or date.min, n, name, (f'Дата: {when:%d.%m.%Y}\n' if when else '') + '\n'.join(lines[at if n == 0 else 0:])))
+    return [(name, text) for *_, name, text in sorted(out, key=lambda x: x[:2], reverse=True)]
 
 
 def span(text, when=None):
