@@ -1,0 +1,37 @@
+name: Программа для Mac, сборка и проверка
+on:
+  push:
+    paths: ['poruchenie-server/app/**', 'poruchenie-server/requirements.txt', 'poruchenie-server/installer/*mac*', 'poruchenie-server/tools/priemka.py', '.github/workflows/poruchenie-server-mac.yml']
+permissions:
+  contents: read
+jobs:
+  sborka:
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - run: |
+          brew install -q tesseract dylibbundler 2>&1 | tail -3
+          python3 -m venv /tmp/v && /tmp/v/bin/pip install -q pillow
+          /tmp/v/bin/python poruchenie-server/installer/build_mac.py
+          cd poruchenie-server/build; du -sh *.app/Contents/Resources/*
+          echo 'ссылки на библиотеки сборочной машины (должно быть пусто):'
+          find *.app -type f \( -name '*.dylib' -o -name '*.so' -o -perm +111 \) -exec otool -L {} + 2>/dev/null | grep -E '/opt/homebrew|/usr/local|/Users/runner' | sort -u | head
+      - uses: actions/upload-artifact@v5
+        with: {name: Poruchenie-mac, path: poruchenie-server/build/Poruchenie-mac.zip, compression-level: 0}
+  proverka:
+    needs: sborka
+    runs-on: macos-15
+    timeout-minutes: 40
+    env: {MODEL: 4b, PYTHONUNBUFFERED: '1'}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v6
+        with: {name: Poruchenie-mac, path: poruchenie-server/build}
+      - run: |
+          sysctl -n machdep.cpu.brand_string hw.memsize hw.ncpu; sw_vers; df -h ~ | tail -1; which tesseract || echo 'tesseract в системе нет'
+          mkdir -p ~/Applications && ditto -x -k poruchenie-server/build/Poruchenie-mac.zip ~/Applications
+          codesign --verify --deep --strict ~/Applications/*.app && echo подпись цела
+          python3 poruchenie-server/tools/priemka.py --quit
+      - run: tail -60 "$HOME/Library/Application Support/Poruchenie/ii.log"; ls -la "$HOME/Library/Application Support/Poruchenie"; ls -t ~/Library/Logs/DiagnosticReports | head
+        if: failure()

@@ -5,7 +5,7 @@ copy C:\s\build\Poruchenie-Setup.exe C:\setup.exe >nul
 start /wait C:\setup.exe /VERYSILENT /SUPPRESSMSGBOXES /LOG=C:\setup.log
 echo ustanovka: %errorlevel%
 set P=%LOCALAPPDATA%\Programs\Poruchenie
-"%P%\python\python.exe" C:\s\tools\priemka_windows.py --quit || goto bad
+"%P%\python\python.exe" C:\s\tools\priemka.py --quit || goto bad
 start /wait "" "%P%\unins000.exe" /VERYSILENT /SUPPRESSMSGBOXES
 ping -n 6 127.0.0.1 >nul
 if exist "%P%\app\main.py" (echo udalenie: ostalis fayly) else (echo udalenie: chisto)

@@ -9,6 +9,7 @@ import shutil
 import socket
 import ssl
 import subprocess
+import sys
 import threading
 import time
 import urllib.request
@@ -47,7 +48,8 @@ class AIError(Exception):
 
 def data_dir():
     base = os.environ.get('PORUCHENIE_DATA') or os.path.join(
-        os.environ.get('LOCALAPPDATA') or os.path.expanduser('~/.local/share'), 'Poruchenie')
+        os.environ.get('LOCALAPPDATA') or os.path.expanduser('~/Library/Application Support' if sys.platform == 'darwin' else '~/.local/share'),
+        'Poruchenie')
     os.makedirs(os.path.join(base, 'models'), exist_ok=True)
     return base
 
@@ -178,7 +180,9 @@ class Engine:
     def start(self, model, cancelled=lambda: False):
         if self.proc and self.proc.poll() is None:
             return
-        exe = os.path.join(ROOT, 'llama', 'llama-server.exe') if WIN else os.environ.get('LLAMA_SERVER', 'llama-server')
+        exe = os.path.join(ROOT, 'llama', 'llama-server.exe' if WIN else 'llama-server')
+        if not os.path.exists(exe):
+            exe = os.environ.get('LLAMA_SERVER', 'llama-server')
         with socket.socket() as s:
             s.bind(('127.0.0.1', 0))
             self.port = s.getsockname()[1]

@@ -194,6 +194,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
 def message(text):
     if os.name == 'nt':
         ctypes.windll.user32.MessageBoxW(None, text, 'Поручение экспедитору', 0x40)
+    elif sys.platform == 'darwin':
+        subprocess.run(['osascript', '-e', 'on run a', '-e', 'display dialog (item 1 of a) buttons {"OK"} default button 1', '-e', 'end run', text])
     else:
         print(text, flush=True)
 
@@ -201,6 +203,8 @@ def message(text):
 def open_browser(url):
     if '--no-browser' in sys.argv:
         return
+    if sys.platform == 'darwin':
+        return subprocess.run(['open', url])
     if os.name != 'nt':
         return print(url, flush=True)
     for base in ('ProgramFiles(x86)', 'ProgramFiles', 'LOCALAPPDATA'):

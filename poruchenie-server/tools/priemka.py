@@ -1,4 +1,4 @@
-"""Приёмка установленной программы на Windows: запуск ярлыком, скачивание модели, заполнение поручения, закрытие. Документы вымышленные."""
+"""Приёмка установленной программы на Windows и Mac: запуск, скачивание модели, заполнение поручения, закрытие. Документы вымышленные."""
 import glob
 import http.client
 import json
@@ -9,16 +9,28 @@ import time
 import urllib.parse
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-APP = os.path.join(os.environ['LOCALAPPDATA'], 'Programs', 'Poruchenie')
-DATA = os.path.join(os.environ['LOCALAPPDATA'], 'Poruchenie')
+MAC = sys.platform == 'darwin'
+if MAC:
+    APP = os.path.expanduser('~/Applications/Поручение экспедитору.app')
+    DATA = os.path.expanduser('~/Library/Application Support/Poruchenie')
+    PROGRAM, AI = 'Resources/app/main.py', 'Resources/llama/llama-server'
+else:
+    APP = os.path.join(os.environ['LOCALAPPDATA'], 'Programs', 'Poruchenie')
+    DATA = os.path.join(os.environ['LOCALAPPDATA'], 'Poruchenie')
+    PROGRAM, AI = 'pythonw.exe', 'llama-server.exe'
 RUN = os.path.join(DATA, 'zapushcheno.json')
 
 
 def launch():
-    subprocess.Popen([APP + r'\python\pythonw.exe', APP + r'\app\main.py', '--no-browser'], cwd=APP)
+    if MAC:
+        subprocess.run(['open', APP, '--args', '--no-browser'], check=True)
+    else:
+        subprocess.Popen([APP + r'\python\pythonw.exe', APP + r'\app\main.py', '--no-browser'], cwd=APP)
 
 
 def running(name):
+    if MAC:
+        return len(subprocess.run(['pgrep', '-f', name], capture_output=True).stdout.split())
     out = subprocess.run(['tasklist', '/FI', f'IMAGENAME eq {name}', '/FO', 'CSV', '/NH'], capture_output=True).stdout
     return out.count(name.encode())
 
@@ -78,8 +90,10 @@ stages = set()
 while (s := state())['job']:
     stages.add(s['job']['stage'])
     if s['job']['stage'] == 'ИИ заполняет поля' and 'memory' not in locals():
-        memory = subprocess.run(['powershell', '-c', 'Get-Process llama-server | select WorkingSet64,PriorityClass,@{n="Threads";e={$_.Threads.Count}} | fl'],
-                                capture_output=True, text=True).stdout.split()
+        memory = subprocess.run(['ps', '-axo', 'rss,nice,command'] if MAC else [
+            'powershell', '-c', 'Get-Process llama-server | select WorkingSet64,PriorityClass,@{n="Threads";e={$_.Threads.Count}} | fl'],
+            capture_output=True, text=True).stdout
+        memory = [x[:60] for x in memory.split('\n') if 'llama-server' in x] if MAC else memory.split()
         print('llama-server:', memory)
     time.sleep(1)
 assert s['result'], s['error']
@@ -94,21 +108,21 @@ open(os.path.join(ROOT, 'build', 'proba.xlsx'), 'wb').write(x)
 for _ in range(3):  # повторные нажатия на значок не должны оставить вторую копию
     launch()
 t = time.time()
-while (n := running('pythonw.exe')) != 1 or time.time() - t < 3:
+while (n := running(PROGRAM)) != 1 or time.time() - t < 3:
     assert time.time() - t < 60, f'лишние копии: {n}'
     time.sleep(0.5)
 print(f'три лишних нажатия на значок: через {time.time() - t:.0f} с осталась одна копия')
 assert call('GET', '/api/state')[0] == 200
-for p in glob.glob(DATA + r'\**\*', recursive=True):  # тексты документов на диск попадать не должны
-    if os.path.isfile(p) and not p.endswith('.gguf'):
+for p in glob.glob(os.path.join(DATA, '**', '*'), recursive=True):  # тексты документов на диск попадать не должны
+    if os.path.isfile(p) and not p.endswith(('.gguf', '.lock')):
         raw = open(p, 'rb').read()
         assert 'Северный Картон'.encode() not in raw and 'Магистраль'.encode() not in raw, p
 if '--quit' in sys.argv:
     call('POST', '/api/quit')
 else:  # аварийное закрытие
-    subprocess.run(['taskkill', '/F', '/IM', 'pythonw.exe'], capture_output=True)
+    subprocess.run(['pkill', '-9', '-f', PROGRAM] if MAC else ['taskkill', '/F', '/IM', PROGRAM], capture_output=True)
 t = time.time()
-while running('llama-server.exe') or running('pythonw.exe'):
-    assert time.time() - t < 30, f'не закрылось: программа {running("pythonw.exe")}, ИИ {running("llama-server.exe")}'
+while running(AI) or running(PROGRAM):
+    assert time.time() - t < 30, f'не закрылось: программа {running(PROGRAM)}, ИИ {running(AI)}'
     time.sleep(0.5)
 print(f'после закрытия всё остановилось за {time.time() - t:.0f} с')

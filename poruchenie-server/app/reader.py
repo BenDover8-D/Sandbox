@@ -28,8 +28,10 @@ class ReadError(Exception):
 
 
 def _tesseract():
-    own = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'tesseract', 'tesseract.exe')
-    return own if os.path.exists(own) else 'tesseract'
+    """(программа, её окружение): своя, если лежит рядом, иначе установленная в системе."""
+    own = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'tesseract')
+    exe, env = os.path.join(own, 'tesseract.exe' if os.name == 'nt' else 'tesseract'), {**os.environ, 'OMP_THREAD_LIMIT': '2'}
+    return (exe, {**env, 'TESSDATA_PREFIX': os.path.join(own, 'tessdata')}) if os.path.exists(exe) else ('tesseract', env)
 
 
 def ocr(image):
@@ -40,9 +42,10 @@ def ocr(image):
     with tempfile.TemporaryDirectory() as d:
         path = os.path.join(d, 'page.png')
         image.save(path)
+        exe, env = _tesseract()
         try:
-            r = subprocess.run([_tesseract(), path, 'stdout', '-l', 'rus+eng', '--psm', '6'], capture_output=True,
-                               timeout=240, creationflags=NO_WINDOW, env={**os.environ, 'OMP_THREAD_LIMIT': '2'})
+            r = subprocess.run([exe, path, 'stdout', '-l', 'rus+eng', '--psm', '6'], capture_output=True,
+                               timeout=240, creationflags=NO_WINDOW, env=env)
         except FileNotFoundError:
             raise ReadError('программа для чтения сканов не установлена.')
         except subprocess.TimeoutExpired:

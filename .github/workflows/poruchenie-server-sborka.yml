@@ -1,7 +1,7 @@
 name: Программа на сервер, сборка и проверка
 on:
   push:
-    paths: ['poruchenie-server/**', '.github/workflows/poruchenie-server-sborka.yml', '!poruchenie-server/README.md', '!poruchenie-server/vypusk.txt', '!poruchenie-server/pokaz/**', '!poruchenie-server/tools/make_primer_*', '!poruchenie-server/tools/pokaz.py']
+    paths: ['poruchenie-server/**', '.github/workflows/poruchenie-server-sborka.yml', '!poruchenie-server/README.md', '!poruchenie-server/vypusk.txt', '!poruchenie-server/pokaz/**', '!poruchenie-server/tools/make_primer_*', '!poruchenie-server/tools/pokaz.py', '!poruchenie-server/installer/*mac*']
 permissions:
   contents: read
 jobs:
@@ -48,8 +48,8 @@ jobs:
           "код $($p.ExitCode)"; if ($p.ExitCode) { Get-Content C:\setup.log -Tail 40; exit 1 }
           Test-Path "$env:USERPROFILE\Desktop\Поручение экспедитору.lnk"
           Remove-Item Env:Path; $env:Path = "C:\Windows\System32;C:\Windows"  # без Visual C++, Tesseract и Python сборочной машины в пути
-      - run: python poruchenie-server/tools/priemka_windows.py --quit
-      - run: python poruchenie-server/tools/priemka_windows.py
+      - run: python poruchenie-server/tools/priemka.py --quit
+      - run: python poruchenie-server/tools/priemka.py
         if: matrix.model == '4b'
       - run: Get-Content "$env:LOCALAPPDATA\Poruchenie\ii.log" -Tail 60
         if: failure()
