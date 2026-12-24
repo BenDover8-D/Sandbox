@@ -157,3 +157,18 @@ def test_word_table():
     b = io.BytesIO()
     d.save(b)
     assert 'Ставка | 100' in reader.read('a.docx', b.getvalue())
+
+
+def test_model_without_schema_and_with_reasoning(yandex, monkeypatch, docs):
+    calls = []
+
+    def post(url, json=None, headers=None, timeout=None):
+        calls.append('response_format' in json)
+        req = httpx.Request('POST', url)
+        if calls[-1]:
+            return httpx.Response(400, request=req)
+        text = '<think>{не ответ}</think>```json\n' + ANSWER + '\n```'
+        return httpx.Response(200, json={'choices': [{'message': {'content': text}}]}, request=req)
+    monkeypatch.setattr(ai.httpx, 'post', post)
+    assert ai.extract(docs)['fields']['rate']['value'] == '20000'
+    assert calls == [True, False]

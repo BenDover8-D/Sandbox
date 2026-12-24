@@ -35,3 +35,4 @@ jobs:
           OUR_COMPANY: ${{ secrets.OUR_COMPANY }}
           YANDEX_API_KEY: ${{ secrets.YANDEX_API_KEY }}
           YANDEX_FOLDER_ID: ${{ secrets.YANDEX_FOLDER_ID }}
+          YANDEX_MODEL: qwen3.6-35b-a3b  # модель меняется здесь
