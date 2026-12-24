@@ -4,6 +4,7 @@ import glob
 import http.client
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -80,6 +81,24 @@ if not s['model']:
         time.sleep(2)
     assert s['model'], s['download']
     print(f'модель скачана программой за {time.time() - t:.0f} с')
+
+net, stop = set(), threading.Event()
+
+
+def watch():
+    """Раз в секунду смотрит, с кем связаны программа, ИИ и распознавание сканов: (свой адрес, чужой адрес)."""
+    text = lambda *a: subprocess.run(a, capture_output=True).stdout.decode(errors='replace')
+    while not stop.wait(1):
+        if MAC:
+            pids = re.findall(r'(\d+) .*\.app/Contents/Resources/(?:python|llama|tesseract)/', text('ps', '-axo', 'pid=,comm='))
+            pairs = [x.split()[8].split('->') for x in text('lsof', '-nP', '-i', '-a', '-p', ','.join(pids) or '0').split('\n')[1:] if len(x.split()) > 8]
+        else:
+            pids = {m[1] for name in (PROGRAM, AI, 'tesseract.exe') for m in re.finditer(r'","(\d+)"', text('tasklist', '/FI', f'IMAGENAME eq {name}', '/FO', 'CSV', '/NH'))}
+            pairs = [x.split()[1:3] for x in text('netstat', '-ano').split('\n') if x.split() and x.split()[-1] in pids]
+        net.update(tuple(a.rpartition(':')[0] for a in p) for p in pairs)
+
+
+threading.Thread(target=watch, daemon=True).start()
 P = os.path.join(ROOT, 'primer', 'b')
 want = json.load(open(os.path.join(P, 'otvet.json'), encoding='utf-8'))
 for n in sorted(os.listdir(P)):
@@ -177,6 +196,10 @@ rows = lst()['rows']
 assert rows['8']['number'] == want['number'] and rows['8']['status'] == 'согласован' and rows['6']['status'] == 'не согласован' and rows['6']['notes']
 assert call('GET', '/api/list/file')[1] == open(LIST, 'rb').read()
 print('в список записано:', json.dumps(rows['8'], ensure_ascii=False))
+stop.set()
+print('сетевые соединения за всё время (свой адрес, чужой адрес):', sorted(net))
+local = {'127.0.0.1', '[::1]'}
+assert net and all(p[0] in local and p[-1] in local | {'0.0.0.0', '[::]', '*'} for p in net), 'есть связь не с этим компьютером'
 
 for _ in range(3):  # повторные нажатия на значок не должны оставить вторую копию
     launch()
@@ -189,7 +212,7 @@ assert call('GET', '/api/state')[0] == 200
 for p in glob.glob(os.path.join(DATA, '**', '*'), recursive=True):  # тексты документов на диск попадать не должны
     if os.path.isfile(p) and not p.endswith(('.gguf', '.lock')):
         raw = open(p, 'rb').read()
-        assert 'Северный Картон'.encode() not in raw and 'Магистраль'.encode() not in raw, p
+        assert not any(x.encode() in raw for x in ('Северный Картон', 'Магистраль', 'МТ-118')), p
 if '--quit' in sys.argv:
     call('POST', '/api/quit')
 else:  # аварийное закрытие

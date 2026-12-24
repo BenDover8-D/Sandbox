@@ -108,6 +108,19 @@ def test_right_contract_answer_is_confirmed(name):
     assert {k for k, x in f.items() if x['status'] != 'ok'} == {'1': set(), '2': {'title'}, '4': {'number'}}[name[0]], f
 
 
+@pytest.mark.parametrize('name,answer,want,unsure', [  # так отвечали модели
+    ('1-dogovor.docx', {'partner': 'Акционерное общество «Магистраль-Тест»', 'title': 'договор транспортной экспедиции',
+                        'term': '31.12.2027 с автопролонгацией на каждый следующий календарный год'}, {}, set()),
+    ('2-dogovor-ru-en.pdf', {'partner': 'Demo Rail Chongqing Supply Chain Co., Ltd (КНР)', 'term': '31.12.2027 с автопролонгацией до полного исполнения обязательств'},
+     {}, {'title', 'term'}),
+    ('1-dogovor.docx', {'title': 'ДОГОВОР ТРАНСПОРТНОЙ ЭКСПЕДИЦИИ', 'term': 'до 31.12.2027 с автоматической пролонгацией на 1 (один) год'}, {}, set()),
+    ('4-dogovor-skan.pdf', {'partner': 'ИП Образцова М. Т.', 'term': 'до полного исполнения Сторонами своих обязательств'}, {'partner': 'ИП Образцова М. Т.'}, {'number'})])
+def test_answer_is_brought_to_list_style(name, answer, want, unsure):
+    text, _ = reader.read(name, raw(name))
+    f = dogovor.checked({**WANT['contracts'][name], 'kind': 'договор', **answer}, text, WANT['company'])
+    assert {k: x['value'] for k, x in f.items()} == {**WANT['contracts'][name], **want} and {k for k, x in f.items() if x['status'] != 'ok'} == unsure, f
+
+
 def test_invented_contract_values_are_flagged():
     text, _ = reader.read('1-dogovor.docx', raw('1-dogovor.docx'))
     f = dogovor.checked({'kind': 'договор', 'partner': WANT['company'], 'number': '77', 'date': '11.01.2026', 'title': 'Договор аренды', 'term': 'до 31.12.2028'},

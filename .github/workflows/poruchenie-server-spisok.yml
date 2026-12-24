@@ -14,14 +14,18 @@ jobs:
     steps:
       - uses: actions/checkout@v5
       - run: |
-          (sudo apt-get update -q && sudo apt-get install -yq tesseract-ocr tesseract-ocr-rus fonts-liberation) >/dev/null &
+          (sudo apt-get update -q && sudo apt-get install -yq tesseract-ocr tesseract-ocr-rus fonts-liberation strace) >/dev/null &
           (python3 -m venv ~/v && ~/v/bin/pip install -q -r poruchenie-server/requirements.txt playwright) &
           curl -sL https://github.com/ggml-org/llama.cpp/releases/download/b13685/llama-b13685-bin-ubuntu-x64.tar.gz | tar xz -C ~ &
-          wait
-      - run: |
+          (cd poruchenie-server/app; D=~/.local/share/Poruchenie/models; mkdir -p $D; jq -r '.[${{ matrix.model }}]|"\(.url)\n\(.file)"' models.json | { read u; read f; curl -sL --retry 5 -o $D/$f "$u"; }) &
+          wait; ls -l ~/.local/share/Poruchenie/models
+      - name: Работа без интернета, все обращения к сети записываются
+        run: |
           export LLAMA_SERVER=$(find ~ -name llama-server -type f | head -1) CHANNEL=chrome OUT=poruchenie-server/pokaz/spisok-${{ matrix.model }}
-          ~/v/bin/python poruchenie-server/tools/pokaz_spisok.py $OUT ${{ matrix.model }} 2>&1 | tee /tmp/itog.txt
-          test ${PIPESTATUS[0]} = 0 || { tail -40 ~/.local/share/Poruchenie/ii.log; exit 1; }
+          export WRAP='strace -f -qq -e trace=connect,sendto,sendmsg,sendmmsg -o /tmp/set.txt'
+          sudo --preserve-env unshare -n bash -c "ip link set lo up; curl -sm 5 https://github.com >/dev/null && echo ИНТЕРНЕТ ЕСТЬ || echo интернет отключён; exec sudo -u $USER --preserve-env env HOME=$HOME ~/v/bin/python poruchenie-server/tools/pokaz_spisok.py $OUT ${{ matrix.model }}" 2>&1 | tee /tmp/itog.txt
+          test ${PIPESTATUS[0]} = 0 || { tail -40 ~/.local/share/Poruchenie/ii.log; tail -5 /tmp/set.txt; exit 1; }
+          echo "адреса, к которым обращались программа, ИИ и распознавание: $(grep -oE 'inet_addr\("[^"]+"\)|inet_pton\(AF_INET6, "[^"]+"' /tmp/set.txt | grep -oE '"[^"]+"' | sort | uniq -c | tr '\n' ' ')" | tee -a /tmp/itog.txt
           cp /tmp/itog.txt $OUT/itog.txt
       - run: |
           git config user.name 'github-actions[bot]'; git config user.email '41898282+github-actions[bot]@users.noreply.github.com'

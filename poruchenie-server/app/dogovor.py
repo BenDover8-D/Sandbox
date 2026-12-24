@@ -20,7 +20,7 @@ AI_FIELDS = {
     'number': 'номер договора, только сам номер без знака №; если номера нет, пусто',
     'date': 'дата договора, ДД.ММ.ГГГГ; если даты нет, пусто',
     'title': 'название договора без номера и даты, например «договор транспортной экспедиции»',
-    'term': 'срок действия одной короткой фразой: до какой даты и продлевается ли сам, например «31.12.2026 с автопролонгацией на год», «до 31.12.2027», «до исполнения обязательств»',
+    'term': 'срок действия одной короткой фразой. Если в договоре сказано, что он сам продлевается: «31.12.2026 с автопролонгацией на год». Если о продлении не сказано: «до 31.12.2027». Если даты нет: «до исполнения обязательств»',
 }
 PROMPT = '''Ты заполняешь строку в списке договоров{company}. Перед тобой выдержки из документа: начало, место о сроке действия и конец.
 
@@ -66,6 +66,28 @@ def excerpt(text, head=3500, tail=1500, limit=11000):
     return '\n'.join(out)
 
 
+FORMS = (('публичное акционерное общество', 'ПАО'), ('закрытое акционерное общество', 'ЗАО'), ('открытое акционерное общество', 'ОАО'), ('акционерное общество', 'АО'),
+         ('общество с ограниченной ответственностью', 'ООО'), ('товарищество с ограниченной ответственностью', 'ТОО'), ('индивидуальный предприниматель', 'ИП'))
+
+
+def tidy(key, value):
+    """Приводит ответ к виду, принятому в списке: «ООО» вместо полной формы, «с автопролонгацией на год»."""
+    if key == 'partner':
+        for long, short in FORMS:
+            value = re.sub(long.replace(' ', r'\s+'), short, value, flags=re.I)
+        value = re.sub(r'\s*\((кнр|китай|рф|россия|казахстан|республика казахстан)\)\s*$', '', value, flags=re.I)
+        value = re.sub(r'^(.{5,}?)\s*\(\1\)$', r'\1', value)
+    elif key == 'title':
+        value = value[:1].upper() + (value[1:].lower() if value.isupper() else value[1:])
+    elif key == 'term':
+        value = re.sub(r'автоматическ\w+\s+(пролонгац|продлен)', r'авто\1', value, flags=re.I).replace('автопродлением', 'автопролонгацией')
+        value = re.sub(r'(автопролонгацией)\s+на\s+(1\s*\(один\)\s+|один\s+|1\s+)?(каждый\s+)?((следующий|последующий|очередной)\s+)?(календарный\s+)?год\b.*', r'\1 на год', value, flags=re.I)
+        value = re.sub(r'до\s+(полного\s+)?исполнения\s+(сторонами\s+)?(своих\s+|всех\s+)?обязательств\b.*', 'до исполнения обязательств', value, flags=re.I)
+        value = re.sub(r'^(\d\d\.\d\d\.\d{4})$', r'до \1', value)
+        value = re.sub(r'^(до|по)\s+(?=\S+\s+с\s+автопролонгацией)', '', value, flags=re.I)
+    return value
+
+
 def _found(value, status='ok', note='', line=''):
     return {'value': value, 'status': status if value else 'missing', 'note': note, 'line': ' '.join(line.split())[:300]}
 
@@ -82,7 +104,7 @@ def checked(answer, text, company):
     """Каждое значение ИИ ищется в тексте договора; чего там нет, помечается."""
     docs, out = [('', text)], {}
     for key in ('partner', 'title'):
-        value = check.normal(key, answer[key])
+        value = tidy(key, check.normal(key, answer[key]))
         place = value and check.locate(key, value, docs)
         if key == 'partner' and value and not (place and place[2]):  # «ООО» в договоре часто написано полностью, поэтому ищется само название
             lines = text.split('\n')
@@ -103,13 +125,15 @@ def checked(answer, text, company):
     sure = [x for x in lines if not re.search(r'доверенност|устав|паспорт', x, re.I)]
     out['date'] = _found(d.strftime('%d.%m.%Y') if d else '', 'ok' if sure else 'check', 'дата в договоре не найдена' if not d else '' if sure else 'сверьте с договором',
                          (sure or lines or [''])[0])
-    value = ' '.join(answer['term'].split())
+    value = tidy('term', ' '.join(answer['term'].split()))
     dates = [check.to_date(x) for x in re.findall(r'\d{1,2}\.\d{1,2}\.\d{4}', value)]
     about = [x for x in text.split('\n') if re.search(r'срок\w*\s+действи|действует|пролонг|продлева|продл[её]н|в\s+силе', x, re.I)]
     longer = [x for x in about if re.search(r'пролонг|продлева|продл[её]н', x, re.I)]
     wrong = [x for x in dates if not x or not check.date_in(x, text.replace('\n', ' '))]
+    if extra := 'пролонг' in value.lower() and not longer:  # о продлении ИИ придумал
+        value = tidy('term', re.sub(r'\s*,?\s*(с\s+)?авто\w*пролонг.*', '', value, flags=re.I))
     note = 'такой даты в договоре нет, сверьте' if wrong else 'в договоре есть слова о продлении, сверьте' if longer and 'пролонг' not in value.lower() \
-        else 'о продлении в договоре не сказано, сверьте' if 'пролонг' in value.lower() and not longer else '' if about else 'сверьте с договором'
+        else 'слов о продлении в договоре не нашлось, сверьте' if extra else '' if about else 'сверьте с договором'
     line = next((x for x in about if any(y and check.date_in(y, x) for y in dates)), (longer or about or [''])[0])
     out['term'] = _found(value, 'check' if note else 'ok', note, line)
     return out

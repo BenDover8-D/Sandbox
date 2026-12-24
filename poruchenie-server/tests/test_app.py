@@ -56,6 +56,13 @@ def test_order_number_is_not_taken_from_request():
         'value': 'Россия', 'status': 'ok', 'file': '1-zayavka-zakazchika.docx', 'note': '', 'line': 'Страна происхождения | Российская Федерация'}
 
 
+def test_place_of_delivery_is_not_receiver_address():
+    want, _, docs = load('c')
+    f = check.fields({**want['fields'], 'receiver_address': 'г. Сиань, терминал Demo Port, 5'}, docs)  # так ошиблась настоящая модель
+    assert f['receiver_address']['status'] == 'check' and 'пункт назначения' in f['receiver_address']['note']
+    assert check.fields(want['fields'], docs)['receiver_address']['status'] == 'ok'
+
+
 def test_customer_rate_warning():
     want, _, docs = load('b')
     text = ' '.join(check.other_rates(want['fields']['rate'], docs))

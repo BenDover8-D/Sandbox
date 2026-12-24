@@ -1,5 +1,6 @@
 """Показ вкладки «Список договоров» с настоящим ИИ на вымышленных договорах и листах согласования.
-Запуск: pokaz_spisok.py ПАПКА_ДЛЯ_РЕЗУЛЬТАТА [номер модели на странице: 0 большая, 1 малая]. Нужны playwright и Chrome."""
+Запуск: pokaz_spisok.py ПАПКА_ДЛЯ_РЕЗУЛЬТАТА [номер модели на странице: 0 большая, 1 малая]. Нужны playwright и Chrome.
+В переменной WRAP можно передать команду, под которой запустить программу, например strace, чтобы увидеть все её обращения к сети."""
 import json
 import os
 import shutil
@@ -18,7 +19,7 @@ want = json.load(open(os.path.join(src, 'otvet.json'), encoding='utf-8'))
 os.makedirs(out, exist_ok=True)
 path = os.path.join(out, 'Список договоров.xlsx')
 shutil.copyfile(os.path.join(src, 'Список договоров.xlsx'), path)
-app = subprocess.Popen([sys.executable, os.path.join(ROOT, 'app', 'main.py')], stdout=subprocess.PIPE, text=True)
+app = subprocess.Popen([*os.environ.get('WRAP', '').split(), sys.executable, os.path.join(ROOT, 'app', 'main.py')], stdout=subprocess.PIPE, text=True)
 url = app.stdout.readline().strip()
 try:
     with sync_playwright() as p:

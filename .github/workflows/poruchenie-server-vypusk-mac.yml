@@ -1,0 +1,34 @@
+name: Программа для Mac, выпуск
+# Выкладывает уже проверенную программу: в vypusk-mac.txt номер запуска сборки и версия.
+on:
+  push:
+    paths: ['poruchenie-server/vypusk-mac.txt']
+permissions:
+  contents: write
+  actions: read
+jobs:
+  vypusk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env: {GH_TOKEN: '${{ github.token }}', GH_REPO: '${{ github.repository }}'}
+    steps:
+      - uses: actions/checkout@v5
+      - run: |
+          read run version < poruchenie-server/vypusk-mac.txt
+          test "$(gh run view $run --json conclusion -q .conclusion)" = success
+          gh run download $run -n Poruchenie-mac -D .
+          python3 - <<'P'
+          import os, zipfile
+          with zipfile.ZipFile('primer-dokumenty.zip', 'w', zipfile.ZIP_DEFLATED) as z:
+              for src, dst in (('b', 'Для поручения'), ('spisok', 'Для списка договоров')):
+                  for n in sorted(os.listdir(f'poruchenie-server/primer/{src}')):
+                      if n != 'otvet.json':
+                          z.write(f'poruchenie-server/primer/{src}/{n}', f'Вымышленные документы/{dst}/{n}')
+          P
+          sha256sum Poruchenie-mac.zip primer-dokumenty.zip | tee summy.txt
+          gh release create "poruchenie-mac-$version" Poruchenie-mac.zip primer-dokumenty.zip --prerelease --target "$(gh run view $run --json headSha -q .headSha)" \
+            --title "Поручение экспедитору $version для Mac (пробная)" --notes "Для Mac с процессором Apple (M1 и новее), macOS 14 и новее. Документы остаются на компьютере. Программа не подписана сертификатом Apple. Документы в primer-dokumenty.zip вымышленные.
+
+          SHA-256:
+          $(cat summy.txt)"
+          gh release view "poruchenie-mac-$version" --json url,assets -q '.url, (.assets[]|[.name,.size,.url]|@tsv)'

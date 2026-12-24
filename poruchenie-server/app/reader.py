@@ -1,9 +1,9 @@
-"""Достаёт текст из файлов. Всё происходит на этом компьютере, сканы читает Tesseract."""
+"""Достаёт текст из файлов. Всё происходит в памяти этого компьютера, на диск документы не пишутся. Сканы читает Tesseract."""
+import concurrent.futures
 import io
 import os
 import re
 import subprocess
-import tempfile
 import zipfile
 
 import docx
@@ -19,6 +19,7 @@ IMAGES = ('.jpg', '.jpeg', '.png', '.tif', '.tiff', '.bmp')
 SUPPORTED = ('.pdf', '.docx', '.xlsx', '.xlsm', '.xls', '.txt', '.csv') + IMAGES
 MAX_UNZIPPED = 200 * 1024 * 1024
 MAX_SCAN_PAGES = 40
+WORKERS = max(1, (os.cpu_count() or 4) // 2)  # столько страниц распознаётся сразу, остальной процессор остаётся другим программам
 Image.MAX_IMAGE_PIXELS = 120_000_000
 NO_WINDOW = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
 
@@ -30,7 +31,7 @@ class ReadError(Exception):
 def _tesseract():
     """(программа, её окружение): своя, если лежит рядом, иначе установленная в системе."""
     own = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'tesseract')
-    exe, env = os.path.join(own, 'tesseract.exe' if os.name == 'nt' else 'tesseract'), {**os.environ, 'OMP_THREAD_LIMIT': '2'}
+    exe, env = os.path.join(own, 'tesseract.exe' if os.name == 'nt' else 'tesseract'), {**os.environ, 'OMP_THREAD_LIMIT': '1'}
     return (exe, {**env, 'TESSDATA_PREFIX': os.path.join(own, 'tessdata')}) if os.path.exists(exe) else ('tesseract', env)
 
 
@@ -39,39 +40,41 @@ def ocr(image):
     if max(image.size) < 1800:  # мелкие фото читаются лучше после увеличения
         k = 1800 / max(image.size)
         image = image.resize((int(image.width * k), int(image.height * k)))
-    with tempfile.TemporaryDirectory() as d:
-        path = os.path.join(d, 'page.png')
-        image.save(path)
-        exe, env = _tesseract()
-        try:
-            r = subprocess.run([exe, path, 'stdout', '-l', 'rus+eng', '--psm', '6'], capture_output=True,
-                               timeout=240, creationflags=NO_WINDOW, env=env)
-        except FileNotFoundError:
-            raise ReadError('программа для чтения сканов не установлена.')
-        except subprocess.TimeoutExpired:
-            raise ReadError('скан распознаётся слишком долго.')
+    page = io.BytesIO()
+    image.save(page, 'PNG', compress_level=1)
+    exe, env = _tesseract()
+    try:
+        r = subprocess.run([exe, 'stdin', 'stdout', '-l', 'rus+eng', '--psm', '6'], input=page.getvalue(), capture_output=True,
+                           timeout=240, creationflags=NO_WINDOW, env=env)
+    except FileNotFoundError:
+        raise ReadError('программа для чтения сканов не установлена.')
+    except subprocess.TimeoutExpired:
+        raise ReadError('скан распознаётся слишком долго.')
     if r.returncode:
         raise ReadError('скан не удалось распознать.')
     return r.stdout.decode('utf-8', errors='replace')
 
 
 def _pdf(data):
-    pages, scans = [], 0
+    pages, scans = [], []
     pictures = pypdfium2.PdfDocument(data)
     try:
-        with pdfplumber.open(io.BytesIO(data)) as pdf:
+        with pdfplumber.open(io.BytesIO(data)) as pdf, concurrent.futures.ThreadPoolExecutor(WORKERS) as pool:
             for i, page in enumerate(pdf.pages):
                 text = page.extract_text(x_tolerance=1.5) or ''
                 if len(text.strip()) < 30 and page.images:
-                    scans += 1
-                    if scans > MAX_SCAN_PAGES:
+                    if len(scans) == MAX_SCAN_PAGES:
                         raise ReadError(f'в файле больше {MAX_SCAN_PAGES} страниц-сканов. Оставьте только нужные.')
-                    text = ocr(pictures[i].render(scale=300 / 72).to_pil())
+                    if len(scans) >= WORKERS:  # не больше нескольких картинок в памяти сразу
+                        scans[-WORKERS].exception()
+                    text = pool.submit(ocr, pictures[i].render(scale=300 / 72).to_pil().convert('L'))
+                    scans.append(text)
                 pages.append(text)
                 page.close()
+            pages = [x if isinstance(x, str) else x.result() for x in pages]
     finally:
         pictures.close()
-    return '\n'.join(pages), scans > 0
+    return '\n'.join(pages), bool(scans)
 
 
 def _docx(data):

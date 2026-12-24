@@ -3,6 +3,7 @@ import datetime
 import io
 import os
 import re
+import sys
 import textwrap
 import zipfile
 from collections import Counter
@@ -30,6 +31,10 @@ COPIES = 30
 UNPRINTABLE = re.compile('[^\t\n\u0020-\ud7ff\ue000-\ufffd\U00010000-\U0010ffff]')  # таких знаков в файле Excel быть не может
 NS = '{http://schemas.openxmlformats.org/spreadsheetml/2006/main}'
 REL = '{http://schemas.openxmlformats.org/officeDocument/2006/relationships}'
+
+
+PRIVACY = ('Система не дала программе доступ к файлу. Если появился вопрос о доступе к папке, нажмите «Разрешить» и попробуйте ещё раз. '
+           'Иначе включите доступ в «Системных настройках», раздел «Конфиденциальность и безопасность», «Файлы и папки».')
 
 
 class ListError(Exception):
@@ -273,7 +278,8 @@ def load(path):
         with open(path, 'rb') as f:
             return f.read()
     except OSError as e:
-        raise ListError(f'Не удалось открыть список: {path}. Проверьте, что файл на месте и у вас есть к нему доступ.') from e
+        raise ListError(f'Не удалось открыть список: {path}. ' + (PRIVACY if isinstance(e, PermissionError) and sys.platform == 'darwin' else
+                                                                 'Проверьте, что файл на месте и у вас есть к нему доступ.')) from e
 
 
 def save(path, row, values, check):
@@ -286,7 +292,9 @@ def save(path, row, values, check):
             folder = os.path.join(llm.data_dir(), 'kopii')
             os.makedirs(folder, exist_ok=True)
             name, ext = os.path.splitext(os.path.basename(path))
-            copy = os.path.join(folder, f'{name} {datetime.datetime.now():%Y-%m-%d %H-%M-%S-%f}{ext}')
+            copy = os.path.join(folder, f'{name} {datetime.datetime.now():%Y-%m-%d %H-%M-%S}{ext}')
+            while os.path.exists(copy):
+                copy = f'{os.path.splitext(copy)[0]}+{ext}'
             with open(copy, 'xb') as c:
                 c.write(old)
             try:
@@ -295,7 +303,7 @@ def save(path, row, values, check):
                 _write(f, old)
                 raise
     except PermissionError as e:
-        raise ListError('Нет права изменять этот файл. Попросите доступ на запись у администратора.') from e
+        raise ListError(PRIVACY if sys.platform == 'darwin' else 'Нет права изменять этот файл. Попросите доступ на запись у администратора.') from e
     except OSError as e:
         raise ListError(f'Не удалось записать список: {e.strerror or type(e).__name__}.') from e
     for p in sorted(os.listdir(folder), key=lambda n: os.path.getmtime(os.path.join(folder, n)))[:-COPIES]:

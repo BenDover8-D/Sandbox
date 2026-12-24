@@ -141,10 +141,12 @@ def fields(answer, docs):
             continue
         if key == 'rate' and place and other_rates(value, docs):
             place = (*place[:2], False)
+        note = 'в документах есть и другие ставки, сверьте' if key == 'rate' else 'похожее место есть, сверьте'
+        if key == 'receiver_address' and place and re.search('доставить|доставк|назначени', place[1], re.I) and not re.search('получател', place[1], re.I):
+            place, note = (*place[:2], False), 'похоже на пункт назначения, сверьте с адресом получателя'
         if place:
             file, line, sure = place
-            out[key] = {'value': value, 'status': 'ok' if sure else 'check', 'file': file, 'line': line.strip()[:300],
-                        'note': '' if sure else 'в документах есть и другие ставки, сверьте' if key == 'rate' else 'похожее место есть, сверьте'}
+            out[key] = {'value': value, 'status': 'ok' if sure else 'check', 'file': file, 'line': line.strip()[:300], 'note': '' if sure else note}
         else:
             out[key] = {'value': value, 'status': 'check', 'file': '', 'line': '', 'note': 'в документах такого нет, сверьте обязательно'}
     return out
