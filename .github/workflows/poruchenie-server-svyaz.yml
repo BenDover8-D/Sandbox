@@ -7,15 +7,17 @@ permissions:
   contents: read
 jobs:
   svyaz:
-    name: ${{ matrix.s }} ${{ matrix.m }}
+    name: ${{ matrix.s }} ${{ matrix.m }} ${{ matrix.k }}
     runs-on: ubuntu-latest
     timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
         include:
-          - {s: vllm, m: Qwen/Qwen3-0.6B, k: z1}
-          - {s: vllm, m: Qwen/Qwen3-1.7B, k: z1}
+          - {s: llama, m: UD-IQ2_XXS, k: v1 v2 v3}
+          - {s: llama, m: UD-IQ2_XXS, k: v4 v5 v6}
+          - {s: llama, m: UD-IQ2_XXS, k: w1 w2 w3}
+          - {s: llama, m: UD-IQ2_XXS, k: w4 w5 w6}
     env: {GH_TOKEN: '${{ github.token }}', PYTHONUNBUFFERED: 1}
     steps:
       - uses: actions/checkout@v5
@@ -31,7 +33,7 @@ jobs:
       - if: matrix.s == 'vllm'
         run: |
           docker run -d --name vllm --shm-size 4g -p 8000:8000 -e VLLM_CPU_KVCACHE_SPACE=3 -e TORCH_COMPILE_DISABLE=1 vllm/vllm-openai-cpu:latest-x86_64 --model "${{ matrix.m }}" --max-model-len 24576 --max-num-seqs 1 --enforce-eager --reasoning-parser qwen3
-          for i in $(seq 400); do curl -sf http://127.0.0.1:8000/v1/models && break; sleep 5; done; docker logs vllm 2>&1 | grep -v shm_broadcast | tail -40 | cut -c1-300
+          for i in $(seq 400); do curl -sf http://127.0.0.1:8000/v1/models && break; sleep 5; done; docker logs vllm 2>&1 | grep -v shm_broadcast | tail -40 | cut -c1-300 || true
       - if: matrix.s == 'llama'
         run: |
           get() { mkdir -p ~/$1; curl -sL "https://github.com/ggml-org/llama.cpp/releases/download/$1/llama-$1-bin-ubuntu-x64.tar.gz" | tar xz -C ~/$1; }
@@ -50,4 +52,4 @@ jobs:
           ~/v/bin/python poruchenie-server/tools/ekzamen.py http://127.0.0.1 ${{ matrix.k }}
       - if: always()
         run: |
-          free -g; tail -30 ~/s.log 2>/dev/null; docker logs vllm 2>&1 | tail -30; sudo journalctl -u ollama --no-pager 2>/dev/null | grep -vi "\[GIN\]" | tail -40 | cut -c1-300
+          free -g; tail -30 ~/s.log 2>/dev/null; docker logs vllm 2>&1 | tail -30; sudo journalctl -u ollama --no-pager 2>/dev/null | grep -vi "\[GIN\]" | tail -40 | cut -c1-300 || true
