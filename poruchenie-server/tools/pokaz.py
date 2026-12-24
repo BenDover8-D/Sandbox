@@ -41,6 +41,21 @@ try:
         with page.expect_download() as d:
             page.click('#xlsx')
         d.value.save_as(f'{out}/Poruchenie.xlsx')
+        page.click('#xml')
+        page.wait_for_selector('#kBad')
+        missing = page.locator('#kBad li').all_inner_texts()
+        page.locator('#resultCard').screenshot(path=f'{out}/3-chego-ne-hvataet.png')
+        for i, v in (('#f_number', '35'), ('#f_date', '24.12.2026'), ('#kWho', 'Петров Пётр Петрович')):
+            page.fill(i, v)
+        page.click('#xml')
+        page.wait_for_function("!$('kOk').hidden || $('kBad').innerText != %s" % json.dumps('\n'.join(['Файла пока нет. Впишите или исправьте:', *missing]), ensure_ascii=False))
+        if page.is_visible('#kOk'):
+            with page.expect_download() as d:
+                page.click('#xml')
+            d.value.save_as(f'{out}/Poruchenie.xml')
+        page.wait_for_timeout(500)
+        xml = page.locator('#kOk, #kBad').all_inner_texts()
+        page.locator('#resultCard').screenshot(path=f'{out}/4-xml.png')
         page.click('#quit')
         app.wait(30)
 finally:
@@ -56,3 +71,5 @@ if want:
     for x in bad:
         print('  ', *x, sep=' | ')
 print('\n'.join(state['result']['remarks']))
+print('XML, сначала не хватало:', *missing, sep='\n   ')
+print('XML потом:', *filter(None, xml), sep='\n')

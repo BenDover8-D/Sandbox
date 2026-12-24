@@ -63,7 +63,13 @@ summary{cursor:pointer}
 <p id="summary" class="noprint"></p><div id="notes" class="notes noprint" hidden></div><div id="form"></div>
 <h3>Контейнеры <span class="soft" id="ccount"></span></h3>
 <div class="soft small noprint">По одному в строке: номер и, если известен, вес груза в кг.</div><textarea id="cont" rows="6" aria-label="Контейнеры"></textarea>
-<div class="row noprint"><button class="main" id="xlsx">Скачать Excel</button><button id="print">Печать или PDF</button></div><p class="small soft noprint" id="forget" hidden></p></section></div>
+<div class="row noprint"><button class="main" id="xlsx">Скачать Excel</button><button id="print">Печать или PDF</button></div>
+<div class="noprint"><h3>Электронное поручение для Контура</h3>
+<div class="f"><label for="kWho">Кто подписывает</label><input type="text" id="kWho" placeholder="Фамилия Имя Отчество"></div>
+<div class="f"><label for="kBy">Транспорт</label><select id="kBy"></select></div>
+<div class="row"><button id="xml">Скачать XML для Контура</button></div>
+<div id="kBad" class="notes" role="alert" style="margin-top:12px" hidden></div><div id="kOk" class="card done" role="status" hidden></div></div>
+<p class="small soft noprint" id="forget" hidden></p></section></div>
 
 <div id="p2" role="tabpanel" aria-labelledby="t2" class="noprint" hidden>
 <section class="card"><h2>Файл Excel со списком</h2><p id="lInfo"></p>
@@ -104,6 +110,7 @@ async function tick(){clearTimeout(timer);try{S=await(await fetch('/api/state'))
 timer=setTimeout(tick,S.job||S.list&&S.list.now||S.download&&S.download.active?1000:3000)}
 function draw(){$('ver').textContent=S.version;$('ddir').textContent=S.data;$('mdir').textContent=S.models_dir;$('mname').textContent=S.model||'не установлен';
 for(const i of['company','company2'])if(document.activeElement!==$(i))$(i).value=S.company;
+if(!$('kBy').length){$('kBy').append(...Object.entries(S.transports).map(([k,v])=>el('option',{value:k,textContent:v})));$('kBy').value=S.transport;$('kWho').value=S.signer}
 show('modelCard',!S.model||S.download.active);
 if(!$('modelList').children.length)for(const m of S.models){
  $('modelList').append(el('div',{className:'row'},el('button',{className:$('modelList').children.length?'':'main',textContent:'Скачать '+gb(m.size),onclick:()=>post('/api/download',{id:m.id}).then(tick)}),el('span',{},m.title+'. '+m.about)));
@@ -124,10 +131,12 @@ const tag=el('div',{className:'tag '+v.status,textContent:T[v.status]});const bo
 const src=[v.note,v.file&&v.file+': '+v.line].filter(Boolean).join('. ');if(src)box.append(el('div',{className:'src',textContent:src}));
 i.oninput=()=>{box.className='f';tag.className='tag edited';tag.textContent='исправлено вами';later()};$('form').append(box)}
 $('summary').textContent=`Заполнено ${n.ok+n.check} полей из ${S.fields.length} за ${Math.floor(r.seconds/60)} мин ${r.seconds%60} с. Проверить: ${n.check}, не найдено: ${n.missing}. Даже поля с пометкой «есть в документе» просмотрите: значение могло относиться к другому полю.`;
-$('cont').value=r.containers.map(c=>c.number+(c.cargo_kg?' '+c.cargo_kg:'')).join('\n');notes(r.remarks);$('resultCard').scrollIntoView({behavior:'smooth'})}
+show('kBad',0);show('kOk',0);$('cont').value=r.containers.map(c=>c.number+(c.cargo_kg?' '+c.cargo_kg:'')).join('\n');notes(r.remarks);$('resultCard').scrollIntoView({behavior:'smooth'})}
 const values=()=>Object.fromEntries(S.fields.map(f=>[f.key,$('f_'+f.key).value]));
 const conts=()=>$('cont').value.split('\n').map(s=>s.trim()).filter(Boolean).map(s=>{const m=s.match(/^([A-Za-z]{4}[ -]?\d{6}[ -]?\d)\s*(.*)$/);return m?{number:m[1].replace(/[ -]/g,'').toUpperCase(),cargo_kg:m[2]}:{number:s,cargo_kg:''}});
-let R=[];function notes(x){R=x;$('ccount').textContent=conts().length||'не найдены';show('notes',R.length);$('notes').replaceChildren(el('b',{textContent:'Что проверить'}),el('ul',{},...R.map(t=>el('li',{textContent:t}))))}
+const points=(t,x)=>[el('b',{textContent:t}),el('ul',{},...x.map(y=>el('li',{textContent:y})))];
+let R=[];function notes(x){R=x;$('ccount').textContent=conts().length||'не найдены';show('notes',R.length);$('notes').replaceChildren(...points('Что проверить',R))}
+const save=(blob,name)=>{const a=el('a',{href:URL.createObjectURL(blob),download:name});a.click();setTimeout(()=>URL.revokeObjectURL(a.href),9e3)};
 let lt;const later=()=>{clearTimeout(lt);lt=setTimeout(async()=>notes(await(await post('/api/remarks',{values:values(),containers:conts()})).json()),500)};
 $('cont').oninput=later;
 async function send(files){if(tab===2)return sendList(files);show('fileErr',0);$('fileErr').textContent='';for(const f of files){busy++;draw();try{const r=await fetch('/api/file',{method:'POST',headers:{...H,'X-Name':encodeURIComponent(f.name)},body:f});if(!r.ok){$('fileErr').append(el('div',{textContent:f.name+': '+(await r.json()).error}));show('fileErr',1)}}catch(e){$('fileErr').append(el('div',{textContent:f.name+': не удалось прочитать'}));show('fileErr',1)}busy--;await tick()}}
@@ -141,7 +150,10 @@ p.replaceChildren(el('h1',{textContent:['Поручение экспедитор
 for(const f of S.fields){if(f.section!==sec)p.append(el('h3',{textContent:sec=f.section}),t=el('table'));t.append(el('tr',{},el('td',{textContent:f.name}),el('td',{textContent:v[f.key]})))}
 if(c.length)p.append(el('h3',{textContent:'Контейнеры: '+c.length}),el('ol',{},...c.map(x=>el('li',{textContent:x.number+(x.cargo_kg?', '+x.cargo_kg+' кг':'')}))))};
 $('print').onclick=()=>print();$('quit').onclick=async()=>{await post('/api/quit');clearTimeout(timer);document.body.innerHTML='<main><h1>Программа закрыта</h1><p>Эту вкладку можно закрыть.</p></main>'};
-$('xlsx').onclick=async()=>{const r=await post('/api/excel',{values:values(),containers:conts(),remarks:R});const a=el('a',{href:URL.createObjectURL(await r.blob()),download:'Поручение'+($('f_number').value?' '+$('f_number').value.replace(/[^\wа-яё-]+/gi,'_'):'')+'.xlsx'});a.click();setTimeout(()=>URL.revokeObjectURL(a.href),9e3);tick()};
+$('xlsx').onclick=async()=>{const r=await post('/api/excel',{values:values(),containers:conts(),remarks:R});save(await r.blob(),'Поручение'+($('f_number').value?' '+$('f_number').value.replace(/[^\wа-яё-]+/gi,'_'):'')+'.xlsx');tick()};
+$('xml').onclick=async()=>{const r=await(await post('/api/xml',{values:values(),containers:conts(),signer:$('kWho').value,transport:$('kBy').value})).json();show('kBad',r.stop.length);show('kOk',r.xml);
+$('kBad').replaceChildren(...points('Файла пока нет. Впишите или исправьте:',r.stop));if(r.xml)save(new Blob([r.xml],{type:'text/xml'}),r.name+'.xml');
+$('kOk').replaceChildren(...points('Файл скачан. Проверьте в нём:',r.notes),el('div',{textContent:'В Контур.Логистике откройте «Новый документ», «Поручение экспедитору», «За свою организацию» и нажмите «Загрузить XML». Проверьте все поля и только потом подписывайте.'}));tick()};
 let tab=1;const go=n=>{tab=n;for(const i of[1,2,3]){show('p'+i,i===n);$('t'+i).setAttribute('aria-selected',i===n)}};$('t1').onclick=()=>go(1);$('t2').onclick=()=>go(2);$('t3').onclick=()=>go(3);
 
 // Список договоров
@@ -183,7 +195,7 @@ $('lPick').onclick=async()=>{$('lPick').disabled=true;await ask('/api/list/choos
 $('lPickF').onclick=async()=>{$('lPickF').disabled=true;await ask('/api/list/choose-folder',{},'lErr');$('lPickF').disabled=false};$('lSetF').onclick=()=>ask('/api/list/folder',{path:$('lPathF').value},'lErr');
 $('lAdd').onclick=()=>$('file').click();$('lCancel').onclick=()=>post('/api/list/cancel').then(tick);
 $('lGet').onclick=async()=>{const r=await fetch('/api/list/file');if(!r.ok){$('lErr').textContent=(await r.json()).error;return show('lErr',1)}
-const a=el('a',{href:URL.createObjectURL(await r.blob()),download:S.list.path.split(/[\\/]/).pop()});a.click();setTimeout(()=>URL.revokeObjectURL(a.href),9e3)};
+save(await r.blob(),S.list.path.split(/[\\/]/).pop())};
 
 // Telegram-бот
 let people='',change=false;function drawBot(){const b=S.bot;$('where').textContent=b.on?'Документы читает ИИ на этом компьютере. Включён Telegram-бот: то, что присылают ему, и его ответы проходят через Telegram.':'Программа читает документы на этом компьютере и никуда их не отправляет.';

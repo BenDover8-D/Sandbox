@@ -20,6 +20,7 @@ else:
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import bot  # noqa: E402
 import check  # noqa: E402
+import epe  # noqa: E402
 import llm  # noqa: E402
 import output  # noqa: E402
 import reader  # noqa: E402
@@ -27,7 +28,7 @@ import spisok  # noqa: E402
 import stroki  # noqa: E402
 from fields import FIELDS, LONG  # noqa: E402
 
-VERSION = '0.6'
+VERSION = '0.7'
 MAX_FILE, MAX_DOCS = 50 * 1024 * 1024, 20
 QUIT_SECONDS = 10 * 60  # страницу закрыли, программа завершается сама
 FORGET_SECONDS = 10 * 60  # поручение выдано, документы и ответ забываются
@@ -44,7 +45,7 @@ class App:
                 saved = json.load(f)
         except (OSError, ValueError):
             saved = {}
-        self.company = str(saved.get('company', ''))
+        self.company, self.signer, self.transport = (str(saved.get(k, d)) for k, d in (('company', ''), ('signer', ''), ('transport', '4')))
         self.cancel = False
         self.reset()
         self.contracts = stroki.Contracts(self, str(saved.get('list', '')), str(saved.get('folder', '')))
@@ -64,7 +65,7 @@ class App:
         d = self.download
         return {'version': VERSION, 'docs': [{'name': x['name'], 'chars': len(x['text']), 'scan': x['scan']} for x in self.docs],
                 'forget': self.issued and max(1, round((self.issued + FORGET_SECONDS - time.time()) / 60)),
-                'company': self.company, 'job': self.job, 'error': self.error, 'result': self.result,
+                'company': self.company, 'signer': self.signer, 'transport': self.transport, 'transports': epe.TRANSPORT, 'job': self.job, 'error': self.error, 'result': self.result,
                 'model': model and model['title'], 'data': llm.data_dir(), 'models_dir': llm.models_dir(),
                 'free_gb': round(shutil.disk_usage(llm.data_dir()).free / 1e9),
                 'models': [{k: m[k] for k in ('id', 'title', 'about', 'size', 'url', 'file')} for m in llm.MODELS],
@@ -88,7 +89,13 @@ class App:
 
     def save_settings(self):
         with open(self.settings_path, 'w', encoding='utf-8') as f:
-            json.dump({'company': self.company, 'list': self.contracts.path, 'folder': self.contracts.chosen}, f, ensure_ascii=False)
+            json.dump({'company': self.company, 'signer': self.signer, 'transport': self.transport, 'list': self.contracts.path, 'folder': self.contracts.chosen}, f, ensure_ascii=False)
+
+    def xml(self, values, numbers, signer, transport):
+        """Файл поручения для Контура. Кто подписывает и транспорт запоминаются до следующего раза."""
+        self.signer, self.transport = ' '.join(signer.split())[:200], transport if transport in epe.TRANSPORT else '4'
+        self.save_settings()
+        return epe.build(values, numbers, self.signer, self.transport, version=VERSION)
 
     def fill(self):
         with self.lock:
@@ -201,6 +208,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 app.issued = time.time()
                 return self.reply(output.excel(data['values'], data['containers'], data['remarks']),
                                   'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+            elif path == '/api/xml':
+                r = app.xml(data['values'], data['containers'], data['signer'], data['transport'])
+                if r['xml']:
+                    app.issued = time.time()
+                return self.reply({**r, 'xml': r['xml'] and r['xml'].decode()})
             elif path == '/api/download':
                 app.download.start(next(m for m in llm.MODELS if m['id'] == data['id']))
             elif path == '/api/download-stop':

@@ -59,6 +59,52 @@ def test_order_in_chat(chat, monkeypatch):
     assert any('Магистраль-Тест' in str(c.value) for r in ws for c in r) and not app.bot.chats[ANNA].docs
 
 
+def test_order_goes_to_kontur(chat, monkeypatch):
+    app, tg, _ = chat
+    want, files, _ = load('b')
+    monkeypatch.setattr(app.engine, 'extract', lambda *a: want['fields'])
+    tg.write(ANNA, file=next(iter(files.items())))
+    tg.wait(ANNA, 'документов: 1')
+    tg.write(ANNA, bot.FILL)
+    done = tg.wait(ANNA, 'Документы я забыл')
+    tg.press(ANNA, done, 'XML для Контура')
+    assert all(x in tg.wait(ANNA, 'не хватает')['text'] for x in ('• Номер поручения\n', '• Дата поручения\n', '• Кто подписывает'))
+    tg.write(ANNA, 'Номер поручения: 35\nДата поручения: 24.12.2026\n\nПодписывает: Петров Пётр Петрович')
+    file = tg.wait(ANNA, lambda m: (m['file'] or '').endswith('.xml'))
+    assert file['file'].startswith('ON_POREXPKLT_') and 'НомДок="35"' in file['data'].decode() and 'Фамилия="Петров"' in file['data'].decode()
+    assert 'подписывает Петров Пётр Петрович' in file['text'] and 'Загрузить XML' in tg.wait(ANNA, 'Проверьте в файле')['text']
+    tg.sent.clear()
+    tg.write(ANNA, 'Вес нетто: 77 000 кг')  # после первого файла исправление сразу даёт новый
+    assert 'ВесНетто="77000"' in tg.wait(ANNA, lambda m: m['file'])['data'].decode()
+    tg.write(ANNA, 'Груз: бумага')
+    tg.wait(ANNA, 'Не понял, что исправить')
+    tg.write(ANNA, 'Дата поручения: завтра')
+    tg.wait(ANNA, 'не подходит, нужна дата')
+    tg.write(ANNA, bot.RESET)
+    tg.wait(ANNA, 'Забыл всё')
+    tg.press(ANNA, done, 'XML для Контура')
+    for _ in range(100):
+        if any(tg.alerts):
+            break
+        time.sleep(0.05)
+    assert 'уже забыл' in tg.alerts[-1]
+
+
+def test_excel_with_corrections(chat, monkeypatch):
+    app, tg, _ = chat
+    want, files, _ = load('b')
+    monkeypatch.setattr(app.engine, 'extract', lambda *a: want['fields'])
+    tg.write(ANNA, file=next(iter(files.items())))
+    tg.wait(ANNA, 'документов: 1')
+    tg.write(ANNA, bot.FILL)
+    tg.wait(ANNA, 'Документы я забыл')
+    tg.sent.clear()
+    tg.write(ANNA, 'Номер поручения: 35/А')
+    tg.press(ANNA, tg.wait(ANNA, 'Исправил'), 'Excel с исправлениями')
+    file = tg.wait(ANNA, lambda m: m['file'])
+    assert file['file'] == 'Поручение 35_А.xlsx' and any(c.value == '35/А' for r in openpyxl.load_workbook(io.BytesIO(file['data'])).active for c in r)
+
+
 def test_contract_in_chat(chat, monkeypatch):
     app, tg, path = chat
     monkeypatch.setattr(app.engine, 'ask', lambda model, system, user, fields, progress, cancelled: {**WANT['contracts']['1-dogovor.docx'], 'kind': 'договор'})
