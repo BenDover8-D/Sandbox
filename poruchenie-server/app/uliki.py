@@ -21,7 +21,7 @@ def amount(text, tons=False):
     s = re.sub(r'[ \u00a0\u202f]', '', text)
     if re.fullmatch(r'\d{1,3}(,\d{3})+(\.\d+)?', s) and not (tons and s.count(',') == 1 and '.' not in s):
         s = s.replace(',', '')
-    v = float(s.replace(',', '.')) * (1000 if tons else 1)
+    v = min(float(s.replace(',', '.')) * (1000 if tons else 1), 1e15)  # длинная строка цифр это не вес
     return int(round(v)) if abs(v - round(v)) < 1e-6 else round(v, 3)
 
 

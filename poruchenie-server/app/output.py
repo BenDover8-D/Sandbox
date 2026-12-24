@@ -3,6 +3,7 @@ import io
 import re
 
 import openpyxl
+from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 
 from check import COUNTRIES, to_number
@@ -31,7 +32,7 @@ def fixed(empty):
 
 def _put(ws, row, col, v, fill=None, bold=False):
     c = ws.cell(row, col)
-    c.value = v
+    c.value = ILLEGAL_CHARACTERS_RE.sub(' ', v) if isinstance(v, str) else v
     if isinstance(v, str):
         c.data_type = 's'  # текст из документа не должен стать формулой
     c.alignment, c.border, c.font = Alignment(wrap_text=True, vertical='top'), LINE, Font(name='Arial', size=10, bold=bold)

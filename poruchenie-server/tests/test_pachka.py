@@ -65,7 +65,7 @@ def test_folders_are_shipments():
 
 def test_one_shipment_stays_whole():
     one = docs(('а.docx', A), ('договор.pdf', DEAL), ('Письмо.txt', 'Добрый день! Груз примут на складе до 18:00.'), ('список.txt', '\n'.join(BOX)))
-    assert where(pachka.split(one, OUR)) == [[x['name'] for x in one]] and pachka.split([], OUR) == {'units': [], 'loose': [], 'extra': []}
+    assert where(pachka.split(one, OUR)) == [[x['name'] for x in one]] and pachka.split([], OUR) == {'units': [], 'loose': [], 'extra': [], 'deals': []}
     again = pachka.split(docs(('а.docx', A), ('изменение.docx', 'Изменение к заявке № 118 от 14.01.2027\nПросим отправить 4 контейнера вместо 3')), OUR)
     assert len(again['units']) == 1
     for s in ('a', 'b', 'c'):
@@ -100,6 +100,57 @@ def test_two_forwarders():
     note = lambda *deals: [x for x in um.remarks(None, {}, [], [('а.docx', A), *deals], OUR) if 'разными экспедиторами' in x]
     assert not note(('1.pdf', DEAL), ('Приложение.pdf', 'Приложение № 3 к договору № МТ-204\nСтавка 70 000 руб.'), ('2.pdf', customer))
     assert note(('1.pdf', DEAL), ('2.pdf', customer), ('3.pdf', other)) == ['В документах договоры с разными экспедиторами: 1.pdf, 3.pdf. Проверьте, по какому из них эта перевозка.']
+
+
+OTHER = DEAL.replace('МТ-204', 'СЭ-12').replace('Магистраль-Тест', 'Северный Экспресс Тест').replace('9900002021', '9900002022')
+RATES = 'Приложение № 1 к договору № %s\nМаршрут | Ставка, руб.\n%s | 70 000'
+LAST = {'number': '34', 'date': '27.11.2026', 'forwarder_name': 'ООО «Прежний Тест»', 'sender_name': 'ООО «Уральский Картон Тест»', 'cargo': 'картон', 'route': 'Пермь - Чунцин'}
+
+
+def test_which_forwarder():
+    """Договоры с двумя экспедиторами в пачке: чужой договор к перевозке не прикладывается."""
+    def deals(*items, **more):
+        plan = pachka.split(docs(('а.docx', A), ('б.docx', B), ('1.pdf', DEAL), ('2.pdf', OTHER), *items), OUR, **more)
+        assert [d['title'] for d in plan['deals']] == ['№ МТ-204, Магистраль-Тест', '№ СЭ-12, Северный Экспресс Тест'] and not plan['loose']
+        return [(u['deal'], u['ask'], u['note']) for u in plan['units']]
+    ask = ('', True, 'По документам не видно, с каким экспедитором эта перевозка. Договор не выбран: впишите экспедитора, договор и ставку сами.')
+    assert deals() == [ask, ask]
+    rates = ('3.pdf', RATES % ('МТ-204', 'Новодвинск - Сиань')), ('4.pdf', RATES % ('СЭ-12', 'Пермь - Chongqing'))
+    assert deals(*rates) == [('mt204', False, ''), ('cэ12', False, '')]  # ставка на тот же маршрут, по-русски или по-английски
+    one, two = deals(('3.pdf', RATES % ('МТ-204', 'Новодвинск - Маньчжурия')))
+    assert one[:2] == ('mt204', False) and 'только в нём есть маршрут через Новодвинск' in one[2] and two == ask  # один общий город: берёт, но просит проверить
+    one, two = deals(past=[LAST])
+    assert one == ask and two[:2] == ('', False) and two[2].endswith('Взял того же, что в похожем прошлом поручении: ООО «Прежний Тест».')
+    assert deals(past=[{**LAST, 'forwarder_name': 'ООО «Северный Экспресс Тест»'}])[1][0] == 'cэ12'
+    one, two = deals(deals={'а.docx': 'cэ12', 'б.docx': pachka.NOBODY})  # решил человек
+    assert one == ('cэ12', False, '') and two == ('', False, 'Договор с экспедитором не выбран: впишите экспедитора, договор и ставку сами.')
+    plan = pachka.split(docs(('а.docx', A), ('б.docx', B), ('1.pdf', DEAL), ('старый.pdf', DEAL.replace('МТ-204', 'МТ-100'))), OUR)
+    assert all(len(u['docs']) == 3 and not u['ask'] for u in plan['units']) and not plan['deals']  # старый и новый договор с одним экспедитором
+    again = docs(('а.docx', A), ('б.docx', B + '\nВсё как в прошлый раз.'), ('1.pdf', DEAL))
+    assert where(pachka.split(again, OUR)) == [['а.docx', '1.pdf'], ['б.docx', '1.pdf']] and where(pachka.split(again, OUR, past=[LAST])) == [['а.docx', '1.pdf'], ['б.docx']]
+
+
+def test_doubt_is_marked():
+    """Экспедитор, выбранный по косвенной примете, помечается «проверить», а вписанный человеком замечание убирает."""
+    found = lambda: {k: {'value': '', 'status': 'missing', 'note': '', 'file': '', 'line': ''} for k in FIELDS} | {
+        'forwarder_name': {'value': 'АО «Магистраль-Тест»', 'status': 'ok', 'note': '', 'file': '1.pdf', 'line': ''}, 'cargo': {'value': 'картон', 'status': 'ok', 'note': '', 'file': '', 'line': ''}}
+    last = lambda note, *papers, base=None: um.last(found(), [], base, [('а.docx', A), *papers], company=OUR, note=note)
+    r = last('Сомнение.')
+    assert r['fields']['forwarder_name']['status'] == 'check' and r['fields']['cargo']['status'] == 'ok' and r['remarks'][0] == 'Сомнение.'
+    values = {k: f['value'] for k, f in r['fields'].items()}
+    assert um.remarks(r['fields'], values, [], [], OUR, r['notes'])[0] == 'Сомнение.' and 'Сомнение.' not in um.remarks(r['fields'], {**values, 'forwarder_name': 'ООО «Другой Тест»'}, [], [], OUR, r['notes'])
+    status = lambda *a, **k: last('', *a, **k)['fields']['forwarder_name']['status']
+    assert status(('1.pdf', DEAL)) == 'ok' and status(('1.pdf', DEAL), ('2.pdf', OTHER)) == 'check'
+    assert status(('1.pdf', DEAL), ('2.pdf', OTHER), ('3.pdf', RATES % ('МТ-204', 'Новодвинск - Сиань'))) == 'ok'
+    wrong = last('', ('1.pdf', DEAL), ('2.pdf', OTHER), ('3.pdf', RATES % ('СЭ-12', 'Новодвинск - Сиань')))['fields']['forwarder_name']
+    assert wrong['status'] == 'check' and 'подходит договор № СЭ-12' in wrong['note']
+    assert 'Похожая перевозка раньше шла с другим экспедитором: ООО «Прежний Тест», поручение № 34 от 27.11.2026.' in last('', base=(LAST, 'груз'))['remarks']
+
+
+def test_strange_document_does_not_stop_the_program(monkeypatch):
+    monkeypatch.setattr(pachka, 'signs', lambda *a: 1 / 0)
+    plan = pachka.lay(docs(('а.docx', A), ('б.docx', B)), OUR, {'б.docx': pachka.NOBODY})
+    assert where(plan) == [['а.docx']] and 'не получилось (ZeroDivisionError)' in plan['broken']
 
 
 def test_numbers_do_not_repeat():
@@ -216,6 +267,26 @@ def test_person_moves_documents(page, ai):
     assert len(wait()['plan']['units']) == 1
 
 
+def test_person_chooses_the_contract(page, ai):
+    app, call, post, wait = page
+    assert not wait()['plan']['deals'] and call('POST', '/api/file', OTHER.encode(), {'X-Name': urllib.parse.quote('другой.txt')})[0] == 200
+    s = wait()['plan']
+    assert [(u['deal'], u['ask']) for u in s['units']] == [('', True)] * 2 and s['where']['договор.txt'] == [] and not s['loose'] and [d['docs'] for d in s['deals']] == [['договор.txt'], ['другой.txt']]
+    post('/api/deal', {'order': 'а.txt', 'to': 'mt204'})
+    post('/api/fill')
+    s = wait(lambda s: not s['job'] and s['orders'])
+    assert [(u['deal'], u['ask']) for u in s['plan']['units']] == [('mt204', False), ('', True)] and s['plan']['agreed'] == {'а.txt': 'mt204'} and s['plan']['todo'] == 0
+    assert ai.asked == [['а.txt', 'выгрузка.csv', 'договор.txt'], ['б.txt', 'выгрузка.csv']] and not any('экспедитор' in x for x in s['result']['remarks'])
+    two = wait(id=s['orders'][1]['id'])['result']
+    assert 'Договор не выбран' in two['remarks'][0] and 'Договор не выбран' in post('/api/remarks', {'order': s['orders'][1]['id'], 'values': {}, 'containers': []})[0]
+    post('/api/deal', {'order': 'б.txt', 'to': 'cэ12'})
+    assert wait()['plan']['todo'] == 1  # заново нужно только второе
+    post('/api/deal', {'order': 'б.txt', 'to': ''})
+    assert wait()['plan']['todo'] == 0
+    post('/api/single', {'on': False})
+    assert not wait()['plan']['agreed']
+
+
 def test_one_bad_order_does_not_stop_the_batch(page, ai):
     app, call, post, wait = page
     ai.bad = {'№ 118'}
@@ -236,8 +307,8 @@ def test_one_bad_order_does_not_stop_the_batch(page, ai):
 
 def send(tg, *names):
     group = f'g{tg.number()}'
-    for n, t in {'а.txt': A, 'б.txt': B, 'договор.txt': DEAL, 'выгрузка.csv': EXPORT.replace(' | ', ';'), 'Письмо.txt': 'Добрый день! Груз примут на складе до 18:00.'}.items():
-        if not names or n in names:
+    for n, t in {'а.txt': A, 'б.txt': B, 'договор.txt': DEAL, 'выгрузка.csv': EXPORT.replace(' | ', ';'), 'Письмо.txt': 'Добрый день! Груз примут на складе до 18:00.', 'другой.txt': OTHER}.items():
+        if n in (names or ('а.txt', 'б.txt', 'договор.txt', 'выгрузка.csv', 'Письмо.txt')):
             tg.write(ANNA, file=(n, t.encode()), group=group)
     tg.wait(ANNA, f'документов: {len(names) or 5}')
 
@@ -347,3 +418,74 @@ def test_remark_goes_to_every_order(talk, ai):
     tg.write(ANNA, bot.FILL)
     tg.wait(ANNA, 'Готово, поручений: 2 из 2')
     assert all('Уточнение сотрудника 3' in names for names in ai.asked)
+
+
+def test_contract_is_asked_in_chat(talk, ai):
+    app, tg = talk
+    send(tg, 'а.txt', 'б.txt', 'договор.txt', 'другой.txt')
+    tg.write(ANNA, bot.FILL)
+    ask = tg.wait(ANNA, 'по какому договору пойдёт перевозка 1')
+    assert '1. № МТ-204, Магистраль-Тест\n2. № СЭ-12, Северный Экспресс Тест' in ask['text'] and list(ask['buttons']) == ['1', '2', 'Всем таким 1', 'Всем таким 2', 'Не знаю, оставь пустым', 'Это одна перевозка']
+    tg.write(ANNA, '2')  # номер можно и написать
+    ask = tg.wait(ANNA, 'по какому договору пойдёт перевозка 2')
+    assert 'другой.txt' in ask['text'] and list(ask['buttons']) == ['1', '2', 'Не знаю, оставь пустым', 'Это одна перевозка']
+    tg.press(ANNA, ask, 'Не знаю, оставь пустым')
+    tg.wait(ANNA, 'Готово, поручений: 2 из 2')
+    assert ai.asked == [['а.txt', 'другой.txt'], ['б.txt']] and 'Договор с экспедитором не выбран' in tg.wait(ANNA, lambda m: m['file'] and m['text'].startswith('2 из 2'))['text']
+    ai.asked.clear()
+    send(tg, 'а.txt', 'б.txt', 'договор.txt', 'другой.txt')
+    tg.sent.clear()
+    tg.write(ANNA, bot.FILL)
+    tg.press(ANNA, tg.wait(ANNA, 'по какому договору'), 'Всем таким 1')
+    tg.wait(ANNA, 'Готово, поручений: 2 из 2')
+    assert ai.asked == [['а.txt', 'договор.txt'], ['б.txt', 'договор.txt']]
+
+
+def test_lost_connection(talk, ai, monkeypatch):
+    """Связь с Telegram пропала, пока ИИ читал документы: поручения приходят, когда она вернулась."""
+    app, tg = talk
+    monkeypatch.setattr(bot, 'PAUSES', (0.05,) * 5)
+    send(tg, 'а.txt', 'б.txt')
+    tg.lost = {'sendDocument': 3}
+    tg.write(ANNA, bot.FILL)
+    tg.wait(ANNA, 'Готово, поручений: 2 из 2')
+    assert ai.asked == [['а.txt'], ['б.txt']] and len([m for m in tg.sent if m['file']]) == 2
+    ai.asked.clear()
+    send(tg, 'а.txt', 'б.txt')
+    tg.lost = {'sendDocument': 6}  # не вернулась и через двадцать минут
+    tg.write(ANNA, bot.FILL)
+    tg.wait(ANNA, 'ошибка 0')
+    tg.sent.clear()
+    tg.write(ANNA, bot.FILL)  # продолжает с того же места, первое поручение заново не читает
+    tg.wait(ANNA, 'Готово, поручений: 2 из 2')
+    assert ai.asked == [['а.txt'], ['б.txt']] and [m['text'][:7] for m in tg.sent if m['file']] == ['1 из 2.', '2 из 2.']
+
+
+def test_unfinished_orders_wait_for_new_documents(talk, ai):
+    app, tg = talk
+    send(tg, 'а.txt', 'б.txt')
+    ai.bad = {'№ 118'}
+    tg.write(ANNA, bot.FILL)
+    tg.wait(ANNA, 'Готово, поручений: 1 из 2')
+    ai.bad = set()
+    tg.write(ANNA, file=('договор.txt', DEAL.encode()))
+    tg.wait(ANNA, 'документов: 2')
+    tg.write(ANNA, bot.FILL)
+    tg.wait(ANNA, 'Документы я забыл')
+    assert ai.asked == [['а.txt'], ['б.txt'], ['а.txt', 'договор.txt']]
+
+
+def test_old_buttons_and_replies(talk, ai):
+    app, tg = talk
+    send(tg, 'а.txt', 'б.txt')
+    tg.write(ANNA, bot.FILL)
+    tg.wait(ANNA, 'Готово, поручений: 2 из 2')
+    file = tg.wait(ANNA, lambda m: m['file'])
+    tg.refuse = {'answerCallbackQuery': (400, 'Bad Request: query is too old')}  # нажатие ждало, пока бот был занят
+    tg.press(ANNA, file, 'Всё верно, запомнить')
+    tg.wait(ANNA, 'Запомнил')
+    tg.write(ANNA, bot.RESET)
+    tg.wait(ANNA, 'Забыл всё')
+    tg.write(ANNA, 'Вес нетто, кг: 78000', reply=file['id'])
+    tg.wait(ANNA, 'Это поручение я уже забыл')
+    assert not app.bot.chats[ANNA].docs

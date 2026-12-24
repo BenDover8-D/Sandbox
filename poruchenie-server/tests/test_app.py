@@ -1,3 +1,4 @@
+import ctypes
 import http.client
 import io
 import json
@@ -9,16 +10,22 @@ import time
 import urllib.parse
 import zipfile
 
+import docx
 import openpyxl
+import pypdfium2
+import pypdfium2.raw
 import pytest
+from PIL import Image
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, 'app'))
 import check  # noqa: E402
+import epe  # noqa: E402
 import llm  # noqa: E402
 import main  # noqa: E402
 import output  # noqa: E402
 import reader  # noqa: E402
+import uliki  # noqa: E402
 
 
 def load(s):
@@ -100,6 +107,61 @@ def test_bad_files():
     for name, data in (('a.exe', b'1'), ('a.doc', b'1'), ('a.pdf', b'broken'), ('a.docx', b'broken'), ('a.txt', b' '), ('a.jpg', b'x')):
         with pytest.raises(reader.ReadError):
             reader.read(name, data)
+
+
+def scan(stamp=''):
+    """Скан одной страницей PDF. stamp: текст поверх картинки, как его ставят программы электронного документооборота."""
+    out = io.BytesIO()
+    Image.open(os.path.join(ROOT, 'primer', 'b', '4-prilozhenie-stavka-skan.jpg')).convert('RGB').save(out, 'PDF', resolution=150)
+    if stamp:
+        pdf, raw = pypdfium2.PdfDocument(out.getvalue()), pypdfium2.raw
+        page = pdf[0]
+        text, letters = raw.FPDFPageObj_NewTextObj(pdf, b'Helvetica', 9), ctypes.create_string_buffer((stamp + '\0').encode('utf-16-le'))
+        raw.FPDFText_SetText(text, ctypes.cast(letters, ctypes.POINTER(raw.FPDF_WCHAR)))
+        raw.FPDFPageObj_Transform(text, 1, 0, 0, 1, 40, 20)
+        raw.FPDFPage_InsertObject(page, text)
+        raw.FPDFPage_GenerateContent(page)
+        out = io.BytesIO()
+        pdf.save(out)
+    return out.getvalue()
+
+
+def test_scan_with_a_stamp(monkeypatch):
+    """Штамп на скане это текст, но читать нужно картинку. То же, если вместо букв в PDF номера знаков."""
+    stamp = 'Signed in Diadoc 24.12.2026 14:05 page 1 of 1, document id 0f8fad5b-d9cb-469f-a165-70867728950e'
+    text, seen = reader.read('скан.pdf', scan(stamp))
+    assert seen and 'ставк' in text.lower() and len(text) > 300
+    monkeypatch.setattr(reader, 'ocr', lambda image: 'коротко')
+    assert reader.read('скан.pdf', scan(stamp)) == (stamp, False)  # картинка на всю страницу, но прочесть на ней больше нечего
+    monkeypatch.setattr(reader.pdfplumber.page.Page, 'extract_text', lambda *a, **k: '(cid:12)(cid:7)' * 20 + ' 2026')
+    assert reader.read('скан.pdf', scan(stamp)) == ('коротко', True)
+
+
+def test_picture_inside_word():
+    word, picture = docx.Document(), io.BytesIO()
+    Image.new('L', (900, 1200), 255).save(picture, 'PNG')
+    word.add_picture(picture)
+    out = io.BytesIO()
+    word.save(out)
+    with pytest.MonkeyPatch.context() as m:
+        m.setattr(reader, 'ocr', lambda image: f'Заявка со снимка {image.width}')
+        assert reader.read('а.docx', out.getvalue()) == ('Заявка со снимка 900', True)
+
+
+def test_unseen_characters():
+    """Знаки, которых не видно, широкие китайские цифры и испорченная кодировка не мешают находить номера."""
+    text = 'TS\u00adTU\u200b0000014\x0cВес：７８０００ кг\x00 \uf0b7 ٣ места\r\nконец'
+    assert reader.read('а.txt', text.encode())[0] == 'TSTU0000014\nВес:78000 кг  3 места\nконец'
+    assert reader._russian('Договор перевозки груза № 15'.encode('cp1251').decode('latin-1')) == 'Договор перевозки груза № 15'.replace('№', '№') and reader._russian('Café Malaszewicze, 12') == 'Café Malaszewicze, 12'
+
+
+def test_absurd_values():
+    """Нелепые значения из испорченных документов дают замечание, а не внутреннюю ошибку."""
+    assert not check.inn_ok('99000О2021') and not check.inn_ok('٩٩٠٠٠٠٢٠٢١') and not check.container_ok('TSTU٠٠٠٠٠١٤') and check.to_number('1' * 400) is None and uliki.amount('1' * 400) == 10 ** 15 and check.to_date('01.01.0001') is None
+    data = output.excel({'cargo': 'бумага\x0b в рулонах\x00', 'net_kg': '1' * 400}, [{'number': 'x\x07', 'cargo_kg': ''}], ['\x1f'])
+    assert openpyxl.load_workbook(io.BytesIO(data))['Контейнеры']['B2'].value == 'x '
+    stop = epe.build({'containers': '100000000', 'empty': 'Да', 'cargo': 'Порожние контейнеры'}, [])['stop']
+    assert any('100000000 это слишком много' in x for x in stop)
 
 
 @pytest.fixture

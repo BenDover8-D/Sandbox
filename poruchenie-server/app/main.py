@@ -64,7 +64,7 @@ class App:
 
     def reset(self):
         self.docs, self.orders, self.job, self.error, self.issued = [], [], None, '', 0  # orders: поручения по этим документам
-        self.where, self.single, self.grouped = {}, False, (None, None)  # как человек велел разложить документы и как они разложены
+        self.where, self.deals, self.single, self.grouped = {}, {}, False, (None, None)  # как человек велел разложить документы, какой договор к какой перевозке и как всё разложено
 
     def forget(self):
         """Документы хранятся только в памяти, и то недолго: после выдачи поручения они больше не нужны."""
@@ -106,15 +106,15 @@ class App:
     def group(self):
         """Какие документы к какой перевозке относятся. Считается заново, когда изменились документы или решения человека."""
         with self.lock:
-            key = (self.company, self.single, [x['no'] for x in self.docs], dict(self.where))
+            key = (self.company, self.single, [x['no'] for x in self.docs], dict(self.where), dict(self.deals))
             if self.grouped[0] != key:
-                self.grouped = key, pachka.whole(self.docs) if self.single else pachka.split(self.docs, self.company, self.where)
+                self.grouped = key, pachka.whole(self.docs) if self.single else pachka.lay(self.docs, self.company, self.where, self.deals, self.memory.past())
             return self.grouped[1]
 
     def layout(self):
         """Раскладка для страницы. where: {документ: номера перевозок по порядку}, todo: сколько поручений ещё не готово."""
         plan = self.group()
-        return {'units': [{'key': u['key'], 'title': u['title']} for u in plan['units']], 'extra': plan['extra'], 'single': self.single, 'chosen': dict(self.where),
+        return {'units': [{k: u[k] for k in ('key', 'title', 'deal', 'ask')} for u in plan['units']], 'deals': plan['deals'], 'extra': plan['extra'], 'loose': plan['loose'], 'broken': plan.get('broken', ''), 'single': self.single, 'chosen': dict(self.where), 'agreed': dict(self.deals),
                 'where': {x['name']: [i for i, u in enumerate(plan['units']) if any(n == x['name'] for n, _ in u['docs'])] for x in self.docs if not x['past']},
                 'todo': sum(not any(o['state'] == 'ready' and o['docs'] == u['docs'] for o in self.orders) for u in plan['units'])}
 
@@ -150,10 +150,10 @@ class App:
                 bad.append(f'{name}: {e}')
         return {'added': added, 'bad': bad}
 
-    def infer(self, model, docs, progress, cancelled, samples=(), batch=()):
-        """Поручение по документам одной перевозки из программы или бота: ИИ, выводы, память и сохранённые договоры. samples: поручения за образец, batch: поля других поручений пачки."""
+    def infer(self, model, docs, progress, cancelled, samples=(), batch=(), note=''):
+        """Поручение по документам одной перевозки из программы или бота: ИИ, выводы, память и сохранённые договоры. samples: поручения за образец, batch: поля других поручений пачки, note: сомнение в экспедиторе."""
         self.engine.by.names = []
-        r = um.fill(self.engine, model, docs, self.company, progress, cancelled, memory=self.memory, samples=samples, library=self.contracts.saved, batch=batch)
+        r = um.fill(self.engine, model, docs, self.company, progress, cancelled, memory=self.memory, samples=samples, library=self.contracts.saved, batch=batch, note=note)
         reserve = [n for n in self.engine.by.names if n != model['title']]
         return {**r, 'ai': ' и '.join(dict.fromkeys(self.engine.by.names)), 'reserve': reserve and f'{self.engine.remote.problem} Работала запасная модель {reserve[0]} на этом компьютере.' or ''}
 
@@ -187,7 +187,7 @@ class App:
         """Замечания после исправления. Исправленное держит программа, поэтому между поручениями пачки можно переходить."""
         self.issued = self.issued and time.time()  # черновик ещё правят, отсчёт начинается заново
         o = self.order(id)
-        out = um.remarks(o and o['result']['fields'], values, numbers, o['docs'] if o else [], self.company)
+        out = um.remarks(o and o['result']['fields'], values, numbers, o['docs'] if o else [], self.company, o['result']['notes'] if o else ())
         if o:
             o['edit'] = {'values': values, 'containers': numbers, 'remarks': out}
         return out
@@ -214,13 +214,13 @@ class App:
     def fill(self, again=''):
         """Готовит поручения. В пачке готовые остаются, кроме того, которое просят прочитать заново."""
         with self.lock:
-            model, units = self.engine.model(), self.group()['units'] or [{'title': '', 'docs': []}]  # без документов: только прошлое поручение за образец
+            model, units = self.engine.model(), self.group()['units'] or [{'title': '', 'docs': [], 'note': ''}]  # без документов: только прошлое поручение за образец
             if self.job or not self.docs or not model:
                 return
             orders = []
             for u in units:
                 old = len(units) > 1 and next((o for o in self.orders if o['docs'] == u['docs']), None) or {}
-                fresh = {'id': old.get('id') or secrets.token_hex(8), 'title': u['title'], 'docs': u['docs'], 'state': 'wait', 'result': None, 'error': '', 'edit': None,
+                fresh = {'id': old.get('id') or secrets.token_hex(8), 'title': u['title'], 'docs': u['docs'], 'note': u['note'], 'state': 'wait', 'result': None, 'error': '', 'edit': None,
                          'place': old.get('place') or {}, 'issued': False, 'seen': False}  # place: черновик этого поручения в Контуре
                 orders.append(old if old.get('state') == 'ready' and old['id'] != again else fresh)
             self.orders, self.error, self.cancel, self.issued = orders, '', False, 0
@@ -238,7 +238,7 @@ class App:
             self.job.update(stage='Запускаю ИИ', part=0, no=i, of=len(todo))
             try:
                 batch = [current(x)['values'] for x in orders if x['state'] == 'ready']
-                result = {**self.infer(model, o['docs'], progress, lambda: self.cancel, samples, batch), 'seconds': round(time.time() - start)}
+                result = {**self.infer(model, o['docs'], progress, lambda: self.cancel, samples, batch, o['note']), 'seconds': round(time.time() - start)}
                 with self.lock:
                     o['result'], o['state'], failed = result, 'ready', 0
             except Exception as e:
@@ -333,8 +333,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 app.remove(data['name'])
             elif path == '/api/where':
                 app.where = {**{k: v for k, v in app.where.items() if k != data['name']}, **({data['name']: data['to']} if data['to'] else {})}
+            elif path == '/api/deal':
+                app.deals = {**{k: v for k, v in app.deals.items() if k != data['order']}, **({data['order']: data['to']} if data['to'] else {})}
             elif path == '/api/single':
-                app.single, app.where = bool(data['on']), {}
+                app.single, app.where, app.deals = bool(data['on']), {}, {}
             elif path == '/api/company':
                 app.set_company(data['company'])
             elif path == '/api/fill':

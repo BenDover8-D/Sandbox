@@ -69,6 +69,11 @@ class Lost(Down):
     """С сервером нет связи."""
 
 
+def title(model):
+    """Как показать модель человеку: llama.cpp вместо названия отдаёт путь к файлу."""
+    return re.sub(r'(-\d{5}-of-\d{5})?\.gguf$', '', re.split(r'[\\/]', model)[-1]) if model.endswith('.gguf') else model
+
+
 class Remote:
     def __init__(self):
         self.path = os.path.join(llm.data_dir(), 'ii.json')
@@ -89,10 +94,10 @@ class Remote:
 
     def card(self):
         """То же, что llm.find_model для модели на этом компьютере."""
-        return {'id': 'server', 'title': self.now['model'], 'remote': self.now}
+        return {'id': 'server', 'title': title(self.now['model']), 'remote': self.now}
 
     def state(self):
-        show = lambda t: t and {**{k: t.get(k) for k in ('url', 'model', 'models', 'kind', 'seconds', 'outside')}, 'key': bool(t.get('key'))}
+        show = lambda t: t and {'title': title(t.get('model') or ''), 'titles': [title(m) for m in t.get('models') or []], **{k: t.get(k) for k in ('url', 'model', 'models', 'kind', 'seconds', 'outside')}, 'key': bool(t.get('key'))}
         return {'on': self.on, 'now': show(self.now if self.now.get('url') else None), 'trial': show(self.trial), 'problem': self.problem}
 
     # Подключение
@@ -134,7 +139,7 @@ class Remote:
                 continue
             if 'целлюлоз' in a['gruz'].lower() and '3' in a['konteynerov']:
                 break
-            wrong = AIError(f'Модель {t["model"]} отвечает, но не справилась с пробной заявкой. Попробуйте другую модель.')
+            wrong = AIError(f'Модель {title(t["model"])} отвечает, но не справилась с пробной заявкой. Попробуйте другую модель.')
         else:
             raise wrong
         t.update(seconds=round(time.time() - started, 1), outside=outside(t['url']))

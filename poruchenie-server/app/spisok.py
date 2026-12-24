@@ -80,7 +80,7 @@ class Table:
             if row['partner'] or row['number'] or row['title']:
                 self.rows[r] = row
         self.next_row = max(self.rows, default=self.head) + 1
-        self.next_no = max([int(x['no']) for x in self.rows.values() if x.get('no', '').isdigit()], default=0) + 1
+        self.next_no = max([int(x['no']) for x in self.rows.values() if re.fullmatch('[0-9]{1,9}', x.get('no', ''))], default=0) + 1
         if any(c.value not in (None, '') for c in ws[self.next_row]):
             raise ListError(f'Под таблицей, в строке {self.next_row}, есть другая запись, поэтому непонятно, куда добавлять договор.')
 

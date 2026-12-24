@@ -12,7 +12,7 @@ class Telegram:
     def __init__(self):
         self.updates, self.sent, self.files, self.alerts = [], [], {}, []  # sent: [{id, chat, text, buttons, file, data}] как их видит человек
         self.token, self.webhook, self.fail, self.count, self.calls, self.lock = TOKEN, '', None, 0, [], threading.Condition()
-        fake = self
+        self.lost, self.refuse, fake = {}, {}, self  # lost: {метод: сколько раз оборвать связь}, refuse: {метод: (код, текст) отказа}
 
         class Handler(http.server.BaseHTTPRequestHandler):
             protocol_version = 'HTTP/1.1'
@@ -32,8 +32,12 @@ class Telegram:
             def do_POST(self):
                 body = self.rfile.read(int(self.headers.get('Content-Length') or 0))
                 _, bot, method = self.path.split('/')
-                if fake.fail or bot != 'bot' + fake.token:
-                    code, text = fake.fail or (401, 'Unauthorized')
+                if fake.lost.get(method):
+                    fake.lost[method] -= 1
+                    self.close_connection = True
+                    return
+                if fake.fail or method in fake.refuse or bot != 'bot' + fake.token:
+                    code, text = fake.fail or fake.refuse.get(method) or (401, 'Unauthorized')
                     return self.answer(json.dumps({'ok': False, 'error_code': code, 'description': text}).encode(), code)
                 kind = self.headers['Content-Type']
                 params, files = (json.loads(body or b'{}'), {}) if 'json' in kind else form(body, kind.partition('boundary=')[2])
@@ -105,7 +109,7 @@ class Telegram:
                     self.files[f'f{n}'] = file[1]
                     m['document'] = {'file_id': f'f{n}', 'file_name': file[0], 'file_size': len(file[1])}
                 if reply:
-                    m['reply_to_message'] = {'message_id': reply}
+                    m['reply_to_message'] = {'message_id': reply, 'from': {'id': 1, 'is_bot': True}}
                 if group:
                     m['media_group_id'] = group
                 u = {'message': m}

@@ -14,8 +14,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {s: llama, m: UD-IQ2_XXS, k: z1 z2 z3}
-          - {s: llama, m: UD-IQ1_S, k: z4 z5 z6}
+          - {s: vllm, m: Qwen/Qwen3-0.6B, k: z1}
+          - {s: vllm, m: Qwen/Qwen3-1.7B, k: z1}
     env: {GH_TOKEN: '${{ github.token }}', PYTHONUNBUFFERED: 1}
     steps:
       - uses: actions/checkout@v5
@@ -30,8 +30,8 @@ jobs:
           sleep 3; time ollama pull "${{ matrix.m }}" 2>&1 | tail -2; ollama show "${{ matrix.m }}" | head -40
       - if: matrix.s == 'vllm'
         run: |
-          docker run -d --name vllm --shm-size 4g -p 8000:8000 -e VLLM_CPU_KVCACHE_SPACE=4 vllm/vllm-openai-cpu:latest-x86_64 --model "${{ matrix.m }}" --max-model-len 32768 --reasoning-parser qwen3
-          for i in $(seq 200); do curl -sf http://127.0.0.1:8000/v1/models && break; sleep 5; done; docker logs vllm 2>&1 | tail -5
+          docker run -d --name vllm --shm-size 4g -p 8000:8000 -e VLLM_CPU_KVCACHE_SPACE=3 -e TORCH_COMPILE_DISABLE=1 vllm/vllm-openai-cpu:latest-x86_64 --model "${{ matrix.m }}" --max-model-len 24576 --max-num-seqs 1 --enforce-eager --reasoning-parser qwen3
+          for i in $(seq 400); do curl -sf http://127.0.0.1:8000/v1/models && break; sleep 5; done; docker logs vllm 2>&1 | grep -v shm_broadcast | tail -40 | cut -c1-300
       - if: matrix.s == 'llama'
         run: |
           get() { mkdir -p ~/$1; curl -sL "https://github.com/ggml-org/llama.cpp/releases/download/$1/llama-$1-bin-ubuntu-x64.tar.gz" | tar xz -C ~/$1; }

@@ -18,7 +18,8 @@ def squash(s):
 def to_date(s):
     m = re.fullmatch(r'(\d{1,2})[./-](\d{1,2})[./-](\d{4})', s.strip())
     try:
-        return date(int(m[3]), int(m[2]), int(m[1])) if m else date.fromisoformat(s.strip())
+        d = date(int(m[3]), int(m[2]), int(m[1])) if m else date.fromisoformat(s.strip())
+        return d if 1900 <= d.year < 3000 else None
     except ValueError:
         return None
 
@@ -29,7 +30,7 @@ def to_number(s):
     if re.fullmatch(r'\d{1,3}(,\d{3})+(\.\d+)?', s) and not re.fullmatch(r'\d+,\d{3}', s):
         s = s.replace(',', '')
     s = s.replace(',', '.')
-    if not re.fullmatch(r'\d+(\.\d+)?', s):
+    if not re.fullmatch(r'\d{1,15}(\.\d+)?', s):  # длиннее бывают только номера счетов
         return None
     v = float(s)
     return int(v) if v.is_integer() else v
@@ -169,7 +170,7 @@ def fields(answer, docs):
 
 def container_ok(s):
     abc = '0123456789A?BCDEFGHIJK?LMNOPQRSTU?VWXYZ'
-    return bool(re.fullmatch(r'[A-Z]{4}\d{7}', s)) and sum(abc.index(c) * 2 ** i for i, c in enumerate(s[:10])) % 11 % 10 == int(s[10])
+    return bool(re.fullmatch(r'[A-Z]{4}[0-9]{7}', s)) and sum(abc.index(c) * 2 ** i for i, c in enumerate(s[:10])) % 11 % 10 == int(s[10])
 
 
 LOOKALIKE = str.maketrans('АВСЕНКМОРТХУ', 'ABCEHKMOPTXY')
@@ -195,6 +196,8 @@ def containers(docs):
 def inn_ok(s):
     def digit(k):
         return sum(a * int(b) for a, b in zip(k, s)) % 11 % 10
+    if not re.fullmatch('[0-9]+', s):
+        return False
     if len(s) == 10:
         return digit([2, 4, 10, 3, 5, 9, 4, 6, 8]) == int(s[9])
     if len(s) == 12:

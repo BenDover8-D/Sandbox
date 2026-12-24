@@ -54,7 +54,7 @@ def tasks(name):
             owner[n] = s
             docs.append({'name': n, 'folder': '', 'text': text, 'past': None})
     random.Random(0).shuffle(docs)
-    plan = pachka.split(docs, wants[s]['company'])
+    plan = pachka.split(docs, wants[s]['company'], past=[p for w in wants.values() for p in w.get('pamyat', [])])
     print(f'{name}: перевозок {len(plan["units"])} из {len(wants)}, вопросов к человеку {len(plan["loose"])}', flush=True)
     return [(' пачкой', owner[u['key']], u['docs'], wants[owner[u['key']]]) for u in plan['units']]
 

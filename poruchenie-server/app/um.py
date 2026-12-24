@@ -42,6 +42,7 @@ TIPS = {
     'rate': (r'ставк|стоимост|руб', 'сколько мы платим экспедитору за один контейнер; бери последнее соглашение, маршрут и размер контейнера этой перевозки'),
     'service': (r'ставк|включ|услуг', 'абзац о ставке экспедитора и о том, что в неё включено'),
 }
+PAYEE = ('forwarder_name', 'forwarder_details', 'forwarder_inn', 'contract', 'rate', 'service')  # всё, что зависит от выбора экспедитора
 ASK = '''Программа проверила твой ответ и поправила его, как показано выше. Часть полей осталась пустой или вызывает сомнение. Теперь работай как опытный сотрудник отдела перевозок: перечитай документы и выведи эти поля из того, что в них сказано другими словами. Считать и делать выводы теперь можно, но только из документов.
 
 По каждому полю сначала напиши основание, потом значение:
@@ -132,25 +133,35 @@ def first(answer, docs, past=(), memory=None, samples=(), library=None):
     return found, numbers, base
 
 
-def last(found, numbers, base, docs, past=(), memory=None, batch=(), company=''):
+def last(found, numbers, base, docs, past=(), memory=None, batch=(), company='', note=''):
     vyvod.complete(found, docs, numbers)
     pamyat.rest(found, base, past, batch=batch)
     if memory:
         memory.correct(found)
-    return {'fields': found, 'containers': numbers, 'remarks': remarks(found, {k: f['value'] for k, f in found.items()}, numbers, docs, company), 'base': f'{pamyat.title(base[0])} ({base[1]})' if base else ''}
+    name, (deals, deal) = found['forwarder_name']['value'], pachka.payees(docs, company) if company else ([], None)
+    fits = deal and pamyat.core(name) in (deal['who'], *(x.split(' ', 1)[1] for x in deal['signs'] if x.startswith('имя ')))
+    doubt = 'с каким экспедитором эта перевозка, прямо не сказано' if note or deals and not deal else f'по документам подходит договор {deal["title"]}' if deal and not fits else ''
+    for k in PAYEE if doubt else ():
+        if found[k]['value'] and found[k]['status'] in ('ok', vyvod.THOUGHT):
+            found[k].update(status='check', note='. '.join(filter(None, (doubt, found[k]['note']))))
+    old = base and base[0].get('forwarder_name', '')
+    notes = [x for x in (note, name and old and pamyat.core(old) != pamyat.core(name) and f'Похожая перевозка раньше шла с другим экспедитором: {old}, {pamyat.title(base[0])}.') if x]
+    return {'fields': found, 'containers': numbers, 'notes': notes, 'remarks': remarks(found, {k: f['value'] for k, f in found.items()}, numbers, docs, company, notes),
+            'base': f'{pamyat.title(base[0])} ({base[1]})' if base else ''}
 
 
-def remarks(found, values, numbers, docs, company=''):
-    """Что проверить в поручении. О других ставках программа не напоминает, если сама выбрала действующую и человек её не менял."""
-    deals = pachka.payees(docs, company) if company else []
+def remarks(found, values, numbers, docs, company='', notes=()):
+    """Что проверить в поручении. notes: сомнения в экспедиторе, они уходят, когда человек вписал другого. О других ставках программа не напоминает, если сама выбрала действующую и человек её не менял."""
+    deals = pachka.payees(docs, company)[0] if company else []
+    same = lambda k: found and check.squash(found[k]['value']) == check.squash(values.get(k) or '')
     chosen = found and found['rate']['status'] in ('ok', vyvod.THOUGHT) and found['rate']['value'] == values.get('rate')
-    return ([f'В документах договоры с разными экспедиторами: {", ".join(deals)}. Проверьте, по какому из них эта перевозка.'] if len(deals) > 1 else []) + (
-        [] if chosen else check.other_rates(values.get('rate'), docs)) + check.remarks(values, numbers)
+    return [*(notes if same('forwarder_name') else ()), *([f'В документах договоры с разными экспедиторами: {", ".join(deals)}. Проверьте, по какому из них эта перевозка.'] if deals else []),
+            *([] if chosen else check.other_rates(values.get('rate'), docs)), *check.remarks(values, numbers)]
 
 
-def fill(engine, model, docs, company, progress, cancelled, past=(), memory=None, log=None, samples=(), library=None, batch=()):
+def fill(engine, model, docs, company, progress, cancelled, past=(), memory=None, log=None, samples=(), library=None, batch=(), note=''):
     """Готовое поручение. past: поля прошлых поручений, memory: ещё и исправления человека, samples: поручения, которые прислали за образец,
-    library: сохранённые договоры по названию экспедитора, batch: поля поручений, которые уже готовы в этой же пачке. log: сюда складываются ответы ИИ для экзамена."""
+    library: сохранённые договоры по названию экспедитора, batch: поля поручений, которые уже готовы в этой же пачке, note: почему в экспедиторе можно сомневаться. log: сюда складываются ответы ИИ для экзамена."""
     log = {} if log is None else log
     past = memory.past() if memory else past
     log['answer'] = answer = engine.extract(model, docs, company, progress, cancelled) if docs else {}
@@ -162,7 +173,7 @@ def fill(engine, model, docs, company, progress, cancelled, past=(), memory=None
         log['asked'], log['second'] = asked, engine.extract(model, docs, company, lambda stage, share: progress('ИИ додумывает недостающее', share), cancelled,
                                                             {k: part for k in asked}, [now, ASK.format(fields=listed)])
         merge(found, log['second'], docs)
-    return last(found, numbers, base, docs, past, memory, batch, company)
+    return last(found, numbers, base, docs, past, memory, batch, company, note)
 
 
 def rules(answer, docs, company='', past=(), second=None):

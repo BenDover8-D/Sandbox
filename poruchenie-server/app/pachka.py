@@ -1,13 +1,15 @@
 """Документы сразу по нескольким перевозкам: программа раскладывает их по поручениям. Одна заявка это одно поручение, к ней прикладываются её инвойс, строки выгрузки из 1С,
 список контейнеров и договор с экспедитором. Связь видна по папке, номерам, контейнерам, ИНН, названиям, датам и городам. Если связи не видно, решает человек."""
 import collections
+import itertools
 import re
 
 import check
 import dogovor
 import uliki
 from check import squash
-from pamyat import core
+from fields import FIELDS
+from pamyat import AGAIN, core, similar
 from spisok import number_key
 from strany import CHINA, cities, low
 
@@ -48,6 +50,25 @@ DULL = {stem(x) for x in '''груз груза грузовых грузоот�
 goods cargo description commodity country origin code date with from container containers weight total name address shipper consignee seller buyer invoice packing list order net gross loading ready june july august'''.split()}
 
 
+# разные названия одного города; китайские пары уже есть в goroda.txt
+SAME = '''moscow москва санкт-петербург петербург petersburg петербург спб петербург togliatti тольятти yekaterinburg екатеринбург zabaikalsk забайкальск улаанбаатар улан-батор ulaanbaatar улан-батор ulanbaatar улан-батор
+ulan-bator улан-батор ulanbator улан-батор нур-султан астана nur-sultan астана алма-ата алматы toshkent ташкент samarqand самарканд buxoro бухара hamburg гамбург duisburg дуйсбург warsaw варшава warszawa варшава
+vilnius вильнюс klaipeda клайпеда seoul сеул busan пусан istanbul стамбул yerevan ереван'''.split()
+SAME = dict(zip(SAME[::2], SAME[1::2]))
+
+
+def towns(text):
+    """{короткий знак города: его название}. По-русски и по-английски знак один."""
+    names = [SAME.get(n) or CHINA.get(n, n) for _, _, n in cities(text)]
+    return {n.translate(dogovor.TRANSLIT)[:6]: n for n in names}
+
+
+def ways(text):
+    """Пары городов из одной строки: так в приложении к договору пишут маршрут и ставку."""
+    rows = [towns(x) for x in text.split('\n')]
+    return {frozenset(x) for row in rows if 1 < len(row) < 7 for x in itertools.combinations(row, 2)}
+
+
 def lines(text):
     return [x.strip() for x in text.split('\n') if x.strip() and not x.startswith('Лист «')]
 
@@ -72,7 +93,7 @@ def score(text):
     """Насколько текст похож на просьбу перевезти груз: сама просьба, откуда, куда, что и в чём."""
     text = text[:4000]
     t = low(text)
-    return 2 * bool(ASKS.search(t)) + sum(bool(re.search(rx, t)) for rx in SIDES) + bool(counts(text)) + (len({CHINA.get(n, n) for _, _, n in cities(text)}) > 1)
+    return 2 * bool(ASKS.search(t)) + sum(bool(re.search(rx, t)) for rx in SIDES) + bool(counts(text)) + (len(towns(text)) > 1)
 
 
 def blank(text):
@@ -164,6 +185,11 @@ def weights(text, sizes):
     return {f'{x:.0f}' for n in out | {n for n in totals(text) if n >= 1000} for x in (n, *(n * k for k in sizes if 1 < k and n <= 40000))}
 
 
+def named(text):
+    """Названия в кавычках и латиницей."""
+    return re.findall(r'[«"“„]([^«»"“”„\n]{3,60})[»"”]', text) + [m[0] for m in dogovor.LATIN.finditer(text)]
+
+
 def signs(text, ours=(), name=''):
     """{примета: вес}: то, что повторяется в документах одной перевозки. ours: названия и ИНН нашей компании, они есть везде."""
     text = re.sub(r'(?m)^Лист «.*$', '', re.sub(r'(?<=\w)-\n(?=\w)', '-', text))  # перенос: «СЭ-», на следующей строке «12»
@@ -173,11 +199,11 @@ def signs(text, ours=(), name=''):
     add('слово', {stem(x) for x in WORD.findall(t)} - DULL, 0.7)
     add('контейнеров', sizes, 1.5)
     add('число', weights(text, sizes), 1.5)
-    add('город', {CHINA.get(n, n).translate(dogovor.TRANSLIT)[:6] for _, _, n in cities(text)}, 1.5)
+    add('город', towns(text), 1.5)
     days = [(d, int(m[2] or uliki.MONTHS.index(next(x for x in uliki.MONTHS if m[5].startswith(x))) + 1)) for m in DATE.finditer(t + '\n' + file.replace('-', '.')) for d in (m[1] or m[3], m[4]) if d]
     add('дата', {f'{int(d)}.{mon}' for d, mon in days if 0 < int(d) < 32 and mon < 13}, 1.5)
     add('номер', set(re.findall(r'(?<![\w/-])\d{8,12}(?![\w/-])', t)) | {x.replace(' ', '') for x in re.findall(r'(?<!\d)\d{4} \d{2} \d{3} \d(?!\d)', t)}, 4)
-    names = [core(x) for x in re.findall(r'[«"“„]([^«»"“”„\n]{3,60})[»"”]', text)] + [core(m[0]) for m in dogovor.LATIN.finditer(text)]
+    names = [core(x) for x in named(text)]
     add('имя', {x.translate(dogovor.TRANSLIT) for x in names if len(x) > 3 and x not in ROLES}, 5)
     papers = [m[1] for x in titles(text) for rx in (REF, ORDER, BILL) for m in rx.finditer(x)] + re.findall(r'[\w/-]*\d{3,}[\w/-]*', file)
     add('цифры', {d for x in papers if len(d := re.sub(r'\D', '', x)) > 2} - {str(y) for y in range(1990, 2100)}, 4)
@@ -245,22 +271,58 @@ def our_role(text, ours):
 
 
 def families(contracts, ours):
-    """Договор вместе с его приложениями и соглашениями: [{'docs', 'signs', 'ours'}]"""
+    """Договор вместе с его приложениями и соглашениями: [{'id', 'title', 'who', 'docs', 'signs', 'ways', 'ours'}]. title: как назвать его человеку, who: с кем он."""
     out = {}
     for name, text in contracts:
         head = low(re.sub(r'(?<=\w)-\n(?=\w)', '-', text[:1500]))
         base = re.search(r'к договору[^\n]{0,60}?(?:№|\bn\b|\bno\b\.?)\s*([\w/-]*\d[\w/-]*)', head) or DEAL.search(head)
-        f = out.setdefault(number_key(base[1]) if base else name, {'docs': [], 'signs': {}, 'ours': ''})
+        id = number_key(base[1]) if base else name
+        f = out.setdefault(id, {'id': id, 'title': f'№ {base[1].upper()}' if base else name, 'who': '', 'docs': [], 'signs': {}, 'ways': set(), 'ours': ''})
         f['docs'].append((name, text))
         f['signs'].update(signs(text, ours, name))
+        f['ways'] |= ways(text)
         f['ours'] = f['ours'] or our_role(text, ours)
+        if not f['who'] and PARTIES.search(low(text)) and (who := next((x for x in named(text[:3000]) if (k := core(x)) and len(k) > 3 and k not in ROLES and not {k, k.translate(dogovor.TRANSLIT)} & set(ours)), '')):
+            f['who'] = core(who)
+            f['title'] += ', ' + ' '.join(who.split())
     return list(out.values())
 
 
+def rivals(found):
+    """Договоры с разными компаниями? Старый и новый договор с одним экспедитором спора не создают."""
+    return len({f['who'] or f['id'] for f in found}) > 1
+
+
 def payees(docs, company):
-    """Договоры, по которым платим мы, каждый одним именем файла. Если их несколько, неясно, с каким экспедитором эта перевозка."""
-    found = families([(n, t) for n, t in docs if kind(t, n) == 'договор'], known(company))
-    return [f['docs'][0][0] for f in found if f['ours'] and f['ours'] not in SELLERS]
+    """Договоры с разными экспедиторами в документах одной перевозки: ([каждый одним именем файла], тот из них, на который прямо указывают остальные документы, или None)."""
+    ours, contracts = known(company), [(n, t) for n, t in docs if kind(t, n) == 'договор']
+    found, rest = [f for f in families(contracts, ours) if f['ours'] and f['ours'] not in SELLERS], [d for d in docs if d not in contracts]
+    if not rivals(found):
+        return [], None
+    f, note = pick({'docs': rest, 'signs': {k: w for n, t in rest for k, w in signs(t, ours, n).items()}}, found)
+    return [x['docs'][0][0] for x in found], None if note else f
+
+
+def pick(u, deals, past=()):
+    """По какому из договоров с разными экспедиторами эта перевозка: (договор или None, замечание для человека). Замечания нет, если это видно прямо: по номеру, названию или ставке на тот же маршрут."""
+    sure = lambda s: {k: w for k, w in s.items() if k.split(' ')[0] in ('договор', 'имя', 'номер', 'бумага', 'заявка', 'контейнер')}
+    if (i := best(ties([sure(f['signs']) for f in deals], sure(u['signs'])), 3)) is not None:
+        return deals[i], ''
+    here = towns('\n'.join(t for _, t in u['docs']))
+    if len(fit := [f for f in deals if any(way <= here.keys() for way in f['ways'])]) == 1:
+        return fit[0], ''
+    start = 'По документам не видно, с каким экспедитором эта перевозка. '
+    if old := past and similar({k: {'value': ''} for k in FIELDS}, u['docs'], past):
+        name, number = old[0].get('forwarder_name', ''), re.search(r'№\s*(\S+)', old[0].get('contract', ''))
+        marks = {f'имя {core(name).translate(dogovor.TRANSLIT)}', *([f'договор {number_key(number[1])}'] if number else [])}
+        if name:
+            return next((f for f in deals if marks & set(f['signs'])), None), f'{start}Взял того же, что в похожем прошлом поручении: {name}.'
+    ends = [set().union(*f['ways']) & here.keys() for f in deals]
+    ends = [x - set().union(*ends[:i], *ends[i + 1:]) for i, x in enumerate(ends)]  # города, которые есть только в одном договоре
+    if sum(map(bool, ends)) == 1:
+        i = next(i for i, x in enumerate(ends) if x)
+        return deals[i], f'{start}Взял договор {deals[i]["title"]}: только в нём есть маршрут через {", ".join(sorted(here[x].title() for x in ends[i]))}. Проверьте экспедитора и ставку.'
+    return None, f'{start}Договор не выбран: впишите экспедитора, договор и ставку сами.'
 
 
 def known(company):
@@ -296,13 +358,15 @@ def folders(docs, kinds):
 def whole(docs, key='', title=''):
     """Все документы об одной перевозке."""
     docs = [(x['name'], x['text']) for x in docs if not x['past']]
-    return {'units': [{'key': key, 'title': title, 'docs': docs}] if docs else [], 'loose': [], 'extra': []}
+    return {'units': [{'key': key, 'title': title, 'docs': docs, 'deal': '', 'ask': False, 'note': ''}] if docs else [], 'loose': [], 'extra': [], 'deals': []}
 
 
-def split(docs, company='', where=None):
-    """Раскладывает документы. docs: [{'name', 'folder', 'text', 'past'}], company: наша компания, where: решения человека {имя файла: ключ поручения, NEW, ALL или NOBODY}.
-    Возвращает {'units': [{'key', 'title', 'docs': [(имя, текст)]}], 'loose': [имена, для которых связи не видно], 'extra': [номера заявок из 1С без документов]}."""
-    where, ours = where or {}, known(company)
+def split(docs, company='', where=None, deals=None, past=()):
+    """Раскладывает документы. docs: [{'name', 'folder', 'text', 'past'}], company: наша компания, where: решения человека {имя файла: ключ поручения, NEW, ALL или NOBODY},
+    deals: его же решения о договоре {ключ поручения: договор или NOBODY}, past: поля прошлых поручений.
+    Возвращает {'units': [{'key', 'title', 'docs': [(имя, текст)], 'deal': договор с экспедитором, 'ask': его должен выбрать человек, 'note': почему в экспедиторе можно сомневаться}],
+    'loose': [имена, для которых связи не видно], 'extra': [номера заявок из 1С без документов], 'deals': [{'id', 'title', 'docs'}], если договоры с разными экспедиторами}."""
+    where, deals, ours = where or {}, deals or {}, known(company)
     docs = [x for x in docs if not x['past'] and where.get(x['name']) != NOBODY]
     kinds = {x['name']: 'заявка' if where.get(x['name']) == NEW else 'бумага' if x['name'] in where else kind(x['text'], x['name']) for x in docs}
     homes, units = folders([x for x in docs if kinds[x['name']]], kinds), []
@@ -392,13 +456,33 @@ def split(docs, company='', where=None):
     groups = families(contracts, ours)
     theirs = [f for f in groups if f['ours'] not in SELLERS]  # договоры, по которым мы платим
     for u in units:
-        have = {n for n, _ in u['docs']}
-        named = [f for f in groups if sum(w for k, w in u['signs'].items() if k in f['signs'] and k.split(' ')[0] in ('договор', 'имя', 'номер') and (len(groups) == 1 or sum(k in g['signs'] for g in groups) < len(groups))) >= 4]
-        mine = [f for f in theirs if f in named or have & {n for n, _ in f['docs']}]
-        if not mine and theirs:
-            i = best(ties([f['signs'] for f in theirs], u['signs'])) if len(theirs) > 1 else 0
-            mine = theirs if i is None else [theirs[i]]
-        for f in [*mine, *(f for f in named if f not in mine)]:
+        have, u['ask'], u['note'] = {n for n, _ in u['docs']}, False, ''
+        told = [f for f in groups if sum(w for k, w in u['signs'].items() if k in f['signs'] and k.split(' ')[0] in ('договор', 'имя', 'номер') and (len(groups) == 1 or sum(k in g['signs'] for g in groups) < len(groups))) >= 4]
+        mine = [f for f in theirs if f in told or have & {n for n, _ in f['docs']}]
+        if u['key'] in deals:
+            mine, told = [f for f in theirs if f['id'] == deals[u['key']]], [f for f in told if f not in theirs]
+            u['note'] = '' if mine else 'Договор с экспедитором не выбран: впишите экспедитора, договор и ставку сами.'
+        elif theirs and not mine and not any(where.get(n) and kind(t, n) == 'договор' for n, t in u['docs']):  # договор мог приложить сам человек
+            f, note = pick(u, theirs, past)
+            if rivals(theirs):
+                mine, u['ask'], u['note'] = [f] if f else [], not f and 'не выбран' in note, note
+            elif f or 'не выбран' in note or not AGAIN.search(low(' '.join(t for _, t in u['docs']))):
+                mine = theirs
+            else:  # договор один, но просят как в прошлый раз, а тогда был другой экспедитор
+                u['note'] = note
+        u['deal'] = mine[0]['id'] if mine else ''
+        for f in [*mine, *(f for f in told if f not in mine)]:
             u['docs'] += [d for d in f['docs'] if d[0] not in have]
     used = {n for u in units for n, _ in u['docs']}
-    return {'units': [{k: u[k] for k in ('key', 'title', 'docs')} for u in units], 'loose': [x['name'] for x in docs if x['name'] not in used and kinds[x['name']]], 'extra': list(dict.fromkeys(extra))}
+    chosen = {n for f in theirs for n, _ in f['docs']} if rivals(theirs) else set()  # о договорах с разными экспедиторами спрашивают отдельно, для каждой перевозки
+    return {'units': [{k: u[k] for k in ('key', 'title', 'docs', 'deal', 'ask', 'note')} for u in units], 'extra': list(dict.fromkeys(extra)),
+            'loose': [x['name'] for x in docs if x['name'] not in used and kinds[x['name']] and x['name'] not in chosen],
+            'deals': [{'id': f['id'], 'title': f['title'], 'docs': [n for n, _ in f['docs']]} for f in theirs] if rivals(theirs) else []}
+
+
+def lay(docs, company='', where=None, deals=None, past=()):
+    """То же, что split, но на необычных документах программа не останавливается: всё идёт в одно поручение, и об этом сказано в broken."""
+    try:
+        return split(docs, company, where, deals, past)
+    except Exception as e:
+        return {**whole([x for x in docs if (where or {}).get(x['name']) != NOBODY]), 'broken': f'Разложить документы по перевозкам не получилось ({type(e).__name__}), поэтому все они пойдут в одно поручение. Если перевозок несколько, пришлите документы каждой отдельно.'}

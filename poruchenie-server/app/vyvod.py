@@ -247,7 +247,7 @@ def _dates(found, docs, value, day, sure):
         spans = uliki.periods(docs, words)
         if len({s[:2] for s in spans}) == 1:
             first, last, file, line, guessed = spans[0]
-            on_line = lambda k: value(k) and date_in(day(k), line)
+            on_line = lambda k: day(k) and date_in(day(k), line)
             for key, d in ((a, first), (b, last)):
                 if d and day(key) != d and not on_line(key):
                     put(found, key, d.strftime('%d.%m.%Y'), 'год взят по дате документа' if guessed else '', THOUGHT if guessed else 'ok', (file, line))

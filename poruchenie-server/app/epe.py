@@ -239,6 +239,9 @@ def build(values, numbers, signer='', transport='4', ids=None, version='', now=N
     cargo, origin, empty = need('cargo'), land('origin'), v.get('empty', '').lower().startswith('да')
     places, weight, tare = number('places'), {'ВесНетто': number('net_kg'), 'ВесБрутто': number('gross_kg')}, number('tare_kg', False)
     count = max(int(to_number(v.get('containers') or '0') or 0), len(numbers))
+    if count > 999:  # больше не вмещает формат
+        stop.append(f'{NAMES["containers"]}: {count} это слишком много, проверьте')
+        count = len(numbers)
     if empty:
         if not count:
             stop.append(NAMES['containers'])

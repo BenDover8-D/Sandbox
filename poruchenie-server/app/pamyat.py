@@ -1,5 +1,6 @@
 """Память программы: поля прошлых поручений и исправления человека. Лежит только на этом компьютере, в файле, который открыт только его владельцу.
 Сами документы сюда не попадают. По прошлым поручениям программа заполняет похожую перевозку, а исправленное однажды больше не путает."""
+import functools
 import json
 import os
 import re
@@ -18,14 +19,17 @@ MAX_ORDERS = 3000
 GROUPS = {'forwarder_name': ('forwarder_name', 'forwarder_details', 'forwarder_inn', 'contract', 'registry_number'), 'sender_name': ('sender_name', 'sender_inn', 'sender_country', 'sender_address'),
           'receiver_name': ('receiver_name', 'receiver_country', 'receiver_address', 'destination'), 'cargo': ('cargo', 'gng', 'tnved', 'origin'), 'route': ('route',), 'client': ('client',)}
 STABLE = [k for keys in GROUPS.values() for k in keys]
+AGAIN = re.compile(r'прошл\w+ (раз|поручени|отправк|перевозк|заявк)|в прошлом|как (раньше|прежде|обычно|всегда)|тех же условиях|так же|прежн|повтор|аналогич|опять|снова|ещ[её] раз|ещ[её] (одн|\d)|те же|тот же|та же|тому же|той же|того же')
 
 
+@functools.lru_cache(20000)  # прошлых поручений бывают тысячи, а сравнивают их с каждой перевозкой
 def core(name):
     """Название без формы собственности и реквизитов: «ООО «Ромашка», ИНН …» и «Ромашка» это одна компания."""
     name = re.split(r',|\bИНН\b|\bБИН\b', re.sub(r'(?i)(\w+ое )?акционерное общество|(общество|товарищество) с ограниченной ответственностью', '', name))[0]
     return squash(re.sub(rf'^\W*{FORM}\b|\b(co|ltd|llc|inc|limited|gmbh)\b\.?', '', name, flags=re.I))
 
 
+@functools.lru_cache(20000)
 def stems(text):
     return [w[:6] for w in re.findall('[а-яa-z]{5,}', low(re.sub(r'\(.*?\)|\b(ГНГ|ЕТСНГ|ТН ВЭД).*', '', text)))]
 
@@ -102,7 +106,7 @@ def similar(found, docs, past):
     text = squash(' '.join(t for _, t in docs))
     words = low(' '.join(t for _, t in docs))
     value = lambda k: found[k]['value']
-    again = re.search(r'прошл\w+ (раз|поручени|отправк|перевозк|заявк)|в прошлом|как (раньше|прежде|обычно|всегда)|тех же условиях|так же|прежн|повтор|аналогич|опять|снова|ещ[её] раз|ещ[её] (одн|\d)|те же|тот же|та же|тому же|той же|того же', words)
+    again = AGAIN.search(words)
     best = None
     for p in past:
         why, score = [], 0

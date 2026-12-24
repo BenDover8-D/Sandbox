@@ -26,6 +26,11 @@ Image.MAX_IMAGE_PIXELS = 120_000_000
 NO_WINDOW = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
 
 
+JUNK = {**dict.fromkeys((0xad, 0x200b, 0x200c, 0x200d, 0x200e, 0x200f, 0x2060, 0xfeff)), **{c: ' ' for c in (*range(9), *range(14, 32), *range(127, 160), 0x3000)},
+        **dict.fromkeys((0xb, 0xc, 0xd, 0x85, 0x2028, 0x2029), '\n'), **{c: chr(c - 0xfee0) for c in range(0xff01, 0xff5f)}}  # широкие китайские цифры и двоеточия становятся обычными
+CODES = re.compile(r'\(cid:\d+\)|[\ue000-\uf8ff\ufffd]')
+
+
 class ReadError(Exception):
     """Текст ошибки показывается сотруднику."""
 
@@ -106,6 +111,12 @@ def unpack(name, data):
     return files, bad
 
 
+def clean(text):
+    """Убирает знаки, которых не видно: они мешают находить номера и портят файл Excel."""
+    text = text.replace('\r\n', '\n').translate(JUNK).encode('utf-8', 'ignore').decode()
+    return CODES.sub(' ', re.sub(r'(?![0-9])\d', lambda m: str(unicodedata.decimal(m[0])), text))
+
+
 def _tesseract():
     """(программа, её окружение): своя, если лежит рядом, иначе установленная в системе."""
     own = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'tesseract')
@@ -133,26 +144,52 @@ def ocr(image):
     return r.stdout.decode('utf-8', errors='replace')
 
 
+def _broken(text):
+    """В этом PDF вместо букв номера знаков или пустые квадраты: прочитать его можно только как картинку."""
+    codes = len(CODES.findall(text))
+    return codes > 5 and codes > len(re.findall(r'\w', CODES.sub('', text))) / 4
+
+
+def _russian(text):
+    """Старые программы пишут в PDF русский текст так, что он читается как «Äîãîâîð»."""
+    strange = len(re.findall('[À-ÿ]', text))
+    return ''.join(bytes([ord(c)]).decode('cp1251', 'replace') if 127 < ord(c) < 256 else c for c in text) if strange > 20 and strange > len(re.findall('[a-zA-Zа-яА-Я]', text)) else text
+
+
 def _pdf(data):
     pages, scans = [], []
     pictures = pypdfium2.PdfDocument(data)
     try:
         with pdfplumber.open(io.BytesIO(data)) as pdf, concurrent.futures.ThreadPoolExecutor(WORKERS) as pool:
             for i, page in enumerate(pdf.pages):
-                text = page.extract_text(x_tolerance=1.5) or ''
-                if len(text.strip()) < 30 and page.images:
-                    if len(scans) == MAX_SCAN_PAGES:
-                        raise ReadError(f'в файле больше {MAX_SCAN_PAGES} страниц-сканов. Оставьте только нужные.')
+                text, scan = _russian(page.extract_text(x_tolerance=1.5) or ''), None
+                empty, broken = len(text.strip()) < 30 and bool(page.images), _broken(text)
+                stamped = len(text) < 600 and any(x['width'] * x['height'] > page.width * page.height / 2 for x in page.images)  # скан, поверх которого есть только штамп
+                if (empty or broken) and len(scans) == MAX_SCAN_PAGES:
+                    raise ReadError(f'в файле больше {MAX_SCAN_PAGES} страниц-сканов. Оставьте только нужные.')
+                if (empty or broken or stamped) and len(scans) < MAX_SCAN_PAGES:
                     if len(scans) >= WORKERS:  # не больше нескольких картинок в памяти сразу
                         scans[-WORKERS].exception()
-                    text = pool.submit(ocr, pictures[i].render(scale=300 / 72).to_pil().convert('L'))
-                    scans.append(text)
-                pages.append(text)
+                    scan = pool.submit(ocr, pictures[i].render(scale=300 / 72).to_pil().convert('L'))
+                    scans.append(scan)
+                pages.append((text, scan, empty or broken))
                 page.close()
-            pages = [x if isinstance(x, str) else x.result() for x in pages]
+            read = [(text, scan and scan.result(), sure) for text, scan, sure in pages]
     finally:
         pictures.close()
-    return '\n'.join(pages), bool(scans)
+    pages = [(scan, True) if scan and (sure or len(scan) > 1.3 * len(text)) else (text, False) for text, scan, sure in read]
+    return '\n'.join(x for x, _ in pages), any(x for _, x in pages)
+
+
+def _pictures(data):
+    """Скан, вставленный картинкой в Word или Excel."""
+    out = []
+    with zipfile.ZipFile(io.BytesIO(data)) as z:
+        for n in [n for n in z.namelist() if '/media/' in n and n.lower().endswith(IMAGES)][:MAX_SCAN_PAGES]:
+            with Image.open(io.BytesIO(z.read(n))) as image:
+                if min(image.size) > 400:  # мельче бывают только логотипы и печати
+                    out.append(ocr(image))
+    return '\n'.join(out)
 
 
 def _docx(data):
@@ -230,11 +267,13 @@ def read(name, data):
             text, scan = _pdf(data)
         else:
             text = {'.docx': _docx, '.xlsx': _xlsx, '.xlsm': _xlsx, '.xls': _xls, '.txt': _plain, '.csv': _plain}[ext](data)
+            if ext in ('.docx', '.xlsx', '.xlsm') and len(re.sub(r'(?m)^Лист «.*»$|\W', '', text)) < 30 and (seen := _pictures(data)).strip():
+                text, scan = text + '\n' + seen, True
     except ReadError:
         raise
     except Exception as e:
         raise ReadError('файл не открывается. Возможно, он повреждён или защищён паролем.') from e
-    text = re.sub(r'[ \t\u00a0]{3,}', '  ', text)
+    text = re.sub(r'[ \t\u00a0]{3,}', '  ', clean(text))
     text = re.sub(r'\n\s*\n+', '\n', text).strip()
     if not text:
         raise ReadError('в файле не нашлось текста.')
