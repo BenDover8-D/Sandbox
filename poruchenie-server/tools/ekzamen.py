@@ -72,7 +72,7 @@ def report(results, quiet=()):
         want, _ = load(name) if name not in CACHE else CACHE[name]
         CACHE[name] = (want, None)
         marks = mark(want, found)
-        everything.setdefault((model, {'n': 'для настройки', 'k': 'разобранные', 'z': 'разобранные', 'v': 'разобранные', 'w': 'разобранные', 'x': 'разобранные', 'y': 'контрольные'}.get(name[0], 'прежние a, b, c')), []).extend(marks)
+        everything.setdefault((model, {'n': 'для настройки', 'k': 'разобранные', 'z': 'разобранные', 'v': 'разобранные', 'w': 'разобранные', 'x': 'разобранные', 'y': 'разобранные', 'u': 'контрольные'}.get(name[0], 'прежние a, b, c')), []).extend(marks)
         print(f'{model} {name}: {total(marks)}')
         if name[0] not in quiet:
             for k, kind, result, value, flagged in marks:
@@ -102,7 +102,7 @@ def other(name):
 def main():
     if sys.argv[1] == '--log':
         lines = [json.loads(x.split('##', 1)[1]) for p in sys.argv[2:] for x in open(p, encoding='utf-8') if '##{' in x]
-        return report([(x['model'], x['set'], x['fields']) for x in lines], quiet='y')
+        return report([(x['model'], x['set'], x['fields']) for x in lines], quiet='u')
     if far := sys.argv[1].startswith('http'):
         server = remote.Remote()
         server.check(sys.argv[1], '')
@@ -135,7 +135,7 @@ def main():
         print(f'{model["id"]}{how} {name}: {seconds} с', flush=True)
         results.append((model['id'] + how, name, r['fields']))
     engine.stop()
-    report(results, quiet='y')
+    report(results, quiet='u')
 
 
 if __name__ == '__main__':
