@@ -7,6 +7,7 @@ import sys
 import threading
 import time
 import urllib.parse
+import zipfile
 
 import openpyxl
 import pytest
@@ -117,6 +118,68 @@ def server(monkeypatch, tmp_path):
         return r.status, r.read()
     yield app, call
     s.shutdown()
+
+
+def archive(files, flag=0):
+    """ZIP с именами в тех байтах, как их пишет Windows или Mac: {имя в байтах: содержимое}"""
+    out, names = io.BytesIO(), {f'n{i:03}'.ljust(len(n), '_'): n for i, n in enumerate(files)}
+    with zipfile.ZipFile(out, 'w', zipfile.ZIP_DEFLATED) as z:
+        for fake, n in names.items():
+            z.writestr(fake, files[n])
+    data = out.getvalue()
+    for fake, n in names.items():
+        data = data.replace(fake.encode(), n)
+    if flag:
+        for mark, at in ((b'PK\x03\x04', 6), (b'PK\x01\x02', 8)):
+            data = b''.join(x if i == 0 else mark + x[:at - 4] + bytes([x[at - 4] | flag]) + x[at - 3:] for i, x in enumerate(data.split(mark)))
+    return data
+
+
+def test_archives():
+    text = 'Заявка № 5'.encode()
+    windows = {'Перевозка 1/Заявка.txt'.encode('cp866'): text, 'Договор.txt'.encode('cp866'): text, '合同.txt'.encode('gb18030'): text, 'Перевозка 1/Thumbs.db'.encode('cp866'): b'1',
+               'Счёт № 7.txt'.encode('cp1251'): text}
+    assert reader.unpack('Документы.ZIP', archive(windows)) == ([('Заявка.txt', text, 'Перевозка 1'), ('Договор.txt', text, ''), ('合同.txt', text, ''), ('Счёт № 7.txt', text, '')], [])
+    mac = {'Й/Ёлка й.txt'.encode(): text, 'Перевозка/'.encode(): b'', '__MACOSX/Й/._Ёлка.txt'.encode(): b'1', '.DS_Store'.encode(): b'1', '~$заявка.docx'.encode(): b'1'}
+    assert reader.unpack('a.zip', archive(mac)) == ([('Ёлка й.txt', text, 'Й')], [])
+    evil = {b'../../etc/x.txt': text, b'C:\\Windows\\y.txt': text, b'/abs/z.txt': text}  # пути за пределы папки
+    assert [x[::2] for x in reader.unpack('a.zip', archive(evil))[0]] == [('x.txt', 'etc'), ('y.txt', 'C: / Windows'), ('z.txt', 'abs')]
+    inner = archive({'Счёт.txt'.encode('cp866'): text})
+    assert reader.unpack('a.zip', archive({'Папка/Вложенный.zip'.encode('cp866'): inner})) == ([('Счёт.txt', text, 'Папка / Вложенный')], [])
+    deep = inner
+    for _ in range(3):
+        deep = archive({b'x.zip': deep, b'ok.txt': text})
+    files, bad = reader.unpack('a.zip', deep)
+    assert len(files) == 3 and bad == ['x.zip: архив внутри архива слишком глубоко']
+    assert reader.unpack('Акт.pdf', b'1') == ([('Акт.pdf', b'1', '')], [])
+
+
+def test_bad_archives(monkeypatch):
+    for name, data, why in (('a.zip', archive({b'x.txt': b'1'}, flag=1), 'закрыт паролем'), ('a.zip', b'PK', 'повреждён'), ('a.zip', archive({b'.DS_Store': b'1'}), 'пустой'),
+                            ('a.rar', b'Rar!', 'обычный архив ZIP')):
+        with pytest.raises(reader.ReadError, match=why):
+            reader.unpack(name, data)
+    monkeypatch.setattr(reader, 'MAX_FILE', 1 << 20)
+    monkeypatch.setattr(reader, 'MAX_UNZIPPED', 3 << 20)
+    big = bytes(9 << 20)
+    assert reader.unpack('a.zip', archive({b'big.txt': big, b'ok.txt': b'1'})) == ([('ok.txt', b'1', '')], ['big.txt: файл больше 1 МБ'])
+    with pytest.raises(reader.ReadError, match='больше 3 МБ'):
+        reader.unpack('a.zip', archive({b'%d.txt' % i: big[:1 << 20] for i in range(4)}))
+    monkeypatch.setattr(reader, 'MAX_ZIPPED', 5)
+    with pytest.raises(reader.ReadError, match='больше 5 файлов'):
+        reader.unpack('a.zip', archive({b'%d.txt' % i: b'1' for i in range(6)}))
+
+
+def test_archive_on_the_page(server):
+    app, call = server
+    send = lambda path, name, data: call('POST', path, data, {'X-Name': urllib.parse.quote(name)})
+    _, files, _ = load('b')
+    status, answer = send('/api/file', 'Перевозка.zip', archive({('Заявка 118/' + n).encode('cp866'): d for n, d in files.items()} | {'акт.doc'.encode('cp866'): b'1'}))
+    assert status == 200 and json.loads(answer)['bad'] == ['акт.doc: старый формат Word. Откройте файл в Word и сохраните как .docx или PDF.']
+    docs = json.loads(call('GET', '/api/state')[1])['docs']
+    assert [x['name'] for x in docs] == list(files) and {x['folder'] for x in docs} == {'Заявка 118'}
+    status, answer = send('/api/file', 'x.zip', archive({b'x.txt': b'1'}, flag=1))
+    assert status == 422 and 'паролем' in json.loads(answer)['error']
 
 
 def test_strangers_are_refused(server):

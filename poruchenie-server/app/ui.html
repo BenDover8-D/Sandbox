@@ -50,8 +50,8 @@ summary{cursor:pointer}
 
 <div id="p1" role="tabpanel" aria-labelledby="t1"><section class="card noprint" id="docsCard"><h2>1. Документы</h2>
 <div id="drop" class="drop"><p style="margin:0 0 10px">Перетащите сюда заявку, договор с экспедитором и выгрузку из 1С</p>
-<button id="pick">Выбрать файлы</button><input type="file" id="file" multiple hidden accept=".pdf,.docx,.xlsx,.xlsm,.xls,.txt,.csv,.jpg,.jpeg,.png,.tif,.tiff,.bmp">
-<div class="small soft" style="margin-top:8px">PDF, Word, Excel, фото или скан</div></div>
+<button id="pick">Выбрать файлы</button><input type="file" id="file" multiple hidden accept=".zip,.pdf,.docx,.xlsx,.xlsm,.xls,.txt,.csv,.jpg,.jpeg,.png,.tif,.tiff,.bmp">
+<div class="small soft" style="margin-top:8px">PDF, Word, Excel, фото, скан или архив ZIP с ними</div></div>
 <ul id="docs"></ul><div id="fileErr" class="err" hidden></div>
 <div style="margin-top:14px"><label for="company">Наша компания (чтобы ИИ не путал нас с экспедитором)</label>
 <input type="text" id="company" placeholder="Например: ООО «Название»"></div>
@@ -82,7 +82,7 @@ summary{cursor:pointer}
 <div class="row" style="flex-wrap:nowrap"><input type="text" id="lPathF" aria-label="Путь к папке для договоров" placeholder="\\сервер\папка\Договоры"><button id="lSetF" style="white-space:nowrap">Хранить здесь</button></div></details>
 <div id="lErr" class="err" role="alert" hidden></div></section>
 <section class="card" id="lDocs"><h2>Договоры и листы согласования</h2>
-<div id="lDrop" class="drop"><p style="margin:0 0 10px">Перетащите сюда договор или лист согласования из 1С</p><button id="lAdd">Выбрать файлы</button>
+<div id="lDrop" class="drop"><p style="margin:0 0 10px">Перетащите сюда договор, лист согласования из 1С или архив ZIP с ними</p><button id="lAdd">Выбрать файлы</button>
 <div class="small soft" style="margin-top:8px">Лист согласования читается сразу, договор ИИ читает около минуты. Пока вы не подтвердите строку, ничего не записывается и не сохраняется.</div></div>
 <div style="margin-top:14px"><label for="company2">Наша компания (чтобы ИИ не принял нас за контрагента, несколько через точку с запятой)</label><input type="text" id="company2"></div>
 <div id="lJob" hidden><div class="bar"><i></i></div><span id="lJobText"></span> <button class="link" id="lCancel">Остановить</button></div>
@@ -130,7 +130,7 @@ if(!$('modelList').children.length)for(const m of S.models){
  $('mlinks').append(el('li',{},el('a',{href:m.url,textContent:m.file,rel:'noreferrer'}),' '+gb(m.size)))}
 const d=S.download;show('modelList',!d.active);show('dl',d.active);show('dlErr',d.error);$('dlErr').textContent=d.error;
 $('dl').querySelector('i').style.width=100*d.done/(d.total||1)+'%';$('dlText').textContent=(d.stage||'начинаю')+': '+gb(d.done)+' из '+gb(d.total)+'. Свободно на диске '+S.free_gb+' ГБ.';
-$('docs').replaceChildren(...S.docs.map(x=>el('li',{},el('span',{},x.name,el('span',{className:'soft small',textContent:x.scan?'  скан, возможны ошибки чтения':''})),el('button',{className:'link',textContent:'Убрать',disabled:!!S.job,onclick:()=>post('/api/remove',{name:x.name}).then(tick)}))));
+$('docs').replaceChildren(...S.docs.map(x=>el('li',{},el('span',{},x.name,el('span',{className:'soft small',textContent:(x.folder?'  папка «'+x.folder+'»':'')+(x.scan?'  скан, возможны ошибки чтения':'')})),el('button',{className:'link',textContent:'Убрать',disabled:!!S.job,onclick:()=>post('/api/remove',{name:x.name}).then(tick)}))));
 $('fill').disabled=!S.docs.length||!S.model||!!S.job||busy>0;$('reset').disabled=!!S.job;
 show('job',S.job||busy);if(S.job){const s=Math.round(Date.now()/1000-S.job.started);$('job').querySelector('i').style.width=100*S.job.part+'%';
 $('jobText').textContent=S.job.stage+(S.job.part?' '+Math.round(100*S.job.part)+'%':'')+', прошло '+Math.floor(s/60)+' мин '+s%60+' с'}else if(busy)$('jobText').textContent='Читаю файлы, сканы читаются дольше';show('cancel',S.job);
@@ -152,7 +152,7 @@ let R=[];function notes(x){R=x;$('ccount').textContent=conts().length||'не н�
 const save=(blob,name)=>{const a=el('a',{href:URL.createObjectURL(blob),download:name});a.click();setTimeout(()=>URL.revokeObjectURL(a.href),9e3)};
 let lt;const later=()=>{clearTimeout(lt);lt=setTimeout(async()=>notes(await(await post('/api/remarks',{values:values(),containers:conts()})).json()),500)};
 $('cont').oninput=later;
-async function send(files){if(tab===2)return sendList(files);show('fileErr',0);$('fileErr').textContent='';for(const f of files){busy++;draw();try{const r=await fetch('/api/file',{method:'POST',headers:{...H,'X-Name':encodeURIComponent(f.name)},body:f});if(!r.ok){$('fileErr').append(el('div',{textContent:f.name+': '+(await r.json()).error}));show('fileErr',1)}}catch(e){$('fileErr').append(el('div',{textContent:f.name+': не удалось прочитать'}));show('fileErr',1)}busy--;await tick()}}
+async function send(files){if(tab===2)return sendList(files);show('fileErr',0);$('fileErr').textContent='';for(const f of files){busy++;draw();try{const r=await fetch('/api/file',{method:'POST',headers:{...H,'X-Name':encodeURIComponent(f.name)},body:f}),a=await r.json();for(const t of r.ok?a.bad.map(x=>f.name+', '+x):[f.name+': '+a.error]){$('fileErr').append(el('div',{textContent:t}));show('fileErr',1)}}catch(e){$('fileErr').append(el('div',{textContent:f.name+': не удалось прочитать'}));show('fileErr',1)}busy--;await tick()}}
 $('pick').onclick=()=>$('file').click();$('file').onchange=e=>{send([...e.target.files]);e.target.value=''};
 for(const t of['dragover','dragleave','drop'])document.addEventListener(t,e=>{e.preventDefault();for(const i of['drop','lDrop'])$(i).classList.toggle('over',t==='dragover');if(t==='drop'&&(tab===2||tab===1&&!S.job))send([...e.dataTransfer.files])});
 for(const i of['company','company2'])$(i).onchange=()=>post('/api/company',{company:$(i).value});
@@ -210,7 +210,7 @@ const err=el('div',{className:'err',id:'e'+x.id,hidden:true}),ok=el('button',{cl
 ok.onclick=async()=>{ok.disabled=true;const r=await post('/api/list/write',{id:x.id,row,values:Object.fromEntries(Object.entries(fields).map(([k,i])=>[k,i.value])),seen:old||null,force:!row&&!!x.row});
 if(r.ok){delete E[x.id];await tick();$('lDone').scrollIntoView({behavior:'smooth',block:'center'})}else{const t=(await r.json()).error;ok.disabled=false;await tick();const n=document.getElementById('e'+x.id);if(n){n.textContent=t;n.hidden=false}}};
 box.append(el('div',{className:'row'},ok,el('button',{textContent:'Не записывать',onclick:()=>post('/api/list/skip',{id:x.id}).then(tick)})),err);return box}
-let bad=[],reading='';async function sendList(files){bad=[];for(const f of files){reading=f.name;drawList();try{const r=await fetch('/api/list/add',{method:'POST',headers:{...H,'X-Name':encodeURIComponent(f.name)},body:f});if(!r.ok)bad.push({name:f.name,error:(await r.json()).error})}catch(e){bad.push({name:f.name,error:'не удалось прочитать'})}reading='';await tick()}}
+let bad=[],reading='';async function sendList(files){bad=[];for(const f of files){reading=f.name;drawList();try{const r=await fetch('/api/list/add',{method:'POST',headers:{...H,'X-Name':encodeURIComponent(f.name)},body:f}),a=await r.json();if(!r.ok)bad.push({name:f.name,error:a.error});else for(const x of a.bad)bad.push({name:f.name,error:x})}catch(e){bad.push({name:f.name,error:'не удалось прочитать'})}reading='';await tick()}}
 $('lPick').onclick=async()=>{$('lPick').disabled=true;await ask('/api/list/choose',{},'lErr');$('lPick').disabled=false};$('lSet').onclick=()=>ask('/api/list/path',{path:$('lPath').value},'lErr');
 $('lPickF').onclick=async()=>{$('lPickF').disabled=true;await ask('/api/list/choose-folder',{},'lErr');$('lPickF').disabled=false};$('lSetF').onclick=()=>ask('/api/list/folder',{path:$('lPathF').value},'lErr');
 $('lAdd').onclick=()=>$('file').click();$('lCancel').onclick=()=>post('/api/list/cancel').then(tick);

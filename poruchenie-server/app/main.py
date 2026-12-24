@@ -30,7 +30,7 @@ import stroki  # noqa: E402
 from fields import FIELDS, LONG  # noqa: E402
 
 VERSION = '0.7'
-MAX_FILE, MAX_DOCS = 50 * 1024 * 1024, 20
+MAX_BODY, MAX_DOCS = 200 * 1024 * 1024, 100  # архив может быть больше одного файла
 QUIT_SECONDS = 10 * 60  # страницу закрыли, программа завершается сама
 FORGET_SECONDS = 10 * 60  # поручение выдано, документы и ответ забываются
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -64,7 +64,7 @@ class App:
     def state(self):
         model = llm.find_model()
         d = self.download
-        return {'version': VERSION, 'docs': [{'name': x['name'], 'chars': len(x['text']), 'scan': x['scan']} for x in self.docs],
+        return {'version': VERSION, 'docs': [{'name': x['name'], 'folder': x['folder'], 'chars': len(x['text']), 'scan': x['scan']} for x in self.docs],
                 'forget': self.issued and max(1, round((self.issued + FORGET_SECONDS - time.time()) / 60)),
                 'company': self.company, 'signer': self.signer, 'transport': self.transport, 'transports': epe.TRANSPORT, 'job': self.job, 'error': self.error, 'result': self.result,
                 'model': model and model['title'], 'data': llm.data_dir(), 'models_dir': llm.models_dir(),
@@ -74,15 +74,14 @@ class App:
                 'fields': [{'key': k, 'section': s, 'name': n, 'long': k in LONG} for k, (s, n, _) in FIELDS.items()],
                 'list': self.contracts.state(), 'bot': self.bot.state(), 'kontur': self.kontur.state(), 'draft': bool(self.place.get('draft'))}
 
-    def add(self, name, data):
-        name = reader.file_name(name)
+    def add(self, name, data, folder=''):
         if len(self.docs) >= MAX_DOCS:
             raise reader.ReadError(f'уже {MAX_DOCS} файлов, больше не поместится.')
         text, scan = reader.read(name, data)
         with self.lock:
             while any(x['name'] == name for x in self.docs):
                 name = '(ещё один) ' + name
-            self.docs.append({'name': name, 'text': text, 'scan': scan})
+            self.docs.append({'name': name, 'text': text, 'scan': scan, 'folder': folder})
 
     def set_company(self, company):
         self.company = ' '.join(company.split())[:200]
@@ -184,19 +183,23 @@ class Handler(http.server.BaseHTTPRequestHandler):
         # X-Poruchenie браузер не даст отправить с чужого сайта
         if not self.allowed() or not self.headers.get('X-Poruchenie'):
             return self.reply({'error': 'нет доступа'}, status=403)
-        if size > MAX_FILE:
+        if size > MAX_BODY:
             self.close_connection = True
-            return self.reply({'error': 'файл больше 50 МБ'}, status=413)
+            return self.reply({'error': f'файл больше {MAX_BODY // 1024 ** 2} МБ'}, status=413)
         app, body = self.app, self.rfile.read(size)
         app.seen = time.time()
         path = self.path
         try:
-            if path == '/api/file':
-                app.add(urllib.parse.unquote(self.headers.get('X-Name', '')), body)
-                return self.reply({})
-            if path == '/api/list/add':
-                app.contracts.add(urllib.parse.unquote(self.headers.get('X-Name', '')), body)
-                return self.reply({})
+            if path in ('/api/file', '/api/list/add'):
+                files, bad = reader.unpack(urllib.parse.unquote(self.headers.get('X-Name', '')), body)
+                for name, content, folder in files:
+                    try:
+                        app.add(name, content, folder) if path == '/api/file' else app.contracts.add(name, content)
+                    except reader.ReadError as e:
+                        if len(files) + len(bad) == 1:
+                            raise
+                        bad.append(f'{name}: {e}')
+                return self.reply({'bad': bad})  # что не прочиталось из архива
             data = json.loads(body or b'{}')
             if path == '/api/remove':
                 app.docs = [x for x in app.docs if x['name'] != data['name']]

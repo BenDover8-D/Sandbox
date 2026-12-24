@@ -10,7 +10,7 @@ import time
 import openpyxl
 import pytest
 
-from test_app import ROOT, load, main
+from test_app import ROOT, archive, load, main
 from test_spisok import LIST, P, WANT, raw
 
 sys.path.insert(0, os.path.join(ROOT, 'tools'))
@@ -57,6 +57,22 @@ def test_order_in_chat(chat, monkeypatch):
     assert '• Ставка' in text and 'пункта назначения' in text and '95 000' in text and asked == [[*files, f'Уточнение сотрудника {len(files) + 1}']]
     ws = openpyxl.load_workbook(io.BytesIO(tg.wait(ANNA, lambda m: m['file'])['data'])).active
     assert any('Магистраль-Тест' in str(c.value) for r in ws for c in r) and not app.bot.chats[ANNA].docs
+
+
+def test_archive_in_chat(chat, monkeypatch):
+    app, tg, _ = chat
+    want, files, _ = load('b')
+    monkeypatch.setattr(app.engine, 'extract', lambda *a: want['fields'])
+    zipped = archive({('Заявка 118/' + n).encode('cp866'): d for n, d in files.items()} | {'акт.doc'.encode('cp866'): b'1'})
+    tg.write(ANNA, file=('Перевозка.zip', zipped))
+    text = tg.wait(ANNA, f'документов: {len(files)}')['text']
+    assert text.count('папка «Заявка 118»') == len(files) and 'Не прочитал:\n• акт.doc: старый формат Word' in text
+    tg.write(ANNA, bot.FILL)
+    tg.wait(ANNA, 'Документы я забыл')
+    tg.write(ANNA, file=('x.zip', archive({b'x.txt': b'1'}, flag=1)))
+    tg.wait(ANNA, 'закрыт паролем')
+    tg.write(ANNA, file=('большой.zip', bytes(bot.MAX_FILE + 1)))
+    assert 'Разделите архив на части или загрузите прямо в программу' in tg.wait(ANNA, 'больше 20 МБ')['text']
 
 
 def test_order_goes_to_kontur(chat, monkeypatch):

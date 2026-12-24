@@ -141,7 +141,6 @@ class Contracts(Rows):
         self.reload()
 
     def add(self, name, data):
-        name = reader.file_name(name)
         text, _ = reader.read(name, data)
         if dogovor.is_sheet(text):
             return self.add_sheet(name, data, text)

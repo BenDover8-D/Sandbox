@@ -31,11 +31,11 @@ from fields import NAMES
 from stroki import Rows
 
 API = os.environ.get('TELEGRAM_API', 'https://api.telegram.org')
-MAX_FILE, MAX_DOCS = 20 * 1024 * 1024, 20  # больше 20 МБ Telegram ботам не отдаёт
+MAX_FILE, MAX_DOCS = 20 * 1024 * 1024, 100  # больше 20 МБ Telegram ботам не отдаёт
 FORGET_SECONDS = 60 * 60
 FILL, LIST, GET, RESET = 'Заполнить поручение', 'Добавить в список договоров', 'Получить список договоров', 'Начать заново'
 KEYS = {'keyboard': [[{'text': FILL}], [{'text': LIST}], [{'text': GET}], [{'text': RESET}]], 'resize_keyboard': True, 'is_persistent': True}
-HELLO = (f'Пришлите документы: PDF, Word, Excel, скан или фото. Потом нажмите кнопку внизу.\n\n«{FILL}»: по заявке, договору и выгрузке из 1С '
+HELLO = (f'Пришлите документы: PDF, Word, Excel, скан, фото или архив ZIP с ними. Потом нажмите кнопку внизу.\n\n«{FILL}»: по заявке, договору и выгрузке из 1С '
          f'пришлю поручение экспедитору в Excel, а потом сделаю из него черновик для Контура.\n\n«{LIST}»: прочитаю договор или лист согласования из 1С и предложу строку.\n\n«{GET}»: пришлю текущий файл.\n\n'
          'Документы читает ИИ на компьютере компании. После ответа я их забываю, поля поручения через час, в этом чате всё остаётся. Договоры и листы согласования сохраняются вместе со списком.')
 # как сотрудник может назвать столбец, когда исправляет строку
@@ -220,7 +220,7 @@ class Chat:
             self.take(m)
 
     def remark(self, text):
-        self.docs.append({'name': f'Уточнение сотрудника {len(self.docs) + 1}', 'data': None, 'text': text, 'scan': False})
+        self.docs.append({'name': f'Уточнение сотрудника {len(self.docs) + 1}', 'data': None, 'text': text, 'scan': False, 'folder': ''})
 
     def take(self, m):
         f = m.get('document') or (m.get('photo') or [None])[-1]
@@ -228,20 +228,32 @@ class Chat:
             raise BotError('Это я прочитать не могу. Пришлите файл, фото или текст.')
         name = reader.file_name(f.get('file_name') or f'фото {len(self.docs) + 1}.jpg')
         if f.get('file_size', 0) > MAX_FILE:
-            raise BotError(f'{name}: файл больше 20 МБ, Telegram не даёт мне его скачать.')
-        if len(self.docs) >= MAX_DOCS:
-            raise BotError(f'Уже {MAX_DOCS} документов, больше не поместится. Нажмите одну из кнопок внизу.')
-        data = self.tg.download(f['file_id'])
+            raise BotError(f'{name}: файл больше 20 МБ, Telegram не даёт мне его скачать. '
+                           + ('Разделите архив на части или' if name.lower().endswith('.zip') else 'Уменьшите его или') + ' загрузите прямо в программу на компьютере компании.')
         try:
-            with self.bot.reading:
-                text, scan = reader.read(name, data)
+            files, bad = reader.unpack(name, self.tg.download(f['file_id']))
         except reader.ReadError as e:
             raise BotError(f'{name}: {e}') from e
-        while any(x['name'] == name for x in self.docs):
-            name = '(ещё один) ' + name
-        self.docs.append({'name': name, 'data': data, 'text': text, 'scan': scan})
-        text = '\n'.join([f'Прочитал, документов: {len(self.docs)}', *(f'{i}. {x["name"]}' + (' (скан, возможны ошибки чтения)' if x['scan'] else '')
-                                                                    for i, x in enumerate(self.docs, 1)), '', 'Прислали всё? Нажмите нужную кнопку внизу.'])
+        if len(files) > 3:
+            self.say(f'Открыл архив, файлов: {len(files)}. Читаю их, сканы занимают больше времени.')
+        for name, data, folder in files:
+            try:
+                if len(self.docs) >= MAX_DOCS:
+                    raise reader.ReadError(f'уже {MAX_DOCS} документов, больше не поместится.')
+                with self.bot.reading:
+                    text, scan = reader.read(name, data)
+            except reader.ReadError as e:
+                if len(files) + len(bad) == 1:
+                    raise BotError(f'{name}: {e}') from e
+                bad.append(f'{name}: {e}')
+                continue
+            while any(x['name'] == name for x in self.docs):
+                name = '(ещё один) ' + name
+            self.docs.append({'name': name, 'data': data, 'text': text, 'scan': scan, 'folder': folder})
+        text = '\n'.join([f'Прочитал, документов: {len(self.docs)}',
+                          *(f'{i}. {x["name"]}' + (f', папка «{x["folder"]}»' if x['folder'] else '') + (' (скан, возможны ошибки чтения)' if x['scan'] else '')
+                            for i, x in enumerate(self.docs, 1)), *(['', 'Не прочитал:', *('• ' + x for x in bad)] if bad else []),
+                          '', 'Прислали всё? Нажмите нужную кнопку внизу.'])
         group = m.get('media_group_id')
         if group and group == self.group:  # несколько файлов одним сообщением: один общий ответ
             self.call('editMessageText', message_id=self.note, text=text[:4000])

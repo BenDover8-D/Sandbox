@@ -4,7 +4,9 @@ import io
 import os
 import re
 import subprocess
+import unicodedata
 import zipfile
+import zlib
 
 import docx
 import openpyxl
@@ -17,7 +19,7 @@ from PIL import Image, ImageOps
 
 IMAGES = ('.jpg', '.jpeg', '.png', '.tif', '.tiff', '.bmp')
 SUPPORTED = ('.pdf', '.docx', '.xlsx', '.xlsm', '.xls', '.txt', '.csv') + IMAGES
-MAX_UNZIPPED = 200 * 1024 * 1024
+MAX_FILE, MAX_UNZIPPED, MAX_ZIPPED = 50 * 1024 * 1024, 200 * 1024 * 1024, 200  # размер одного файла, всех вместе и сколько файлов может быть в архиве
 MAX_SCAN_PAGES = 40
 WORKERS = max(1, (os.cpu_count() or 4) // 2)  # столько страниц распознаётся сразу, остальной процессор остаётся другим программам
 Image.MAX_IMAGE_PIXELS = 120_000_000
@@ -30,6 +32,78 @@ class ReadError(Exception):
 
 def file_name(name):
     return ''.join(ch for ch in os.path.basename(name.replace('\\', '/')) if ch not in '<>"\r\n')[:150] or 'файл'
+
+
+def _zip_name(i):
+    """Русские имена в архиве записывают по-разному: Windows без пометки в кодировке 866, Mac без пометки в UTF-8, 7-Zip с пометкой."""
+    name = i.filename
+    if not i.flag_bits & 0x800:
+        try:
+            raw = name.encode('cp437')
+            try:
+                name = raw.decode('utf-8')
+            except UnicodeDecodeError:
+                name = raw.decode('cp866')
+                if re.search('[\u2500-\u259f]', name):  # рамок в русских именах не бывает: значит, кодировка Windows-1251 или китайская
+                    name = raw.decode('cp1251', errors='replace')
+                    if not re.fullmatch('[\\x20-\\x7eА-яЁё№«»–—]+', name):
+                        name = raw.decode('gb18030', errors='replace')
+        except UnicodeEncodeError:
+            pass
+    return unicodedata.normalize('NFC', name.replace('\\', '/'))
+
+
+def unpack(name, data):
+    """([(имя, содержимое, папка внутри архива)], [что пропущено и почему]). Обычный файл возвращается как есть. Архив раскрывается только в памяти."""
+    ext = os.path.splitext(name)[1].lower()
+    if ext in ('.rar', '.7z', '.tar', '.gz', '.tgz'):
+        raise ReadError(f'архивы {ext} программа не открывает. Сделайте обычный архив ZIP или пришлите сами файлы.')
+    if ext != '.zip':
+        return [(file_name(name), data, '')], []
+    files, bad, left = [], [], MAX_UNZIPPED
+
+    def walk(data, where, depth):
+        nonlocal left
+        try:
+            z = zipfile.ZipFile(io.BytesIO(data))
+        except (zipfile.BadZipFile, ValueError, OSError) as e:
+            raise ReadError('архив не открывается, возможно, он повреждён.') from e
+        for i in z.infolist():
+            path = [x for x in _zip_name(i).split('/') if x not in ('', '.', '..')]
+            if i.is_dir() or not path or '__MACOSX' in path or re.match(r'\.|~\$|(thumbs\.db|desktop\.ini)$', path[-1], re.I):
+                continue  # папки и служебные файлы Windows, Mac и Office
+            if i.flag_bits & 1:
+                raise ReadError('архив закрыт паролем. Распакуйте его у себя и пришлите файлы или архив без пароля.')
+            if len(files) + len(bad) >= MAX_ZIPPED:
+                raise ReadError(f'в архиве больше {MAX_ZIPPED} файлов. Разделите его на части.')
+            title, folder = file_name(path[-1]), [*where, *path[:-1]]
+            try:
+                with z.open(i) as f:  # размер в архиве может быть указан неверно, поэтому считается то, что распаковалось на самом деле
+                    got = f.read(min(MAX_FILE, left) + 1)
+            except (NotImplementedError, zipfile.BadZipFile, zlib.error, EOFError, OSError, RuntimeError):
+                bad.append(f'{title}: не распаковывается')
+                continue
+            left -= len(got)
+            if left < 0:
+                raise ReadError(f'в архиве больше {MAX_UNZIPPED // 1024 ** 2} МБ файлов. Разделите его на части.')
+            if len(got) > MAX_FILE:
+                bad.append(f'{title}: файл больше {MAX_FILE // 1024 ** 2} МБ')
+            elif title.lower().endswith('.zip'):
+                if depth:
+                    try:
+                        walk(got, [*folder, os.path.splitext(title)[0]], depth - 1)
+                    except ReadError as e:
+                        if left < 0 or len(files) + len(bad) >= MAX_ZIPPED:
+                            raise
+                        bad.append(f'{title}: {e}')
+                else:
+                    bad.append(f'{title}: архив внутри архива слишком глубоко')
+            else:
+                files.append((title, got, ' / '.join(folder)[-150:]))
+    walk(data, [], 2)
+    if not files and not bad:
+        raise ReadError('архив пустой.')
+    return files, bad
 
 
 def _tesseract():
@@ -139,10 +213,12 @@ def _plain(data):
 def read(name, data):
     """Возвращает (текст, был ли скан)."""
     ext, scan = os.path.splitext(name)[1].lower(), False
+    if len(data) > MAX_FILE:
+        raise ReadError(f'файл больше {MAX_FILE // 1024 ** 2} МБ.')
     if ext == '.doc':
         raise ReadError('старый формат Word. Откройте файл в Word и сохраните как .docx или PDF.')
     if ext not in SUPPORTED:
-        raise ReadError('такой формат программа не читает. Подойдут PDF, Word (.docx), Excel или фото.')
+        raise ReadError('такой формат программа не читает. Подойдут PDF, Word (.docx), Excel, фото или архив ZIP с ними.')
     try:
         if ext in ('.docx', '.xlsx', '.xlsm'):
             with zipfile.ZipFile(io.BytesIO(data)) as z:
