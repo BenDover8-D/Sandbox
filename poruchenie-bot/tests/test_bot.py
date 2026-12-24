@@ -172,3 +172,11 @@ def test_model_without_schema_and_with_reasoning(yandex, monkeypatch, docs):
     monkeypatch.setattr(ai.httpx, 'post', post)
     assert ai.extract(docs)['fields']['rate']['value'] == '20000'
     assert calls == [True, False]
+
+
+def test_own_server_gets_no_yandex_data(yandex, monkeypatch, docs):
+    monkeypatch.setenv('AI_URL', 'http://10.0.0.5:8000/v1/')
+    monkeypatch.setenv('AI_MODEL', 'qwen')
+    assert ai.endpoint() == ('http://10.0.0.5:8000/v1/chat/completions', 'qwen', {})
+    ai.extract(docs)
+    assert yandex[0][0]['model'] == 'qwen' and yandex[0][1] == {}

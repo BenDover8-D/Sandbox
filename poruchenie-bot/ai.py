@@ -1,4 +1,8 @@
-"""Просит ИИ (Yandex AI Studio) найти в документах поля поручения."""
+"""Просит ИИ найти в документах поля поручения.
+
+По умолчанию это Qwen в Yandex AI Studio. Для модели на своём сервере (vLLM, Ollama и другие с таким же
+форматом запросов) достаточно задать AI_URL, AI_MODEL и при необходимости AI_KEY.
+"""
 import json
 import os
 
@@ -84,7 +88,17 @@ class AIError(Exception):
 
 
 def connected():
-    return bool(os.environ.get('YANDEX_API_KEY') and os.environ.get('YANDEX_FOLDER_ID'))
+    return bool(os.environ.get('AI_URL') or os.environ.get('YANDEX_API_KEY') and os.environ.get('YANDEX_FOLDER_ID'))
+
+
+def endpoint():
+    """(адрес, модель, заголовки)"""
+    own = os.environ.get('AI_URL')
+    if own:
+        key = os.environ.get('AI_KEY')
+        return own.rstrip('/') + '/chat/completions', os.environ['AI_MODEL'], {'Authorization': f'Bearer {key}'} if key else {}
+    model = os.environ.get('YANDEX_MODEL') or 'qwen3.6-35b-a3b'
+    return URL, f"gpt://{os.environ['YANDEX_FOLDER_ID']}/{model}", yandex_headers()
 
 
 def extract(docs):
@@ -95,18 +109,18 @@ def extract(docs):
     system = PROMPT.format(company=f' ({company})' if company else '',
                            fields='\n'.join(f'- {k}: {n}. {h}' for k, (n, h) in FIELDS.items()))
     user = '\n\n'.join(f'<документ имя="{n}">\n{t}\n</документ>' for n, t in docs)
-    model = os.environ.get('YANDEX_MODEL') or 'qwen3.6-35b-a3b'
+    url, model, headers = endpoint()
     payload = {
-        'model': f"gpt://{os.environ['YANDEX_FOLDER_ID']}/{model}", 'temperature': 0, 'max_tokens': 24000,
+        'model': model, 'temperature': 0, 'max_tokens': 24000,
         'messages': [{'role': 'system', 'content': system}, {'role': 'user', 'content': user}],
         'response_format': {'type': 'json_schema', 'json_schema': {'name': 'poruchenie', 'strict': True, 'schema': SCHEMA}},
     }
-    r = httpx.post(URL, json=payload, headers=yandex_headers(), timeout=300)
+    r = httpx.post(url, json=payload, headers=headers, timeout=300)
     if r.status_code == 400:  # модель может не поддерживать строгую схему; формат описан и в самом запросе
         del payload['response_format']
-        r = httpx.post(URL, json=payload, headers=yandex_headers(), timeout=300)
+        r = httpx.post(url, json=payload, headers=headers, timeout=300)
     if r.status_code in (401, 403):
-        raise AIError('ИИ не принял ключ. Нужно проверить ключ Яндекса.')
+        raise AIError('ИИ не принял ключ. Нужно проверить ключ.')
     r.raise_for_status()
     choice = r.json()['choices'][0]
     if choice.get('finish_reason') == 'length':
