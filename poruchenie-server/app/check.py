@@ -69,9 +69,12 @@ def locate(key, value, docs):
                     return n, line, value == 'Да'
         return None if value == 'Да' else (docs[0][0], 'слова «порожние» в документах нет', True)
     if key in COUNTRY:
-        stem = squash(value)[:6]
-        hits = [(n, line) for n, t in docs for line in t.split('\n') if stem and stem in squash(line)]
-        return (*hits[0], True) if hits else None
+        code = COUNTRIES.get(value.lower())
+        stems = {squash(c)[:6] for c, x in COUNTRIES.items() if x == code and len(c) > 3} or {squash(value)[:6]}
+        hits = [(n, line) for n, t in docs for line in t.split('\n') if any(x in squash(line) for x in stems)]
+        near = {'sender_country': r'отправител|погрузк|поставщик', 'receiver_country': r'получател', 'origin': r'происхожд'}[key]
+        sure = [h for h in hits if re.search(near, h[1], re.I)]
+        return (*sure[0], True) if sure else (*hits[0], False) if hits else None
     weak = None
     for n, t in docs:
         for line in t.split('\n'):
@@ -218,7 +221,7 @@ def other_rates(value, docs):
                 continue
             for x in re.findall(r'\d{1,3}(?:[ \u00a0]\d{3})+(?!\d)|(?<![\d./-])\d{4,7}(?![\d./-])', line):
                 n = to_number(x)
-                if n and n != mine and 1000 <= n < 10_000_000 and (n, name) not in found:
+                if n and n != mine and 5000 <= n < 10_000_000 and (n, name) not in found:
                     found.append((n, name))
     if mine is None or not found:
         return []

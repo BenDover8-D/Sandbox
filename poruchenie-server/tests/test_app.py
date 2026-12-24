@@ -1,0 +1,144 @@
+import http.client
+import io
+import json
+import os
+import sys
+import threading
+import time
+import urllib.parse
+
+import openpyxl
+import pytest
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(ROOT, 'app'))
+import check  # noqa: E402
+import llm  # noqa: E402
+import main  # noqa: E402
+import output  # noqa: E402
+import reader  # noqa: E402
+
+
+def load(s):
+    p = os.path.join(ROOT, 'primer', s)
+    want = json.load(open(os.path.join(p, 'otvet.json'), encoding='utf-8'))
+    files = {n: open(os.path.join(p, n), 'rb').read() for n in sorted(os.listdir(p)) if n != 'otvet.json'}
+    return want, files, [(n, reader.read(n, d)[0]) for n, d in files.items()]
+
+
+@pytest.mark.parametrize('s', ['a', 'b'])
+def test_right_answer_is_confirmed(s):
+    want, _, docs = load(s)
+    f = check.fields(want['fields'], docs)
+    unsure = {k for k, x in f.items() if k in want['fields'] and x['status'] != 'ok'}
+    # комплект b: страна отправителя прямо не названа, тара стоит в таблице без подписи в той же строке
+    assert unsure == (set() if s == 'a' else {'tare_kg', 'sender_country'}), {k: f[k] for k in unsure}
+    assert all(x['status'] == 'missing' for k, x in f.items() if k not in want['fields'])
+
+
+def test_invented_values_are_flagged():
+    _, _, docs = load('b')
+    f = check.fields({'rate': '72500', 'route': 'Москва-Пекин', 'ready_from': '01.03.2027', 'forwarder_inn': '1234567890',
+                      'empty': 'Да', 'net_kg': '79560', 'number': 'нет', 'date': 'скоро'}, docs)
+    assert {k: f[k]['status'] for k in ('rate', 'route', 'ready_from', 'forwarder_inn', 'empty', 'net_kg', 'number', 'date')} == {
+        'rate': 'check', 'route': 'check', 'ready_from': 'check', 'forwarder_inn': 'check', 'empty': 'check', 'net_kg': 'check',
+        'number': 'missing', 'date': 'missing'}
+
+
+def test_customer_rate_warning():
+    want, _, docs = load('b')
+    text = ' '.join(check.other_rates(want['fields']['rate'], docs))
+    assert '95 000' in text and '1 500' not in text
+
+
+def test_containers_and_remarks():
+    want, _, docs = load('a')
+    c = check.containers(docs)
+    assert len(c) == 5 and c[0] == {'number': 'TSTU0000014', 'cargo_kg': '20000'}
+    text = ' '.join(check.remarks(want['fields'], c))
+    for part in ('TSTU0000057', 'первых 6 знаках', 'страна не совпадает'):
+        assert part in text
+    assert 'не равна весу' not in text
+
+
+@pytest.mark.parametrize('s,n', [('18 000', 18000), ('18000,00', 18000), ('229 400 кг', 229400), ('3,7', 3.7),
+                                 ('1,234,567', 1234567), ('50 614 руб.', 50614), ('около 5', None)])
+def test_numbers(s, n):
+    assert check.to_number(s) == n
+
+
+def test_excel_is_safe():
+    data = output.excel({'route': '=HYPERLINK("http://x")', 'net_kg': '100 000', 'origin': 'Россия'},
+                        [{'number': 'TSTU0000014', 'cargo_kg': '20000'}], ['=1+1'])
+    wb = openpyxl.load_workbook(io.BytesIO(data))
+    rows = {r[0].value: r[1] for r in wb['Поручение'].iter_rows(min_row=3)}
+    assert rows['Маршрут'].data_type == 's' and rows['Вес нетто, кг'].value == 100000
+    assert rows['Страна происхождения груза'].value == 'Россия (643)' and rows['Номер поручения'].value == 'НЕ ЗАПОЛНЕНО'
+    assert wb['Что проверить']['A1'].data_type == 's' and wb['Контейнеры']['C2'].value == 20000
+
+
+def test_bad_files():
+    for name, data in (('a.exe', b'1'), ('a.doc', b'1'), ('a.pdf', b'broken'), ('a.docx', b'broken'), ('a.txt', b' '), ('a.jpg', b'x')):
+        with pytest.raises(reader.ReadError):
+            reader.read(name, data)
+
+
+@pytest.fixture
+def server(monkeypatch, tmp_path):
+    monkeypatch.setenv('PORUCHENIE_DATA', str(tmp_path))
+    monkeypatch.setattr(llm, 'find_model', lambda: {'title': 'проба', 'path': 'x'})
+    app = main.Handler.app = main.App()
+    s = main.http.server.ThreadingHTTPServer(('127.0.0.1', 0), main.Handler)
+    threading.Thread(target=s.serve_forever, daemon=True).start()
+
+    def call(method, path, body=None, headers=None, key=True):
+        c = http.client.HTTPConnection('127.0.0.1', s.server_port)
+        h = {'X-Poruchenie': '1', **({'Cookie': f'k{s.server_port}={app.token}'} if key else {}), **(headers or {})}
+        c.request(method, path, body if isinstance(body, bytes) or body is None else json.dumps(body).encode(), h)
+        r = c.getresponse()
+        return r.status, r.read()
+    yield app, call
+    s.shutdown()
+
+
+def test_strangers_are_refused(server):
+    app, call = server
+    assert call('GET', '/api/state', key=False)[0] == 403
+    assert call('GET', '/?k=wrong', key=False)[0] == 403
+    assert call('GET', '/api/state', headers={'Host': 'evil.example'})[0] == 403
+    assert call('POST', '/api/reset', {}, headers={'X-Poruchenie': ''})[0] == 403
+    assert call('GET', f'/?k={app.token}', key=False)[0] == 303
+
+
+def test_whole_path(server, monkeypatch):
+    app, call = server
+    want, files, _ = load('a')
+    monkeypatch.setattr(app.engine, 'extract', lambda model, docs, company, progress, cancelled: {**want['fields'], '_': company})
+    for n, d in files.items():
+        assert call('POST', '/api/file', d, {'X-Name': urllib.parse.quote(n)})[0] == 200
+    status, body = call('POST', '/api/file', b'1', {'X-Name': 'a.exe'})
+    assert status == 422 and 'формат' in body.decode()
+    call('POST', '/api/company', {'company': 'ООО «Образец-Транс»'})
+    call('POST', '/api/fill')
+    for _ in range(50):
+        state = json.loads(call('GET', '/api/state')[1])
+        if state['result'] or state['error']:
+            break
+        time.sleep(0.1)
+    r = state['result']
+    assert r['fields']['rate'] == {'value': '20000', 'status': 'ok', 'file': '2-dogovor.pdf', 'note': '',
+                                   'line': 'Стоимость услуг составляет 20 000 рублей за 1 (один) 40-футовый контейнер'}
+    status, x = call('POST', '/api/excel', {'values': {k: f['value'] for k, f in r['fields'].items()}, 'containers': r['containers'], 'remarks': r['remarks']})
+    assert status == 200 and openpyxl.load_workbook(io.BytesIO(x)).sheetnames == ['Поручение', 'Контейнеры', 'Что проверить']
+
+
+def test_broken_download_is_refused(monkeypatch, tmp_path):
+    monkeypatch.setenv('PORUCHENIE_DATA', str(tmp_path))
+    src = tmp_path / 'src.bin'
+    src.write_bytes(b'12345')
+    d = llm.Download()
+    m = {'file': 'm.gguf', 'size': 5, 'sha256': '0' * 64, 'url': src.as_uri()}
+    d.start(m)
+    while d.active:
+        time.sleep(0.05)
+    assert 'с ошибкой' in d.error and not os.listdir(tmp_path / 'models')

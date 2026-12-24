@@ -1,0 +1,67 @@
+name: Программа на сервер, сборка и проверка
+on:
+  push:
+    paths: ['poruchenie-server/**', '.github/workflows/poruchenie-server-sborka.yml']
+permissions:
+  contents: read
+jobs:
+  sborka:
+    runs-on: windows-2022
+    timeout-minutes: 30
+    env: {PYTHONUTF8: '1'}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with: {python-version: '3.12'}
+      - run: choco install tesseract --version 5.5.3.20260724 -y --no-progress | Select-Object -Last 3
+      - run: python poruchenie-server/installer/build.py
+      - name: Все ли библиотеки на месте
+        shell: bash
+        run: |
+          cd poruchenie-server/build/files
+          D=$(find "/c/Program Files/Microsoft Visual Studio/2022" -name dumpbin.exe -path '*Hostx64/x64*' | head -1)
+          for d in llama tesseract; do echo "== $d: нужны, но рядом нет"
+            for f in $d/*.dll $d/*.exe; do "$D" -nologo -dependents "$f" | grep -oiE '^ +[^ ]+\.dll' | tr -d ' ' | tr A-Z a-z; done | sort -u > /tmp/n
+            ls $d | tr A-Z a-z | sort > /tmp/h; comm -23 /tmp/n /tmp/h | tr '\n' ' '; echo; done
+          du -sh *
+      - uses: actions/upload-artifact@v5
+        with: {name: Poruchenie-Setup, path: poruchenie-server/build/Poruchenie-Setup.exe, compression-level: 0}
+      - uses: actions/upload-artifact@v5
+        with: {name: files, path: poruchenie-server/build/files, retention-days: 1}
+  proverka:
+    needs: sborka
+    runs-on: windows-2022
+    timeout-minutes: 45
+    env: {PYTHONUTF8: '1'}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with: {python-version: '3.12'}
+      - uses: actions/download-artifact@v6
+        with: {name: Poruchenie-Setup, path: poruchenie-server/build}
+      - name: Установка без прав администратора и без вопросов
+        run: |
+          $p = Start-Process poruchenie-server\build\Poruchenie-Setup.exe -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/LOG=C:\setup.log' -Wait -PassThru
+          "код $($p.ExitCode)"; if ($p.ExitCode) { Get-Content C:\setup.log -Tail 40; exit 1 }
+          Test-Path "$env:USERPROFILE\Desktop\Поручение экспедитору.lnk"
+          Remove-Item Env:Path; $env:Path = "C:\Windows\System32;C:\Windows"  # без Visual C++, Tesseract и Python сборочной машины в пути
+      - run: python poruchenie-server/tools/priemka_windows.py --quit
+      - run: python poruchenie-server/tools/priemka_windows.py
+      - run: Get-Content "$env:LOCALAPPDATA\Poruchenie\ii.log" -Tail 60
+        if: failure()
+      - name: Удаление
+        run: |
+          Start-Process "$env:LOCALAPPDATA\Programs\Poruchenie\unins000.exe" -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES' -Wait; Start-Sleep 5
+          foreach ($d in "$env:LOCALAPPDATA\Programs\Poruchenie","$env:LOCALAPPDATA\Poruchenie","$env:USERPROFILE\Desktop\Поручение экспедитору.lnk") { "$d осталось: $(Test-Path $d)" }
+  server2019:
+    needs: sborka
+    runs-on: windows-2022
+    timeout-minutes: 40
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v6
+        with: {name: files, path: f}
+      - run: |
+          docker pull -q mcr.microsoft.com/windows/servercore:ltsc2019
+          docker run --rm --isolation=hyperv -v "${pwd}\f:C:\f" mcr.microsoft.com/windows/servercore:ltsc2019 cmd /c "ver & C:\f\llama\llama-server.exe --version & C:\f\tesseract\tesseract.exe --version & C:\f\python\python.exe -c ""import reader,main;print('python ok')"""

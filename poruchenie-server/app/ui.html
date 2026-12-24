@@ -19,7 +19,7 @@ textarea{resize:vertical;min-height:38px}
 .bar{height:8px;background:#e3e9ef;border-radius:4px;overflow:hidden;margin:10px 0}.bar i{display:block;height:100%;background:var(--blue);width:0;transition:width .4s}
 .f{display:grid;grid-template-columns:220px 1fr 130px;gap:6px 14px;padding:9px 0;border-top:1px solid var(--line);align-items:start}
 .f label{padding-top:7px}.f .src{grid-column:2/4;font-size:13px;color:var(--soft);overflow-wrap:anywhere}
-.tag{font-size:13px;padding-top:8px;font-weight:600}.ok{color:var(--ok)}.check{color:var(--warn)}.missing{color:var(--bad)}.edited{color:var(--blue)}
+.tag{font-size:13px;padding-top:8px;font-weight:600}.tag.ok{color:var(--ok)}.tag.check{color:var(--warn)}.tag.missing{color:var(--bad)}.tag.edited{color:var(--blue)}
 .f.check input,.f.check textarea{background:#fff8e6;border-color:#e2c27a}.f.missing input,.f.missing textarea{background:#fdf0ef;border-color:#e3aaa6}
 h3{font-size:15px;margin:22px 0 6px}.err{color:var(--bad);margin-top:12px}
 .notes{background:#fff8e6;border:1px solid #e2c27a;border-radius:6px;padding:10px 14px}.notes ul{margin:4px 0;padding-left:20px}
@@ -90,7 +90,7 @@ $('summary').textContent=`Заполнено ${n.ok+n.check} полей из ${S
 $('cont').value=r.containers.map(c=>c.number+(c.cargo_kg?' '+c.cargo_kg:'')).join('\n');notes(r.remarks);$('resultCard').scrollIntoView({behavior:'smooth'})}
 const values=()=>Object.fromEntries(S.fields.map(f=>[f.key,$('f_'+f.key).value]));
 const conts=()=>$('cont').value.split('\n').map(s=>s.trim()).filter(Boolean).map(s=>{const m=s.match(/^([A-Za-z]{4}[ -]?\d{6}[ -]?\d)\s*(.*)$/);return m?{number:m[1].replace(/[ -]/g,'').toUpperCase(),cargo_kg:m[2]}:{number:s,cargo_kg:''}});
-let R=[];function notes(x){R=[...S.result.fixed_remarks,...x];$('ccount').textContent=conts().length||'не найдены';show('notes',R.length);$('notes').replaceChildren(el('b',{textContent:'Что проверить'}),el('ul',{},...R.map(t=>el('li',{textContent:t}))))}
+let R=[];function notes(x){R=x;$('ccount').textContent=conts().length||'не найдены';show('notes',R.length);$('notes').replaceChildren(el('b',{textContent:'Что проверить'}),el('ul',{},...R.map(t=>el('li',{textContent:t}))))}
 let lt;const later=()=>{clearTimeout(lt);lt=setTimeout(async()=>notes(await(await post('/api/remarks',{values:values(),containers:conts()})).json()),500)};
 $('cont').oninput=later;
 async function send(files){show('fileErr',0);$('fileErr').textContent='';for(const f of files){busy++;draw();try{const r=await fetch('/api/file',{method:'POST',headers:{...H,'X-Name':encodeURIComponent(f.name)},body:f});if(!r.ok){$('fileErr').append(el('div',{textContent:f.name+': '+(await r.json()).error}));show('fileErr',1)}}catch(e){$('fileErr').append(el('div',{textContent:f.name+': не удалось прочитать'}));show('fileErr',1)}busy--;await tick()}}

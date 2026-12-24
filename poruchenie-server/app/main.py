@@ -84,7 +84,7 @@ class App:
             fields, numbers = check.fields(answer, docs), check.containers(docs)
             values = {k: f['value'] for k, f in fields.items()}
             result = {'fields': fields, 'containers': numbers, 'seconds': round(time.time() - self.job['started']),
-                      'fixed_remarks': check.other_rates(values['rate'], docs), 'remarks': check.remarks(values, numbers)}
+                      'remarks': check.other_rates(values['rate'], docs) + check.remarks(values, numbers)}
             with self.lock:
                 self.result = result
         except llm.AIError as e:
@@ -164,7 +164,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 if not app.job:
                     app.reset()
             elif path == '/api/remarks':
-                return self.reply(check.remarks(data['values'], data['containers']))
+                docs = [(x['name'], x['text']) for x in app.docs]
+                return self.reply(check.other_rates(data['values'].get('rate'), docs) + check.remarks(data['values'], data['containers']))
             elif path == '/api/excel':
                 return self.reply(output.excel(data['values'], data['containers'], data['remarks']),
                                   'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
@@ -197,6 +198,9 @@ def open_browser(url):
 
 
 def main():
+    if os.name == 'nt':  # по этой метке установщик понимает, что программа открыта
+        import ctypes
+        ctypes.windll.kernel32.CreateMutexW(None, False, 'PoruchenieEkspeditoru')
     run_file = os.path.join(llm.data_dir(), 'zapushcheno.json')
     try:  # уже запущена: просто открыть страницу
         with open(run_file, encoding='utf-8') as f:
