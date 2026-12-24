@@ -1,7 +1,8 @@
 """Экзамен ИИ на вымышленных комплектах: сколько полей поручения верны, сколько пусты, сколько выдуманы и сколько ошибок программа не пометила.
-Запуск: ekzamen.py МОДЕЛЬ КОМПЛЕКТ [КОМПЛЕКТ …], например ekzamen.py 4b n1 k1 b. Строки с «##» это ответы целиком: по ним счёт повторяется без ИИ командой ekzamen.py --log ФАЙЛ."""
+Запуск: ekzamen.py МОДЕЛЬ КОМПЛЕКТ [КОМПЛЕКТ …], например ekzamen.py 4b n1 k1 b. Запись n1+n2+k1 это документы трёх комплектов вперемешку: программа сама раскладывает их по перевозкам. Строки с «##» это ответы целиком: по ним счёт повторяется без ИИ командой ekzamen.py --log ФАЙЛ."""
 import json
 import os
+import random
 import re
 import sys
 import time
@@ -11,6 +12,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, 'app'))
 import check  # noqa: E402
 import llm  # noqa: E402
+import pachka  # noqa: E402
 import reader  # noqa: E402
 import um  # noqa: E402
 from fields import DATES, DIGITS, FIELDS, NUMBERS  # noqa: E402
@@ -35,6 +37,25 @@ def load(name):
         with open(os.path.join(folder, n), 'rb') as f:
             docs.append((n, reader.read(n, f.read())[0]))
     return want, docs
+
+
+def tasks(name):
+    """[(подпись, комплект, документы, правильные ответы)]. Из смеси n1+n2 получается столько поручений, сколько перевозок увидела программа."""
+    if '+' not in name:
+        want, docs = load(name)
+        return [('', name, docs, want)]
+    docs, owner, wants = [], {}, {}
+    for s in name.split('+'):
+        wants[s], its = load(s)
+        for n, text in its:
+            while n in owner:
+                n = '(ещё один) ' + n
+            owner[n] = s
+            docs.append({'name': n, 'folder': '', 'text': text, 'past': None})
+    random.Random(0).shuffle(docs)
+    plan = pachka.split(docs, wants[s]['company'])
+    print(f'{name}: перевозок {len(plan["units"])} из {len(wants)}, вопросов к человеку {len(plan["loose"])}', flush=True)
+    return [(' пачкой', owner[u['key']], u['docs'], wants[owner[u['key']]]) for u in plan['units']]
 
 
 def total(marks):
@@ -87,8 +108,7 @@ def main():
         llm.Download()._fetch(model)
     llm.Engine.threads = lambda self: os.cpu_count()  # здесь машина не общая
     engine, results = llm.Engine(), []
-    for name in sys.argv[2:]:
-        want, docs = load(name)
+    for how, name, docs, want in (t for x in sys.argv[2:] for t in tasks(x)):
         CACHE[name] = (want, None)
         t, more = time.time(), {}
         try:
@@ -101,9 +121,9 @@ def main():
         c, answer = engine._http('POST', '/tokenize', {'content': text})
         print(f'{name}: знаков {len(text)}, из них цифр {sum(x.isdigit() for x in text)}, токенов {len(json.loads(answer.read())["tokens"])}', flush=True)
         c.close()
-        print('##' + json.dumps({'model': model['id'], 'set': name, 'seconds': seconds, 'fields': r['fields'], 'remarks': r['remarks'], **more}, ensure_ascii=False), flush=True)
-        print(f'{model["id"]} {name}: {seconds} с', flush=True)
-        results.append((model['id'], name, r['fields']))
+        print('##' + json.dumps({'model': model['id'] + how, 'set': name, 'seconds': seconds, 'fields': r['fields'], 'remarks': r['remarks'], **more}, ensure_ascii=False), flush=True)
+        print(f'{model["id"]}{how} {name}: {seconds} с', flush=True)
+        results.append((model['id'] + how, name, r['fields']))
     engine.stop()
     report(results, quiet='kz')
 
