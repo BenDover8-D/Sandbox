@@ -1,0 +1,37 @@
+name: Программа на сервер, снимки экрана
+# Проходит установку мастером, как это сделает человек, и открывает программу значком. Номер запуска сборки в строке RUN.
+on:
+  push:
+    paths: ['.github/workflows/poruchenie-server-ekran.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  ekran:
+    runs-on: windows-2022
+    timeout-minutes: 10
+    env: {GH_TOKEN: '${{ github.token }}', GH_REPO: '${{ github.repository }}', RUN: '51594618584'}
+    steps:
+      - run: |
+          gh run download $env:RUN -n Poruchenie-Setup -D C:\t
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          mkdir C:\s | Out-Null
+          function Shot($n) {
+            $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+            $i = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+            [System.Drawing.Graphics]::FromImage($i).CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
+            $i.Save("C:\s\$n.png"); "$n $($b.Width)x$($b.Height)"
+          }
+          $w = New-Object -ComObject WScript.Shell
+          Start-Process C:\t\Poruchenie-Setup.exe; Start-Sleep 6; Shot 1
+          foreach ($n in 2, 3) { "окно: $($w.AppActivate('Установка'))"; $w.SendKeys('{ENTER}'); Start-Sleep 3; Shot $n }
+          "окно: $($w.AppActivate('Установка'))"; $w.SendKeys('{ENTER}'); Start-Sleep 45; Shot 4
+          Get-Process | Where-Object MainWindowTitle | Select-Object Name, MainWindowTitle | Format-Table -AutoSize
+          "значок: $(Test-Path "$env:USERPROFILE\Desktop\Поручение экспедитору.lnk")"
+          "окно: $($w.AppActivate('Установка'))"; $w.SendKeys('{ENTER}'); Start-Sleep 20; Shot 5
+          Get-Process pythonw, msedge -ErrorAction SilentlyContinue | Group-Object Name | Select-Object Count, Name | Format-Table
+          Start-Process "$env:USERPROFILE\Desktop\Поручение экспедитору.lnk"; Start-Sleep 10; Shot 6
+          "копий программы после второго нажатия: $((Get-Process pythonw).Count)"
+      - uses: actions/upload-artifact@v5
+        if: always()
+        with: {name: ekran, path: 'C:\s', retention-days: 3}
