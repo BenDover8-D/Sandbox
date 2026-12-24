@@ -1,5 +1,5 @@
 """Показ бота с настоящим ИИ на вымышленных документах. Вместо Telegram отвечает ложный сервер на этом же компьютере, токен не нужен.
-Запуск: pokaz_bot.py ПАПКА_ДЛЯ_РЕЗУЛЬТАТА [номер модели на странице: 0 большая, 1 малая]. Нужны playwright и Chrome."""
+Запуск: pokaz_bot.py ПАПКА_ДЛЯ_РЕЗУЛЬТАТА [номер модели на странице: 0 большая, 1 малая]. Нужны playwright и Chrome. WRAP: как в pokaz_spisok.py."""
 import json
 import os
 import shutil
@@ -21,7 +21,7 @@ os.makedirs(out, exist_ok=True)
 path = os.path.join(out, 'Список договоров.xlsx')
 shutil.copyfile(os.path.join(src, 'spisok', 'Список договоров.xlsx'), path)
 tg = lozhnyj_telegram.Telegram()
-app = subprocess.Popen([sys.executable, os.path.join(ROOT, 'app', 'main.py')], stdout=subprocess.PIPE, text=True, env={**os.environ, 'TELEGRAM_API': tg.url})
+app = subprocess.Popen([*os.environ.get('WRAP', '').split(), sys.executable, os.path.join(ROOT, 'app', 'main.py')], stdout=subprocess.PIPE, text=True, env={**os.environ, 'TELEGRAM_API': tg.url})
 url, log = app.stdout.readline().strip(), []
 
 
@@ -83,7 +83,7 @@ try:
         press(bot.FILL)
         answer(lambda m: m['file'])
         answer('Документы я забыл')
-        send('spisok', ['1-dogovor.docx', '1-list-soglasovaniya.pdf'])
+        send('spisok', ['5-dogovor-ru-cn.pdf', '5-list-soglasovaniya.pdf'])
         answer('документов: 2')
         press(bot.LIST)
         row = answer(lambda m: 'Записать в список' in m['buttons'])

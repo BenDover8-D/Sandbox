@@ -315,9 +315,9 @@ class Chat:
             text = [f'<b>{f"Дополнит строку № {no(row)}" if row else f"Новая строка № {table.next_no}"}</b>', 'Прочитано из: ' + e(', '.join(x['files'])), '']
             for k, title, value, mark, note in plan:
                 if value:
-                    text.append(f'{e(title)}: <b>{e(value, size)}</b>' + (f'\n   ⚠️ {e(note or "проверьте", size)}' if mark == 'check' else f'\n   {e(note, size)}' if note and mark == 'ok' and row else ''))
+                    text.append(f'{e(title)}: <b>{e(value, size)}</b>' + (f'\n   ⚠️ {e(note or "проверьте", size)}' if mark == 'check' else f'\n   {e(note, size)}' if note and mark == 'ok' and (row or k in dogovor.RULES) else ''))
             if empty := [title for k, title, value, _, _ in plan if not value and k != 'notes']:
-                text += ['', 'Пусто: ' + e('; '.join(empty), 700) + '.']
+                text += ['', 'Пусто: ' + e('; '.join(empty), 700) + '.' + ('' if x['people'] else ' Пришлите лист согласования из 1С, и я заполню остальное.')]
             text += ['', *(f'⚠️ {e(t, 300)}' for t in (x['hint'], '' if row else x['match']) if t), 'Исправить: пришлите, например, «Номер: 15-А» или «Срок: до 31.12.2027».']
             text = '\n'.join(text)
             if len(text) < 4000:
@@ -351,7 +351,7 @@ class Chat:
             return False
         if len(items) > 1:
             raise BotError('Строк на проверке несколько. Ответьте на сообщение с той строкой, которую нужно исправить.')
-        statuses = list(dogovor.STATUS.values())
+        statuses = list(dict.fromkeys(dogovor.STATUS.values()))
         if found.get('status', '').lower() not in ('', *statuses):
             raise BotError('Статус может быть таким: ' + ', '.join(statuses) + '.')
         shown = self.shown[items[0]['id']]

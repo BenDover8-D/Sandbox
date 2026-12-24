@@ -17,7 +17,7 @@ class Rows:
         self.raw = {}  # {номер предложенной строки: [(имя, содержимое файла)]}
 
     def add_sheet(self, name, data, text):
-        found, people = dogovor.sheet(name, data, text)
+        found, people = dogovor.sheet(name, data, text, self.app.company)
         found['sheet'] = {'value': '+', 'status': 'ok', 'note': 'программа положит лист в папку договора', 'line': ''}
         return self._propose(name, data, found, people, '', True)
 
@@ -34,6 +34,8 @@ class Rows:
                     first, second = (found, x['found']) if is_sheet else (x['found'], found)  # о самом договоре точнее говорит договор
                     for k in {**first, **second}:
                         a, b = (second, first) if k in dogovor.AI_FIELDS else (first, second)
+                        if k == 'partner' and dogovor.better(b[k]['value'], a[k]['value']):
+                            a, b = b, a
                         x['found'][k] = a[k] if a.get(k, {}).get('value') else b.get(k) or a[k]
                     x['files'].append(name)
                     x['people'], x['hint'] = people or x['people'], hint or x['hint']
@@ -52,14 +54,14 @@ class Rows:
         x['row'], x['match'], x['near'] = spisok.match(self.book.table, values) if self.book.table else (0, '', 0)
 
     def plan(self, x, row, edits):
-        """[(код, заголовок, что будет записано, отметка, пояснение)]. Уже записанное в списке не затирается, кроме статуса."""
+        """[(код, заголовок, что будет записано, отметка, пояснение)]. Уже записанное в списке не затирается, кроме статуса и названия иероглифами."""
         out, old = [], self.book.table.rows.get(row, {})
         for k, title in self.book.table.titles.items():
             if k == 'no':
                 continue
             f, was = x['found'].get(k) or {'value': '', 'status': 'missing', 'note': ''}, old.get(k, '')
             value, mark, note = f['value'], f['status'], f['note']
-            if was and not (k == 'status' and value):
+            if was and not (value and (k == 'status' or k == 'partner' and dogovor.better(value, was))):
                 mark, note = ('kept', '') if value in ('', was) else ('check', f'в списке уже записано другое, в документе: «{value}»')
                 value = was
             elif was and was != value:
@@ -120,7 +122,7 @@ class Contracts(Rows):
         t = self.table
         return {'path': self.path, 'folder': self.folder, 'problem': self.problem, 'titles': t and t.titles, 'rows': t.rows if t else {},
                 'next_no': t and t.next_no, 'waiting': [x['name'] for x in self.jobs], 'now': self.now, 'failed': self.failed,
-                'items': self.items, 'last': self.last, 'statuses': list(dogovor.STATUS.values())}
+                'items': self.items, 'last': self.last, 'statuses': list(dict.fromkeys(dogovor.STATUS.values()))}
 
     def reload(self):
         try:

@@ -27,7 +27,7 @@ import spisok  # noqa: E402
 import stroki  # noqa: E402
 from fields import FIELDS, LONG  # noqa: E402
 
-VERSION = '0.5'
+VERSION = '0.6'
 MAX_FILE, MAX_DOCS = 50 * 1024 * 1024, 20
 QUIT_SECONDS = 10 * 60  # страницу закрыли, программа завершается сама
 FORGET_SECONDS = 10 * 60  # поручение выдано, документы и ответ забываются

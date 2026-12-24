@@ -71,8 +71,9 @@ def test_approval_sheet(name):
     assert dogovor.is_sheet(text)
     found, people = dogovor.sheet(name, raw(name), text)
     v = {k: x['value'] for k, x in found.items()}
-    assert v['status'] == WANT['sheets'][name] and v['added'] == '+' and found['in_do']['status'] == 'check'
-    assert not {'founding', 'sent', 'sheet', 'term'} & set(v), 'этого в листе нет'
+    assert v['status'] == WANT['sheets'][name] and v['added'] == v['in_do'] == '+'
+    assert not {'sheet', 'term'} & set(v), 'этого в листе нет'
+    assert v['founding'] == 'да' and v['sent'] == ('' if name[0] == '3' else '+')  # комплаенс согласовал везде, юрист отказал в третьем листе
     lawyer = next(p for p in people if p['post'] == 'Юрисконсульт')
     if name[0] == '1':
         assert (v['number'], v['date'], len(people), lawyer['comment']) == ('МТ-118/26', '14.12.2026', 3, 'Замечаний нет') and 'notes' not in v
@@ -80,20 +81,61 @@ def test_approval_sheet(name):
         assert found['partner']['status'] == 'check' and 'обрезано' in found['partner']['note'] and 'notes' not in v
         assert lawyer['cut'] and len(lawyer['comment']) > 600 and WANT['lawyer'].startswith(lawyer['comment'][:600])
         assert people[2]['comment'].endswith('китайские юани') and not people[3]['comment']
+    elif name[0] == '5':
+        assert (v['number'], v['date'], len(people)) == ('SZ/2026-15', '16.12.2026', 4) and 'notes' not in v
     else:
         assert v['notes'] == WANT['refusal'] and len(people) == 3
 
 
-def test_last_decision_counts():
-    row = lambda who, what, when: ['Юрист', '', who, what, when, 'причина']
-    data = io.BytesIO()
-    wb = openpyxl.Workbook()
-    for x in [['Лист согласования'], ['Договор №5 от 01.02.2026 ООО Проба'], ['Должность', 'Подразделение', 'ФИО', 'Результат', 'Дата', 'Комментарий'],
-              row('Иванов', 'Не согласовано', '02.02.2026 9:05'), row('Петров', 'Согласовано', '02.02.2026 10:00'), row('Иванов', 'Согласовано', '02.02.2026 10:05')]:
+def rows_sheet(*people, partner='ООО Проба'):
+    data, wb = io.BytesIO(), openpyxl.Workbook()
+    for x in [['Лист согласования'], [f'Договор №5 от 01.02.2026 {partner}'], ['Должность', 'Подразделение', 'ФИО', 'Результат', 'Дата', 'Комментарий'], *people]:
         wb.active.append(x)
     wb.save(data)
     text, _ = reader.read('l.xlsx', data.getvalue())
-    found, people = dogovor.sheet('l.xlsx', data.getvalue(), text)
+    return dogovor.sheet('l.xlsx', data.getvalue(), text, WANT['company'])
+
+
+@pytest.mark.parametrize('people,founding,sent,status', [
+    ([('Менеджер по комплаенс', 'АУП', 'Согласовано'), ('Юрисконсульт', 'Отдел', 'Согласовано с замечаниями')], 'да', '+', 'согласован'),
+    ([('Комплаенс-менеджер', 'Юридический отдел', 'Согласовано'), ('Юрист', 'Отдел', 'На согласовании')], 'да', '', 'на согласовании'),
+    ([('Менеджер по комплаенс', 'АУП', 'Не согласовано'), ('Начальник отдела', 'Юридический отдел', 'Согласовано')], '', '+', 'не согласован'),
+    ([('Юрисконсульт', 'Отдел', 'Согласовано'), ('Начальник отдела', 'Юридический отдел', '')], '', '', 'на согласовании'),
+    ([('Главный бухгалтер', 'Бухгалтерия', 'Согласовано')], '', '', 'согласован')])
+def test_who_agreed_fills_the_row(people, founding, sent, status):
+    found, _ = rows_sheet(*[[post, dept, f'Тестов {i}', result, '02.02.2026 9:05' if result else '', ''] for i, (post, dept, result) in enumerate(people)])
+    assert (found['founding']['value'], found['sent']['value'], found['status']['value']) == (founding, sent, status)
+    assert all(found[k]['note'] for k in ('founding', 'sent')) and ('notes' in found) == (status == 'не согласован')
+
+
+CN, EN = '深圳示例供应链有限公司', 'Shenzhen Demo Example Supply Chain Co., Ltd'
+
+
+@pytest.mark.parametrize('text,want', [
+    (f'{CN} ({EN}), далее Экспедитор, и ООО «Наша Логистика Тест», далее Клиент', EN),
+    (f'CONTRACT No. 5\n{CN}\n{EN.upper()}\nand\nOur Logistics Test LLC\nBank: Demo Example Bank Co., Ltd', EN.upper()),
+    (f'{CN}\nРеквизиты\nNasha-Logistika-Test Ltd\nПолучатель: Shenzhen Example\nImport and Export (HK) Limited', 'Shenzhen Example Import and Export (HK) Limited'),
+    (f'Our Logistics Test LLC, the Client, and Shenzhen Example Co., Ltd ({CN}), the Forwarder', 'Shenzhen Example Co., Ltd'), (f'{CN}, Forwarder', CN)])
+def test_latin_name_instead_of_chinese(text, want):
+    answer = {'kind': 'договор', 'partner': CN, 'number': '5', 'date': '', 'title': 'Договор', 'term': ''}
+    f = dogovor.checked(answer, text, WANT['company'])['partner']
+    assert f['value'] == want and f['status'] == 'check' and f['note']
+    assert dogovor.tidy('partner', f'{CN} ({EN})') == dogovor.tidy('partner', f'{EN}（{CN}）') == EN
+    person = ['Юрисконсульт', 'Отдел', 'Тестов', 'Согласовано', '02.02.2026 9:05', f'Уточнить реквизиты {EN}, оплата в Demo Example Bank Ltd']
+    f = rows_sheet(person, partner=CN)[0]['partner']
+    assert f['value'] == EN and f['status'] == 'check' and rows_sheet(person[:5], partner=CN)[0]['partner']['value'] == CN
+
+
+def test_long_latin_text_is_fast():
+    start = time.time()
+    for text in ('THE FORWARDER SHALL ARRANGE CARRIAGE OF THE GOODS ' * 1000, 'Ab.Cd.Ef.' * 5000, 'A  ' * 20000):
+        dogovor.latin(text, WANT['company'], CN)
+    assert time.time() - start < 10
+
+
+def test_last_decision_counts():
+    row = lambda who, what, when: ['Юрист', '', who, what, when, 'причина']
+    found, people = rows_sheet(row('Иванов', 'Не согласовано', '02.02.2026 9:05'), row('Петров', 'Согласовано', '02.02.2026 10:00'), row('Иванов', 'Согласовано', '02.02.2026 10:05'))
     assert found['status']['value'] == 'согласован' and found['status']['status'] == 'check' and 'notes' not in found and len(people) == 3
 
 
@@ -105,7 +147,7 @@ def test_right_contract_answer_is_confirmed(name):
     f = dogovor.checked({**w, 'kind': 'договор'}, text, WANT['company'])
     assert {k: x['value'] for k, x in f.items()} == w
     # на что программа просит взглянуть: в договоре в две колонки название перемешано с английским, в скане нет номера
-    assert {k for k, x in f.items() if x['status'] != 'ok'} == {'1': set(), '2': {'title'}, '4': {'number'}}[name[0]], f
+    assert {k for k, x in f.items() if x['status'] != 'ok'} == {'1': set(), '2': {'title'}, '4': {'number'}, '5': {'title'}}[name[0]], f
 
 
 @pytest.mark.parametrize('name,answer,want,unsure', [  # так отвечали модели
@@ -163,7 +205,7 @@ def test_whole_path(server, monkeypatch, tmp_path):  # noqa: F811
     one, two = state()['items']  # договор и его лист согласования сошлись в одну строку
     assert one['files'] == ['1-dogovor.docx', '1-list-soglasovaniya.pdf'] and one['row'] == 0 and two['row'] == 6
     v = {k: x['value'] for k, x in one['found'].items()}
-    assert v == {**WANT['contracts']['1-dogovor.docx'], 'added': '+', 'in_do': '+', 'status': 'согласован', 'sheet': '+'}
+    assert v == {**WANT['contracts']['1-dogovor.docx'], 'added': '+', 'in_do': '+', 'status': 'согласован', 'sheet': '+', 'founding': 'да', 'sent': '+'}
     write = lambda x, values, **kw: call('POST', '/api/list/write', {'id': x['id'], 'row': x['row'], 'values': values, 'seen': state()['rows'].get(str(x['row'])),
                                                                     'force': False, **kw})
     status, body = write(two, {}, seen={'no': '4'})
@@ -195,3 +237,24 @@ def test_whole_path(server, monkeypatch, tmp_path):  # noqa: F811
     assert not app.contracts.raw  # что не записано, забывается
     again = main.App().contracts
     assert again.path == str(path) and again.folder == str(tmp_path / 'Другая')  # пути запоминаются
+
+
+def test_old_row_is_completed(server, monkeypatch, tmp_path):  # noqa: F811
+    """Строку добавили прежней версией: название иероглифами, статус «с замечаниями», два столбца пустые. Те же документы ещё раз её исправляют."""
+    app, call = server
+    path, w = tmp_path / LIST, WANT['contracts']['5-dogovor-ru-cn.pdf']
+    path.write_bytes(spisok.edit(raw(LIST), 0, {**w, 'partner': CN, 'status': 'согласован с замечаниями', 'added': '+', 'in_do': '+', 'sheet': '+'})[0])
+    monkeypatch.setattr(app.engine, 'ask', lambda *a: {**w, 'partner': CN, 'kind': 'договор'})
+    app.set_company(WANT['company'])
+    app.contracts.set_path(str(path))
+    for n in ('5-list-soglasovaniya.pdf', '5-dogovor-ru-cn.pdf'):
+        assert call('POST', '/api/list/add', raw(n), {'X-Name': urllib.parse.quote(n)})[0] == 200
+    while app.contracts.now:
+        time.sleep(0.05)
+    [x] = app.contracts.items
+    plan = {k: (value, mark) for k, _, value, mark, _ in app.contracts.plan(x, x['row'], {})}
+    assert x['row'] == 8 and plan == {**{k: (v, 'kept') for k, v in w.items()}, 'partner': (EN, 'check'), 'founding': ('да', 'ok'), 'sent': ('+', 'ok'),
+                                      'status': ('согласован', 'ok'), 'added': ('+', 'kept'), 'in_do': ('+', 'kept'), 'sheet': ('+', 'kept'), 'notes': ('', 'missing')}
+    app.contracts.write(x['id'], 8, {k: v for k, (v, _) in plan.items()}, app.contracts.table.rows[8], False)
+    row = app.contracts.table.rows[8]
+    assert (row['partner'], row['status'], row['founding'], row['sent'], row['notes']) == (EN, 'согласован', 'да', '+', '') and len(app.contracts.table.rows) == 6

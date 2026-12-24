@@ -47,7 +47,7 @@ try:
             print(f'{n}: {time.time() - t:.0f} с')
             t = time.time()
         page.set_input_files('#file', [os.path.join(src, n) for n in want['sheets']])
-        page.wait_for_function('S.list.items.length >= 4', timeout=60_000)
+        page.wait_for_function('names => names.every(n => S.list.items.some(x => x.files.includes(n)))', arg=list(want['sheets']), timeout=60_000)
         state = page.evaluate('S')
         for i, x in enumerate(state['list']['items']):
             for n in x['files']:

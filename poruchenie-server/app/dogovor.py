@@ -11,12 +11,15 @@ import check
 from spisok import number_key, similar, words
 
 # Какой статус ставить по листу согласования. Правило можно поменять здесь.
-STATUS = {'yes': 'согласован', 'remarks': 'согласован с замечаниями', 'wait': 'на согласовании', 'no': 'не согласован'}
+STATUS = {'yes': 'согласован', 'remarks': 'согласован', 'wait': 'на согласовании', 'no': 'не согласован'}
+# Чьё согласование заполняет столбец: комплаенс не согласует без учредительных документов, а юрист согласует, когда итоги у него. {код: (кто, как узнать, что записать)}
+RULES = {'founding': ('комплаенс', r'компла[ей]+нс|compliance', 'да'), 'sent': ('юрист', r'юрис|юридич', '+')}
 
 HEADS = {'должность': 'post', 'подразделение': 'dept', 'фио': 'name', 'результат': 'result', 'дата': 'date', 'комментарий': 'comment'}
 AI_FIELDS = {
     'kind': '«договор», если это договор, контракт или соглашение; «другое», если это заявка, счёт, приложение, доверенность или иной документ',
-    'partner': 'контрагент: вторая сторона договора, не наша компания; короткое название с формой собственности, как в договоре, например ООО «Название»',
+    'partner': 'контрагент: вторая сторона договора, не наша компания; короткое название с формой собственности, как в договоре, например ООО «Название». '
+               'Если название есть и иероглифами, и латиницей, пиши латиницей',
     'number': 'номер договора, только сам номер без знака №; если номера нет, пусто',
     'date': 'дата договора, ДД.ММ.ГГГГ; если даты нет, пусто',
     'title': 'название договора без номера и даты, например «договор транспортной экспедиции»',
@@ -70,9 +73,40 @@ FORMS = (('публичное акционерное общество', 'ПАО'
          ('общество с ограниченной ответственностью', 'ООО'), ('товарищество с ограниченной ответственностью', 'ТОО'), ('индивидуальный предприниматель', 'ИП'))
 
 
+HAN = re.compile('[\u2e80-\u2fdf\u3400-\u9fff\uf900-\ufaff]')
+# название компании латиницей: слова с большой буквы до формы собственности; между ними бывает кусок соседней колонки
+LATIN = re.compile(r"(?<![A-Za-z])[A-Z][\w&'’.-]{0,30}(?: {1,60}(?:[A-Z&(][\w&'’.()-]{0,30}|of|and)){0,12}?,? {0,60}"
+                   r"(?i:(?:Co|Corp|Pte|Pty)\.? ?,? {0,60}(?:Ltd|Limited)|Ltd|Limited|LLC|LLP|Inc|Corporation|Corp|Company(?! [A-Z(])|GmbH|JSC|PLC)(?![A-Za-z])\.?", re.A)
+ROLE = re.compile(r'^(?:(?:the|and|between|party [ab]|client|customer|forwarder|carrier|contractor|buyer|seller|supplier|agent|contract|agreement|no\.?|name|company name)\b[.:]? )+', re.I)
+TRANSLIT = str.maketrans({**dict(zip('абвгдеёзийклмнопрстуфыэ', 'abvgdeeziyklmnoprstufye')), 'ж': 'zh', 'х': 'kh', 'ц': 'ts', 'ч': 'ch', 'ш': 'sh', 'щ': 'shch', 'ъ': '', 'ь': '', 'ю': 'yu', 'я': 'ya'})
+
+
+def latin(text, company, near=''):
+    """Название контрагента латиницей из текста: ближайшее к его названию иероглифами, но не банк и не наша компания."""
+    ours = [x for c in company.split(';') if words(c) for x in (c, c.lower().translate(TRANSLIT))]
+    text = re.sub(r'[ \t\u3000]+', ' ', text)
+    spots = [m.start() for m in re.finditer(re.escape(''.join(HAN.findall(near))[:4]), text)] if near else []
+    flat, found = text.replace('\n', ' '), {}
+    # название бывает разорвано на две строки, а в договоре в две колонки между ними стоит ещё и текст на другом языке
+    for part in (text, flat, re.sub(r'[^\x00-\x7f](?:[^A-Za-z]*[^\x00-\x7f])?', lambda m: ' ' * len(m[0]), flat)):
+        for m in LATIN.finditer(part):
+            name = ROLE.sub('', ' '.join(m[0].split())).strip(' ,')
+            if words(name) and not re.search(r'\bbank\b', name, re.I) and not any(similar(name, c) or ''.join(words(name)) == ''.join(words(c)) for c in ours):
+                found[name] = min(found.get(name, (len(text), 0)), (min((abs(m.start() - x) for x in spots), default=0), m.start()))
+    whole = [x for x in found if not any(y != x and y.endswith(x) for y in found)]
+    return min(whole, key=found.get, default='')
+
+
+def better(new, old):
+    """Название латиницей или кириллицей лучше, чем иероглифами."""
+    return bool(new and HAN.search(old) and not HAN.search(new))
+
+
 def tidy(key, value):
     """Приводит ответ к виду, принятому в списке: «ООО» вместо полной формы, «с автопролонгацией на год»."""
     if key == 'partner':
+        if HAN.search(value) and len(words(rest := re.sub(rf'[(（]?[{HAN.pattern[1:-1]}（）()]+[)）]?', ' ', value))) > 1:  # одно название двумя способами
+            value = ' '.join(rest.split()).strip(' ,;/')
         for long, short in FORMS:
             value = re.sub(long.replace(' ', r'\s+'), short, value, flags=re.I)
         value = re.sub(r'\s*\((кнр|китай|рф|россия|казахстан|республика казахстан)\)\s*$', '', value, flags=re.I)
@@ -92,6 +126,9 @@ def _found(value, status='ok', note='', line=''):
     return {'value': value, 'status': status if value else 'missing', 'note': note, 'line': ' '.join(line.split())[:300]}
 
 
+ONLY_HAN = 'название нашлось только иероглифами, впишите его латиницей'
+
+
 def contract(engine, model, name, text, company, progress, cancelled):
     """Поля строки списка из договора и подсказка, если это не договор."""
     system = PROMPT.format(company=f' компании {company}' if company else '', fields='\n'.join(f'- {k}: {h}' for k, h in AI_FIELDS.items()))
@@ -104,13 +141,16 @@ def checked(answer, text, company):
     """Каждое значение ИИ ищется в тексте договора; чего там нет, помечается."""
     docs, out = [('', text)], {}
     for key in ('partner', 'title'):
-        value = tidy(key, check.normal(key, answer[key]))
+        value, note = tidy(key, check.normal(key, answer[key])), ''
+        if key == 'partner' and HAN.search(value):
+            name = latin(text, company, value)
+            value, note = (name, f'ИИ прочитал «{value}», название латиницей найдено в договоре, сверьте') if name else (value, ONLY_HAN)
         place = value and check.locate(key, value, docs)
         if key == 'partner' and value and not (place and place[2]):  # «ООО» в договоре часто написано полностью, поэтому ищется само название
             lines = text.split('\n')
             near = [f'{a} {b}' for a, b in zip(lines, lines[1:] + [''])]
             place = next((('', x, True) for x in lines + near if words(value) and all(w in check.squash(x) for w in words(value))), place)
-        out[key] = _found(value, 'ok' if place and place[2] else 'check', '' if place else 'в договоре такого нет, сверьте', place[1] if place else '')
+        out[key] = _found(value, 'ok' if place and place[2] and not note else 'check', note or ('' if place else 'в договоре такого нет, сверьте'), place[1] if place else '')
     if company and out['partner']['value'] and any(similar(out['partner']['value'], c) for c in company.split(';')):
         out['partner'].update(status='check', note='похоже на нашу компанию, а нужен контрагент')
     value = re.sub(r'^\s*(№|N[o.]?)\s*', '', answer['number'].strip())
@@ -221,7 +261,7 @@ def verdict(result):
     return 'yes' if re.search(r'согласован|утвержд|подписан', r) and not re.search(r'на\s+согласовании', r) else 'wait'
 
 
-def sheet(name, data, text):
+def sheet(name, data, text, company=''):
     """Лист согласования: что из него следует для строки списка и кто как согласовал."""
     people = _people(name, data)
     note = ''
@@ -244,16 +284,25 @@ def sheet(name, data, text):
     m = re.search(r'№\s*(?P<n>.+?)\s+от\s+(?P<d>\d{1,2}\.\d{1,2}\.\d{4})(?:\s*г\.?)?', head) or re.search(r'№\s*(?P<n>[^\s"»]+)(?P<d>)', head)
     title = re.sub(r'^\s*(внутренний|входящий|исходящий)?\s*документ\s*', '', head[:m.start()] if m else head, flags=re.I).strip(' "«»')
     partner = head[m.end():].strip(' "»,') if m else ''
-    cut = bool(re.search(r'(\.\.\.|…)$', partner))
+    cut = 'в листе название обрезано, допишите' if re.search(r'(\.\.\.|…)$', partner) else ''
     partner = re.sub(r'\s*(\.\.\.|…)$', '', partner)
+    if HAN.search(partner):
+        name = latin('\n'.join(p['comment'] for p in people), company)
+        partner, cut = (name, f'в карточке 1С «{partner}», название латиницей взято из комментария, сверьте') if name else (partner, ONLY_HAN)
     refusals = [p['comment'] for _, p in last.values() if verdict(p['result']) == 'no' and p['comment']]
-    out = {
-        'partner': _found(partner, 'check' if cut else 'ok', 'в листе название обрезано, допишите' if cut else '', head),
+    out = {}
+    for k, (who, rx, value) in RULES.items():
+        theirs = [verdict(p['result']) for _, p in last.values() if re.search(rx, p['post'], re.I)
+                  or re.search(rx, p['dept'], re.I) and not any(re.search(r, p['post'], re.I) for _, r, _ in RULES.values())]
+        yes = theirs and all(v in ('yes', 'remarks') for v in theirs)
+        out[k] = _found(value if yes else '', 'ok', f'{who} согласовал' if yes else f'{who} ещё не согласовал' if theirs else f'в листе не видно, согласовал ли {who}')
+    out |= {
+        'partner': _found(partner, 'check' if cut else 'ok', cut, head),
         'number': _found(m['n'] if m else '', 'ok', '', head),
         'date': _found(m['d'] if m else '', 'ok', '', head),
         'title': _found(title, 'check', 'название взято из карточки 1С, уточните', head),
         'added': _found('+', 'ok', 'лист согласования выгружен из 1С ДО, значит договор там есть'),
-        'in_do': _found('+' if partner else '', 'check', 'контрагент назван в карточке договора в 1С ДО, подтвердите'),
+        'in_do': _found('+' if partner else '', 'ok', 'контрагент назван в карточке договора в 1С ДО'),
         'status': _found(STATUS[status] if status else '', 'check' if note else 'ok', note or '; '.join(dict.fromkeys(p['result'].lower() for _, p in last.values()))),
     }
     if status == 'no':

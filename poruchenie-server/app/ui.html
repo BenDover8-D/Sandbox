@@ -145,7 +145,7 @@ $('xlsx').onclick=async()=>{const r=await post('/api/excel',{values:values(),con
 let tab=1;const go=n=>{tab=n;for(const i of[1,2,3]){show('p'+i,i===n);$('t'+i).setAttribute('aria-selected',i===n)}};$('t1').onclick=()=>go(1);$('t2').onclick=()=>go(2);$('t3').onclick=()=>go(3);
 
 // Список договоров
-const MARKS={founding:['','да','нет'],in_do:['','+'],added:['','+'],sent:['','+'],sheet:['','+']},E={};let drawn='';
+const HAN=/[\u2e80-\u2fdf\u3400-\u9fff\uf900-\ufaff]/,MARKS={founding:['','да','нет'],in_do:['','+'],added:['','+'],sent:['','+'],sheet:['','+']},E={};let drawn='';
 const ask=async(u,b,err)=>{const r=await post(u,b);const t=r.ok?'':(await r.json()).error;$(err).textContent=t;show(err,t);await tick();return r.ok};
 function drawList(){const l=S.list,j=l.now||reading&&{name:reading,stage:'открываю файл, скан читается дольше',part:0};
 $('lInfo').textContent=!l.path?'Укажите файл «Список договоров», чтобы программа знала, куда добавлять строки.':l.titles?`${l.path}. Договоров в списке: ${Object.keys(l.rows).length}.`:l.problem||'Открываю '+l.path;
@@ -162,9 +162,9 @@ to.value=row;to.onchange=()=>{e.row=+to.value;e.v={};again().querySelector('sele
 box.append(el('div',{className:'f'},el('label',{htmlFor:to.id,textContent:'Куда записать'}),to));
 const tips=[x.hint,x.match].filter(Boolean);if(tips.length)box.append(el('div',{className:'notes'},...tips.map(t=>el('div',{textContent:t}))));
 const fields={};for(const k of Object.keys(l.titles)){if(k==='no')continue;const f=x.found[k]||{value:'',status:'missing',note:'',line:''},was=old?old[k]:'';
-let v=was&&!(k==='status'&&f.value)?was:f.value,cls=f.status,note=f.note;
+let v=was&&!(f.value&&(k==='status'||k==='partner'&&HAN.test(was)&&!HAN.test(f.value)))?was:f.value,cls=f.status,note=f.note;
 if(was){if(!f.value||f.value===was){cls='kept';note=''}else note=v===was?`в списке уже записано другое, в документе: «${f.value}»`:`сейчас в списке: «${was}». `+note}
-else if(!f.value&&!note){if(k==='notes'){cls='';note='заполняется, если договор не согласован'}else if(k==='status')note='загрузите лист согласования или выберите сами';else note=MARKS[k]?'в документах этого нет, отметьте сами':'впишите сами'}
+else if(!f.value&&!note){if(k==='notes'){cls='';note='заполняется, если договор не согласован'}else if(k==='status')note='загрузите лист согласования или выберите сами';else note=MARKS[k]?'заполнится, когда загрузите лист согласования':'впишите сами'}
 if(k in e.v)v=e.v[k];const id='l'+x.id+k,opts=k==='status'?['',...l.statuses]:MARKS[k];
 const i=opts?el('select',{id},...[...new Set([...opts,v])].map(o=>el('option',{value:o,textContent:o||'не заполнено'}))):k==='notes'||k==='title'||k==='partner'?el('textarea',{id,rows:Math.min(8,1+Math.floor(v.length/75))}):el('input',{id,type:'text'});
 i.value=v;fields[k]=i;const T={ok:'есть в документе',check:'проверить',missing:'не заполнено',kept:'уже в списке','':''};
