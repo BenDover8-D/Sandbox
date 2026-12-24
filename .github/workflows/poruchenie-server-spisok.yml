@@ -1,0 +1,29 @@
+name: Список договоров, показ на вымышленных документах
+on:
+  push:
+    paths: ['.github/workflows/poruchenie-server-spisok.yml', 'poruchenie-server/tools/pokaz_spisok.py', 'poruchenie-server/app/dogovor.py']
+permissions:
+  contents: write
+jobs:
+  pokaz:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix: {model: [0, 1]}
+    steps:
+      - uses: actions/checkout@v5
+      - run: |
+          (sudo apt-get update -q && sudo apt-get install -yq tesseract-ocr tesseract-ocr-rus fonts-liberation) >/dev/null &
+          (python3 -m venv ~/v && ~/v/bin/pip install -q -r poruchenie-server/requirements.txt playwright) &
+          curl -sL https://github.com/ggml-org/llama.cpp/releases/download/b13685/llama-b13685-bin-ubuntu-x64.tar.gz | tar xz -C ~ &
+          wait
+      - run: |
+          export LLAMA_SERVER=$(find ~ -name llama-server -type f | head -1) CHANNEL=chrome OUT=poruchenie-server/pokaz/spisok-${{ matrix.model }}
+          ~/v/bin/python poruchenie-server/tools/pokaz_spisok.py $OUT ${{ matrix.model }} 2>&1 | tee /tmp/itog.txt
+          test ${PIPESTATUS[0]} = 0 || { tail -40 ~/.local/share/Poruchenie/ii.log; exit 1; }
+          cp /tmp/itog.txt $OUT/itog.txt
+      - run: |
+          git config user.name 'github-actions[bot]'; git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add poruchenie-server/pokaz; git commit -qm "Save the contract list demo on fictional documents (${{ matrix.model }})"
+          for i in 1 2 3 4 5 6; do git pull -q --rebase origin ${{ github.ref_name }} && git push -q origin HEAD:${{ github.ref_name }} && exit 0; sleep $((RANDOM % 8 + 2)); done; exit 1

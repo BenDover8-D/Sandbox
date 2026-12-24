@@ -1,7 +1,7 @@
 name: Программа на сервер, сборка и проверка
 on:
   push:
-    paths: ['poruchenie-server/**', '.github/workflows/poruchenie-server-sborka.yml', '!poruchenie-server/README.md', '!poruchenie-server/vypusk.txt', '!poruchenie-server/pokaz/**', '!poruchenie-server/tools/make_primer_*', '!poruchenie-server/tools/pokaz.py', '!poruchenie-server/installer/*mac*']
+    paths: ['poruchenie-server/**', '.github/workflows/poruchenie-server-sborka.yml', '!poruchenie-server/README.md', '!poruchenie-server/vypusk.txt', '!poruchenie-server/pokaz/**', '!poruchenie-server/tools/make_primer_*', '!poruchenie-server/tools/pokaz*.py', '!poruchenie-server/installer/*mac*']
 permissions:
   contents: read
 jobs:
