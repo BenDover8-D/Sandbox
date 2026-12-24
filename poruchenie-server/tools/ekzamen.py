@@ -1,5 +1,5 @@
 """Экзамен ИИ на вымышленных комплектах: сколько полей поручения верны, сколько пусты, сколько выдуманы и сколько ошибок программа не пометила.
-Запуск: ekzamen.py МОДЕЛЬ КОМПЛЕКТ [КОМПЛЕКТ …], например ekzamen.py 4b n1 k1 b. Запись n1+n2+k1 это документы трёх комплектов вперемешку: программа сама раскладывает их по перевозкам. Строки с «##» это ответы целиком: по ним счёт повторяется без ИИ командой ekzamen.py --log ФАЙЛ."""
+Запуск: ekzamen.py МОДЕЛЬ КОМПЛЕКТ [КОМПЛЕКТ …], например ekzamen.py 4b n1 k1 b. Запись n1+n2+k1 это документы трёх комплектов вперемешку: программа сама раскладывает их по перевозкам. Вместо модели можно дать адрес сервера с ИИ, программа подключится к нему так же, как во вкладке «Настройки». Строки с «##» это ответы целиком: по ним счёт повторяется без ИИ командой ekzamen.py --log ФАЙЛ."""
 import json
 import os
 import random
@@ -14,6 +14,7 @@ import check  # noqa: E402
 import llm  # noqa: E402
 import pachka  # noqa: E402
 import reader  # noqa: E402
+import remote  # noqa: E402
 import um  # noqa: E402
 from fields import DATES, DIGITS, FIELDS, NUMBERS  # noqa: E402
 from proverka import mark  # noqa: E402
@@ -102,12 +103,20 @@ def main():
     if sys.argv[1] == '--log':
         lines = [json.loads(x.split('##', 1)[1]) for p in sys.argv[2:] for x in open(p, encoding='utf-8') if '##{' in x]
         return report([(x['model'], x['set'], x['fields']) for x in lines], quiet='kz')
-    model = next((m for m in llm.MODELS if m['id'] == sys.argv[1]), None) or other(sys.argv[1])
-    model['path'] = os.path.join(llm.models_dir(), model['file'])
-    if not os.path.exists(model['path']):
-        llm.Download()._fetch(model)
-    llm.Engine.threads = lambda self: os.cpu_count()  # здесь машина не общая
-    engine, results = llm.Engine(), []
+    if far := sys.argv[1].startswith('http'):
+        server = remote.Remote()
+        server.check(sys.argv[1], '')
+        print('связь:', {k: v for k, v in server.trial.items() if k != 'key'}, flush=True)
+        server.turn_on()
+        engine, model = llm.Engine(server), {**server.card(), 'id': server.now['model'], 'strict': True}
+    else:
+        model = next((m for m in llm.MODELS if m['id'] == sys.argv[1]), None) or other(sys.argv[1])
+        model['path'] = os.path.join(llm.models_dir(), model['file'])
+        if not os.path.exists(model['path']):
+            llm.Download()._fetch(model)
+        llm.Engine.threads = lambda self: os.cpu_count()  # здесь машина не общая
+        engine = llm.Engine()
+    results = []
     for how, name, docs, want in (t for x in sys.argv[2:] for t in tasks(x)):
         CACHE[name] = (want, None)
         t, more = time.time(), {}
@@ -118,9 +127,10 @@ def main():
             continue
         seconds = round(time.time() - t)
         text = ''.join(t for _, t in docs)
-        c, answer = engine._http('POST', '/tokenize', {'content': text})
-        print(f'{name}: знаков {len(text)}, из них цифр {sum(x.isdigit() for x in text)}, токенов {len(json.loads(answer.read())["tokens"])}', flush=True)
-        c.close()
+        if not far:
+            c, answer = engine._http('POST', '/tokenize', {'content': text})
+            print(f'{name}: знаков {len(text)}, из них цифр {sum(x.isdigit() for x in text)}, токенов {len(json.loads(answer.read())["tokens"])}', flush=True)
+            c.close()
         print('##' + json.dumps({'model': model['id'] + how, 'set': name, 'seconds': seconds, 'fields': r['fields'], 'remarks': r['remarks'], **more}, ensure_ascii=False), flush=True)
         print(f'{model["id"]}{how} {name}: {seconds} с', flush=True)
         results.append((model['id'] + how, name, r['fields']))

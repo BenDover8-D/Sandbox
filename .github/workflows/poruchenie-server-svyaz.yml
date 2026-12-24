@@ -1,0 +1,55 @@
+name: Подключение к настоящим серверам с ИИ
+# Программа подключается по адресу к настоящим Ollama, vLLM и llama.cpp, в том числе с Qwen 4, и заполняет вымышленные поручения.
+on:
+  push:
+    paths: ['.github/workflows/poruchenie-server-svyaz.yml']
+permissions:
+  contents: read
+jobs:
+  svyaz:
+    name: ${{ matrix.s }} ${{ matrix.m }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {s: ollama, m: 'qwen3.5:4b', k: z1 z4}
+          - {s: vllm, m: Qwen/Qwen3-1.7B, k: z1}
+          - {s: llama, m: UD-IQ2_XXS, k: z1 z2 z3}
+          - {s: ollama, m: 'hf.co/unsloth/Qwen4-35B-A3B-GGUF:UD-IQ1_S', k: z1}
+    env: {GH_TOKEN: '${{ github.token }}', PYTHONUNBUFFERED: 1}
+    steps:
+      - uses: actions/checkout@v5
+      - run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL & 
+          (sudo apt-get update -q && sudo apt-get install -yq tesseract-ocr tesseract-ocr-rus) >/dev/null &
+          (python3 -m venv ~/v && ~/v/bin/pip install -q -r poruchenie-server/requirements.txt) &
+          wait; df -h / /mnt; free -g; lscpu | grep -i "model name"; lscpu | grep -o "avx512f" | head -1
+      - if: matrix.s == 'ollama'
+        run: |
+          curl -fsSL https://ollama.com/install.sh | sh; ollama --version
+          sleep 3; time ollama pull "${{ matrix.m }}" 2>&1 | tail -2; ollama show "${{ matrix.m }}" | head -40
+      - if: matrix.s == 'vllm'
+        run: |
+          docker run -d --name vllm --shm-size 4g -p 8000:8000 -e VLLM_CPU_KVCACHE_SPACE=4 vllm/vllm-openai-cpu:latest-x86_64 --model "${{ matrix.m }}" --max-model-len 32768 --reasoning-parser qwen3
+          for i in $(seq 200); do curl -sf http://127.0.0.1:8000/v1/models && break; sleep 5; done; docker logs vllm 2>&1 | tail -5
+      - if: matrix.s == 'llama'
+        run: |
+          get() { mkdir -p ~/$1; curl -sL "https://github.com/ggml-org/llama.cpp/releases/download/$1/llama-$1-bin-ubuntu-x64.tar.gz" | tar xz -C ~/$1; }
+          curl -s "https://huggingface.co/api/models/unsloth/Qwen4-35B-A3B-GGUF/tree/main" | python3 -c "import sys,json;[print(f['path'],f['size'],f.get('lfs',{}).get('oid')) for f in json.load(sys.stdin)]" | tee /tmp/l
+          f=$(awk '/${{ matrix.m }}/ && /gguf/ {print $1}' /tmp/l | head -1)
+          time curl -sL -o ~/m.gguf "https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/resolve/main/$f"; ls -la ~/m.gguf
+          last=$(gh api repos/ggml-org/llama.cpp/releases/latest --jq .tag_name)
+          for b in b13685 $last; do
+            get $b; s=$(find ~/$b -name llama-server -type f | head -1); $s --help 2>&1 | grep -iE -A2 "^ *--?(reasoning|lazy|load-mode)" | head -30
+            nohup $s -m ~/m.gguf -c 40960 -np 1 -t 4 --host 127.0.0.1 --port 8080 > ~/s.log 2>&1 &
+            for i in $(seq 200); do curl -sf http://127.0.0.1:8080/health && break 2; kill -0 $! || break; sleep 3; done
+            echo "$b не запустился"; tail -15 ~/s.log
+          done
+          grep -iE "arch|per_layer|buffer size|model size|template" ~/s.log | head -30; free -g
+      - run: |
+          ~/v/bin/python poruchenie-server/tools/ekzamen.py http://127.0.0.1 ${{ matrix.k }}
+      - if: always()
+        run: |
+          free -g; tail -30 ~/s.log 2>/dev/null; docker logs vllm 2>&1 | tail -30; sudo journalctl -u ollama --no-pager 2>/dev/null | grep -vi "\[GIN\]" | tail -40 | cut -c1-300
