@@ -1,0 +1,37 @@
+name: Telegram-бот, показ на вымышленных документах
+on:
+  push:
+    paths: ['.github/workflows/poruchenie-server-bot.yml', 'poruchenie-server/tools/pokaz_bot.py', 'poruchenie-server/app/bot.py']
+permissions:
+  contents: write
+jobs:
+  pokaz:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix: {model: [0, 1]}
+    steps:
+      - uses: actions/checkout@v5
+      - run: |
+          (sudo apt-get update -q && sudo apt-get install -yq tesseract-ocr tesseract-ocr-rus fonts-liberation strace) >/dev/null &
+          (python3 -m venv ~/v && ~/v/bin/pip install -q -r poruchenie-server/requirements.txt playwright) &
+          curl -sL https://github.com/ggml-org/llama.cpp/releases/download/b13685/llama-b13685-bin-ubuntu-x64.tar.gz | tar xz -C ~ &
+          (cd poruchenie-server/app; D=~/.local/share/Poruchenie/models; mkdir -p $D; jq -r '.[${{ matrix.model }}]|"\(.url)\n\(.file)"' models.json | { read u; read f; curl -sL --retry 5 -o $D/$f "$u"; }) &
+          wait; ls -l ~/.local/share/Poruchenie/models
+      - name: Работа без интернета, все обращения к сети записываются
+        run: |
+          export LLAMA_SERVER=$(find ~ -name llama-server -type f | head -1) OUT=poruchenie-server/pokaz/bot-${{ matrix.model }}
+          cat > /tmp/zapusk.sh <<E
+          export HOME=$HOME LLAMA_SERVER=$LLAMA_SERVER CHANNEL=chrome PYTHONUNBUFFERED=1 WRAP='strace -f -qq -e trace=connect,sendto,sendmsg,sendmmsg -o /tmp/set.txt'
+          curl -sm 5 https://github.com >/dev/null && echo 'ИНТЕРНЕТ ЕСТЬ' || echo 'интернет отключён'
+          $HOME/v/bin/python poruchenie-server/tools/pokaz_bot.py $OUT ${{ matrix.model }}
+          E
+          sudo unshare -n bash -c "ip link set lo up; sudo -u $USER bash /tmp/zapusk.sh" 2>&1 | tee /tmp/itog.txt
+          test ${PIPESTATUS[0]} = 0 || { tail -40 ~/.local/share/Poruchenie/ii.log; tail -5 /tmp/set.txt; exit 1; }
+          echo "адреса, к которым обращались программа, ИИ и распознавание: $(grep -oE 'inet_addr\("[^"]+"\)|inet_pton\(AF_INET6, "[^"]+"' /tmp/set.txt | grep -oE '"[^"]+"' | sort | uniq -c | tr '\n' ' ')" | tee -a /tmp/itog.txt
+          cp /tmp/itog.txt $OUT/itog.txt
+      - run: |
+          git config user.name 'github-actions[bot]'; git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add poruchenie-server/pokaz; git commit -qm "Save the Telegram bot demo on fictional documents (${{ matrix.model }})"
+          for i in 1 2 3 4 5 6; do git pull -q --rebase origin ${{ github.ref_name }} && git push -q origin HEAD:${{ github.ref_name }} && exit 0; sleep $((RANDOM % 8 + 2)); done; exit 1

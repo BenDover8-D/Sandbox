@@ -28,6 +28,10 @@ class ReadError(Exception):
     """Текст ошибки показывается сотруднику."""
 
 
+def file_name(name):
+    return ''.join(ch for ch in os.path.basename(name.replace('\\', '/')) if ch not in '<>"\r\n')[:150] or 'файл'
+
+
 def _tesseract():
     """(программа, её окружение): своя, если лежит рядом, иначе установленная в системе."""
     own = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'tesseract')

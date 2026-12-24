@@ -61,8 +61,8 @@ def test_text_from_document_never_becomes_formula():
     ('АО Контейнер-Пр', 'КП-77/26', '09.09.2026', 6), ('Контейнер-Проба', 'KП 77/26', '', 6), ('Склад Условный', 'б/н', '-', 0),
     ('АО «Контейнер-Проба»', 'КП-78/26', '09.09.2026', 0), ('ООО «Другая»', 'КП-77/26', '01.01.2026', 0)])
 def test_which_row(partner, number, date, row):
-    got, hint = spisok.match(spisok.Table(raw(LIST)), {'partner': partner, 'number': number, 'date': date})
-    assert got == row and (row or hint)
+    got, hint, near = spisok.match(spisok.Table(raw(LIST)), {'partner': partner, 'number': number, 'date': date})
+    assert got == row and (row or hint and f'№ {near - 2}' in hint)  # человеку называется номер из первого столбца
 
 
 @pytest.mark.parametrize('name', WANT['sheets'])

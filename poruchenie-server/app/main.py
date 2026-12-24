@@ -18,15 +18,16 @@ else:
     import fcntl
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import bot  # noqa: E402
 import check  # noqa: E402
-import dogovor  # noqa: E402
 import llm  # noqa: E402
 import output  # noqa: E402
 import reader  # noqa: E402
 import spisok  # noqa: E402
+import stroki  # noqa: E402
 from fields import FIELDS, LONG  # noqa: E402
 
-VERSION = '0.4'
+VERSION = '0.5'
 MAX_FILE, MAX_DOCS = 50 * 1024 * 1024, 20
 QUIT_SECONDS = 10 * 60  # страницу закрыли, программа завершается сама
 FORGET_SECONDS = 10 * 60  # поручение выдано, документы и ответ забываются
@@ -46,7 +47,8 @@ class App:
         self.company = str(saved.get('company', ''))
         self.cancel = False
         self.reset()
-        self.contracts = Contracts(self, str(saved.get('list', '')), str(saved.get('folder', '')))
+        self.contracts = stroki.Contracts(self, str(saved.get('list', '')), str(saved.get('folder', '')))
+        self.bot = bot.Bot(self)
 
     def reset(self):
         self.docs, self.job, self.result, self.error, self.issued = [], None, None, '', 0
@@ -68,10 +70,10 @@ class App:
                 'models': [{k: m[k] for k in ('id', 'title', 'about', 'size', 'url', 'file')} for m in llm.MODELS],
                 'download': {'active': d.active, 'done': d.done, 'total': d.total, 'error': d.error, 'stage': d.stage},
                 'fields': [{'key': k, 'section': s, 'name': n, 'long': k in LONG} for k, (s, n, _) in FIELDS.items()],
-                'list': self.contracts.state()}
+                'list': self.contracts.state(), 'bot': self.bot.state()}
 
     def add(self, name, data):
-        name = file_name(name)
+        name = reader.file_name(name)
         if len(self.docs) >= MAX_DOCS:
             raise reader.ReadError(f'уже {MAX_DOCS} файлов, больше не поместится.')
         text, scan = reader.read(name, data)
@@ -104,10 +106,7 @@ class App:
                 self.job.update(stage=stage, part=round(part, 3))
         try:
             answer = self.engine.extract(model, docs, self.company, progress, lambda: self.cancel)
-            fields, numbers = check.fields(answer, docs), check.containers(docs)
-            values = {k: f['value'] for k, f in fields.items()}
-            result = {'fields': fields, 'containers': numbers, 'seconds': round(time.time() - self.job['started']),
-                      'remarks': check.other_rates(values['rate'], docs) + check.remarks(values, numbers)}
+            result = {**check.order(answer, docs), 'seconds': round(time.time() - self.job['started'])}
             with self.lock:
                 self.result = result
         except llm.AIError as e:
@@ -116,143 +115,6 @@ class App:
             self.error = f'Внутренняя ошибка: {type(e).__name__}. Попробуйте ещё раз.'
         finally:
             self.job = None
-
-
-class Contracts:
-    """Вкладка «Список договоров». Каждый документ превращается в строку, которую человек проверяет до записи в файл.
-    Сам документ до этого только в памяти, а вместе со строкой сохраняется в папку договора."""
-
-    def __init__(self, app, path, chosen):
-        self.app, self.path, self.chosen, self.table, self.problem = app, path, chosen, None, ''
-        self.jobs, self.now, self.failed, self.items, self.last, self.count = [], None, [], [], None, 0
-        self.raw = {}  # {номер строки на странице: [(имя, содержимое файла)]}
-        self.cancel = False
-        if path:
-            threading.Thread(target=self.reload, daemon=True).start()  # сетевая папка может отвечать долго
-
-    @property
-    def folder(self):
-        return self.chosen or self.path and os.path.join(os.path.dirname(self.path), 'Договоры')
-
-    def set_folder(self, path):
-        path = os.path.abspath(os.path.expanduser(path.strip().strip('"')))
-        if not os.path.isdir(path):
-            raise spisok.ListError(f'Такой папки нет: {path}')
-        self.chosen = path
-        self.app.save_settings()
-
-    def state(self):
-        t = self.table
-        return {'path': self.path, 'folder': self.folder, 'problem': self.problem, 'titles': t and t.titles, 'rows': t.rows if t else {},
-                'next_no': t and t.next_no, 'waiting': [x['name'] for x in self.jobs], 'now': self.now, 'failed': self.failed, 'items': self.items, 'last': self.last,
-                'statuses': list(dogovor.STATUS.values())}
-
-    def reload(self):
-        try:
-            self.table, self.problem = spisok.Table(spisok.load(self.path)), ''
-        except spisok.ListError as e:
-            self.table, self.problem = None, str(e)
-        with self.app.lock:
-            for x in self.items:
-                self._match(x)
-
-    def set_path(self, path):
-        path = os.path.abspath(os.path.expanduser(path.strip().strip('"')))
-        spisok.Table(spisok.load(path))
-        self.path = path
-        self.app.save_settings()
-        self.reload()
-
-    def _match(self, x):
-        values = {k: x['found'][k]['value'] for k in ('partner', 'number', 'date')}
-        x['row'], x['match'] = spisok.match(self.table, values) if self.table else (0, '')
-
-    def add(self, name, data):
-        name = file_name(name)
-        text, _ = reader.read(name, data)
-        if dogovor.is_sheet(text):
-            found, people = dogovor.sheet(name, data, text)
-            found['sheet'] = {'value': '+', 'status': 'ok', 'note': 'программа положит лист в папку договора', 'line': ''}
-            return self._propose(name, data, found, people, '', True)
-        if name.lower().endswith(('.xlsx', '.xlsm')):
-            try:
-                spisok.Table(data)
-            except spisok.ListError:
-                pass
-            else:
-                raise reader.ReadError('это сам список договоров. Укажите его выше кнопкой «Выбрать файл».')
-        if not llm.find_model():
-            raise reader.ReadError('договор читает ИИ, а его файл ещё не скачан.')
-        with self.app.lock:
-            self.jobs.append({'name': name, 'text': text, 'data': data})
-            if not self.now:
-                self.now = {'name': name, 'stage': 'Запускаю ИИ', 'part': 0, 'started': time.time()}
-                threading.Thread(target=self._work, daemon=True).start()
-
-    def _work(self):
-        while True:
-            with self.app.lock:
-                if not self.jobs:
-                    self.now = None
-                    return
-                job, self.cancel = self.jobs.pop(0), False
-                self.now = {'name': job['name'], 'stage': 'Запускаю ИИ', 'part': 0, 'started': time.time()}
-            try:
-                found, hint = dogovor.contract(self.app.engine, llm.find_model(), job['name'], job['text'], self.app.company,
-                                               lambda stage, part: self.now.update(stage=stage, part=round(part, 3)), lambda: self.cancel)
-                self._propose(job['name'], job['data'], found, [], hint, False)
-            except llm.AIError as e:
-                self.failed.append({'name': job['name'], 'error': str(e)})
-            except Exception as e:
-                self.failed.append({'name': job['name'], 'error': f'внутренняя ошибка {type(e).__name__}, попробуйте ещё раз.'})
-
-    def _propose(self, name, data, found, people, hint, is_sheet):
-        """Договор и его лист согласования сводятся в одну строку."""
-        values = {k: found[k]['value'] for k in ('partner', 'number', 'date')}
-        with self.app.lock:
-            for x in self.items:
-                if spisok.same_contract({k: x['found'][k]['value'] for k in values}, values):
-                    first, second = (found, x['found']) if is_sheet else (x['found'], found)  # о самом договоре точнее говорит договор
-                    for k in {**first, **second}:
-                        a, b = (second, first) if k in dogovor.AI_FIELDS else (first, second)
-                        x['found'][k] = a[k] if a.get(k, {}).get('value') else b.get(k) or a[k]
-                    x['files'].append(name)
-                    x['people'], x['hint'] = people or x['people'], hint or x['hint']
-                    break
-            else:
-                self.count += 1
-                x = {'id': self.count, 'files': [name], 'found': found, 'people': people, 'hint': hint}
-                self.items.append(x)
-            self.raw.setdefault(x['id'], []).append((name, data))
-            self._match(x)
-
-    def write(self, id, row, values, seen, force):
-        x, saved = next(x for x in self.items if x['id'] == id), []
-
-        def fresh(table):
-            if row and table.rows.get(row) != seen:
-                raise spisok.ListError('Пока вы проверяли, эту строку в списке кто-то изменил. Показаны свежие данные, проверьте ещё раз.')
-            if not row and not force and (hit := spisok.match(table, values)[0]):
-                raise spisok.ListError(f'Пока вы проверяли, этот договор уже появился в списке, строка {hit}. Проверьте ещё раз.')
-            saved.append(spisok.keep(self.folder, {**table.rows.get(row, {}), **{k: v for k, v in values.items() if v}}, self.raw[id]))
-        try:
-            target, copy = spisok.save(self.path, row, values, fresh)
-        finally:
-            self.reload()
-        with self.app.lock:
-            self.items.remove(x)
-            del self.raw[id]
-            self.last = {'row': target, 'new': not row, 'partner': values.get('partner', ''), 'number': values.get('number', ''), 'copy': copy,
-                         'folder': saved[0]}
-
-    def skip(self, id):
-        with self.app.lock:
-            self.items = [x for x in self.items if x['id'] != id]
-            self.raw.pop(id, None)
-
-
-def file_name(name):
-    return ''.join(ch for ch in os.path.basename(name.replace('\\', '/')) if ch not in '<>"\r\n')[:150] or 'файл'
 
 
 class Handler(http.server.BaseHTTPRequestHandler):
@@ -359,6 +221,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 app.contracts.skip(data['id'])
             elif path == '/api/list/cancel':
                 app.contracts.cancel = True
+            elif path == '/api/bot/on':
+                app.bot.turn_on(data.get('token', ''))
+            elif path == '/api/bot/off':
+                app.bot.turn_off(data.get('forget', False))
+            elif path == '/api/bot/allow':
+                app.bot.allow(int(data['id']), data.get('name', ''))
+            elif path == '/api/bot/remove':
+                app.bot.remove(int(data['id']))
             elif path == '/api/quit':
                 self.reply({})
                 return threading.Thread(target=self.server.shutdown).start()
@@ -367,7 +237,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.reply({})
         except reader.ReadError as e:
             self.reply({'error': str(e)}, status=422)
-        except spisok.ListError as e:
+        except (spisok.ListError, bot.BotError) as e:
             self.reply({'error': str(e)}, status=409)
         except (KeyError, ValueError, TypeError, StopIteration):
             self.reply({'error': 'неверный запрос'}, status=400)
@@ -488,14 +358,17 @@ def main():
     open_browser(url)
 
     def watch():
-        while time.time() - app.seen < QUIT_SECONDS or app.job or app.contracts.now or app.download.active:
+        while time.time() - app.seen < QUIT_SECONDS or app.job or app.contracts.now or app.download.active or app.bot.on:
             app.forget()
             time.sleep(10)
         server.shutdown()
     threading.Thread(target=watch, daemon=True).start()
+    if app.bot.on:
+        app.bot.start()
     try:
         server.serve_forever()
     finally:
+        app.bot.stop()
         app.engine.stop()
         os.remove(run_file)
         lock.close()

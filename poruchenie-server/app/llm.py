@@ -225,14 +225,18 @@ class Engine:
 
     def ask(self, model, system, user, fields, progress, cancelled):
         """Ответ ИИ: {код поля: текст}. fields: {код: схема JSON}"""
-        with self.lock:
-            try:
-                return self._ask(model, system, user, fields, progress, cancelled)
-            except (OSError, http.client.HTTPException) as e:
-                self.stop()
-                raise AIError('Связь с ИИ прервалась. Попробуйте ещё раз.') from e
-            finally:
-                self.used = time.time()
+        while not self.lock.acquire(timeout=1):
+            progress('ИИ занят другим документом, жду', 0)
+            if cancelled():
+                raise AIError('Остановлено.')
+        try:
+            return self._ask(model, system, user, fields, progress, cancelled)
+        except (OSError, http.client.HTTPException) as e:
+            self.stop()
+            raise AIError('Связь с ИИ прервалась. Попробуйте ещё раз.') from e
+        finally:
+            self.used = time.time()
+            self.lock.release()
 
     def _ask(self, model, system, user, fields, progress, cancelled):
         progress('Запускаю ИИ', 0)

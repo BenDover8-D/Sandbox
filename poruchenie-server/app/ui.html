@@ -12,8 +12,8 @@ button.main{background:var(--blue);border-color:var(--blue);color:#fff;font-weig
 button.link{border:0;background:none;color:var(--blue);padding:2px 6px}
 :focus-visible{outline:3px solid #8fc1f3;outline-offset:1px}
 .drop{border:2px dashed #aebccb;border-radius:8px;padding:22px;text-align:center}.drop.over{border-color:var(--blue);background:#eef5fc}
-#docs{list-style:none;padding:0;margin:12px 0 0}#docs li{display:flex;justify-content:space-between;align-items:center;border-top:1px solid var(--line);padding:6px 0}
-input[type=text],textarea{font:inherit;width:100%;padding:7px 9px;border:1px solid var(--line);border-radius:6px;background:#fff;color:inherit}
+#docs,#bList{list-style:none;padding:0;margin:12px 0 0}#docs li,#bList li{display:flex;justify-content:space-between;align-items:center;border-top:1px solid var(--line);padding:6px 0}
+input[type=text],input[type=password],textarea{font:inherit;width:100%;padding:7px 9px;border:1px solid var(--line);border-radius:6px;background:#fff;color:inherit}
 textarea{resize:vertical;min-height:38px}
 .row{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-top:14px}
 .bar{height:8px;background:#e3e9ef;border-radius:4px;overflow:hidden;margin:10px 0}.bar i{display:block;height:100%;background:var(--blue);width:0;transition:width .4s}
@@ -36,8 +36,8 @@ summary{cursor:pointer}
 #paper td{border:.5pt solid #777;padding:4pt 6pt;vertical-align:top;white-space:pre-wrap;overflow-wrap:anywhere}#paper td:first-child{width:33%}#paper ol{columns:3;margin:0;padding-left:20pt}}
 </style></head><body><main>
 <h1>Поручение экспедитору</h1>
-<div class="soft noprint">Программа читает документы на этом компьютере и никуда их не отправляет. Она готовит черновик, проверяет и подписывает человек.</div>
-<div class="tabs noprint" role="tablist"><button role="tab" id="t1" aria-selected="true" aria-controls="p1">Поручение</button><button role="tab" id="t2" aria-selected="false" aria-controls="p2">Список договоров</button></div>
+<div class="soft noprint"><span id="where">Программа читает документы на этом компьютере и никуда их не отправляет.</span> Поручение программа готовит как черновик, проверяет и подписывает человек.</div>
+<div class="tabs noprint" role="tablist"><button role="tab" id="t1" aria-selected="true" aria-controls="p1">Поручение</button><button role="tab" id="t2" aria-selected="false" aria-controls="p2">Список договоров</button><button role="tab" id="t3" aria-selected="false" aria-controls="p3">Telegram-бот</button></div>
 <div id="old" class="card" hidden>Этот браузер слишком старый. Скопируйте адрес страницы и откройте его в Edge или Chrome.</div>
 <script>if(!window.fetch)document.getElementById('old').hidden=false</script>
 
@@ -82,6 +82,16 @@ summary{cursor:pointer}
 <div id="lBad" class="err" role="alert" hidden></div></section>
 <section class="card done" id="lDone" role="status" hidden></section><div id="lItems"></div></div>
 
+<div id="p3" role="tabpanel" aria-labelledby="t3" class="noprint" hidden>
+<section class="card"><h2>Telegram-бот</h2><p id="bInfo"></p><div id="bTodo" class="notes" hidden></div>
+<div id="bNew"><label for="bKey">Токен бота</label><div class="row" style="flex-wrap:nowrap;margin-top:4px"><input type="password" id="bKey" autocomplete="off" placeholder="1234567890:AA…"><button class="main" id="bAdd">Включить</button></div>
+<div class="small soft">В Telegram откройте @BotFather, отправьте /newbot, придумайте боту имя и скопируйте сюда токен. Он хранится только на этом компьютере. Никому его не показывайте: с ним можно читать всё, что пишут боту.</div></div>
+<div class="row"><button class="main" id="bOn">Включить</button><button id="bOff">Выключить</button><button class="link" id="bChange">Сменить токен</button><button class="link" id="bForget">Удалить токен</button></div>
+<div id="bErr" class="err" role="alert" hidden></div>
+<p class="small soft">Сотрудник присылает документы боту, а читает их ИИ на этом компьютере. Сами файлы и ответы проходят через Telegram и остаются в переписке. Пока бот включён, программа работает и после закрытия страницы, а компьютер не засыпает сам. Ноутбук с закрытой крышкой всё равно уснёт, и бот будет молчать.</p></section>
+<section class="card" id="bPeople"><h2>Кому бот отвечает</h2><div id="bAsks"></div><ul id="bList"></ul>
+<p class="small soft">Остальным бот не отвечает. Чтобы добавить сотрудника, попросите его открыть бота в Telegram и нажать «Старт», его имя появится здесь. Имя в Telegram каждый пишет себе сам, поэтому проверьте, что это действительно он.</p></section></div>
+
 <p class="small soft noprint">Заявки, выгрузки и поручения программа держит только в памяти и забывает через 10 минут после выдачи поручения или при закрытии. На диск она сохраняет список договоров, его прежние копии, сами договоры с листами согласования и свои настройки.</p>
 <p class="small soft noprint">Версия <span id="ver"></span>. ИИ: <span id="mname"></span>. Служебная папка: <code id="ddir"></code>
 <button class="link small" id="quit">Закрыть программу</button></p>
@@ -105,7 +115,7 @@ $('fill').disabled=!S.docs.length||!S.model||!!S.job||busy>0;$('reset').disabled
 show('job',S.job||busy);if(S.job){const s=Math.round(Date.now()/1000-S.job.started);$('job').querySelector('i').style.width=100*S.job.part+'%';
 $('jobText').textContent=S.job.stage+(S.job.part?' '+Math.round(100*S.job.part)+'%':'')+', прошло '+Math.floor(s/60)+' мин '+s%60+' с'}else if(busy)$('jobText').textContent='Читаю файлы, сканы читаются дольше';show('cancel',S.job);
 show('err',S.error);$('err').textContent=S.error;show('forget',S.forget);$('forget').textContent=`Поручение выдано. Через ${S.forget} мин программа забудет документы и этот черновик. Забыть сейчас: кнопка «Начать заново».`;
-drawList();const id=S.result?JSON.stringify(S.result):'';if(id!==shown){shown=id;S.result?result(S.result):show('resultCard',0)}}
+drawList();drawBot();const id=S.result?JSON.stringify(S.result):'';if(id!==shown){shown=id;S.result?result(S.result):show('resultCard',0)}}
 function result(r){show('resultCard',1);$('form').replaceChildren();let sec='',n={ok:0,check:0,missing:0};
 const T={ok:'есть в документе',check:'проверить',missing:'не найдено'};
 for(const f of S.fields){const v=r.fields[f.key];n[v.status]++;if(f.section!==sec)$('form').append(el('h3',{textContent:sec=f.section}));
@@ -122,7 +132,7 @@ let lt;const later=()=>{clearTimeout(lt);lt=setTimeout(async()=>notes(await(awai
 $('cont').oninput=later;
 async function send(files){if(tab===2)return sendList(files);show('fileErr',0);$('fileErr').textContent='';for(const f of files){busy++;draw();try{const r=await fetch('/api/file',{method:'POST',headers:{...H,'X-Name':encodeURIComponent(f.name)},body:f});if(!r.ok){$('fileErr').append(el('div',{textContent:f.name+': '+(await r.json()).error}));show('fileErr',1)}}catch(e){$('fileErr').append(el('div',{textContent:f.name+': не удалось прочитать'}));show('fileErr',1)}busy--;await tick()}}
 $('pick').onclick=()=>$('file').click();$('file').onchange=e=>{send([...e.target.files]);e.target.value=''};
-for(const t of['dragover','dragleave','drop'])document.addEventListener(t,e=>{e.preventDefault();for(const i of['drop','lDrop'])$(i).classList.toggle('over',t==='dragover');if(t==='drop'&&(tab===2||!S.job))send([...e.dataTransfer.files])});
+for(const t of['dragover','dragleave','drop'])document.addEventListener(t,e=>{e.preventDefault();for(const i of['drop','lDrop'])$(i).classList.toggle('over',t==='dragover');if(t==='drop'&&(tab===2||tab===1&&!S.job))send([...e.dataTransfer.files])});
 for(const i of['company','company2'])$(i).onchange=()=>post('/api/company',{company:$(i).value});
 $('fill').onclick=async()=>{await post('/api/company',{company:$('company').value});await post('/api/fill');tick()};
 $('reset').onclick=()=>post('/api/reset').then(tick);$('cancel').onclick=()=>post('/api/cancel').then(tick);$('dlStop').onclick=()=>post('/api/download-stop').then(tick);
@@ -132,7 +142,7 @@ for(const f of S.fields){if(f.section!==sec)p.append(el('h3',{textContent:sec=f.
 if(c.length)p.append(el('h3',{textContent:'Контейнеры: '+c.length}),el('ol',{},...c.map(x=>el('li',{textContent:x.number+(x.cargo_kg?', '+x.cargo_kg+' кг':'')}))))};
 $('print').onclick=()=>print();$('quit').onclick=async()=>{await post('/api/quit');clearTimeout(timer);document.body.innerHTML='<main><h1>Программа закрыта</h1><p>Эту вкладку можно закрыть.</p></main>'};
 $('xlsx').onclick=async()=>{const r=await post('/api/excel',{values:values(),containers:conts(),remarks:R});const a=el('a',{href:URL.createObjectURL(await r.blob()),download:'Поручение'+($('f_number').value?' '+$('f_number').value.replace(/[^\wа-яё-]+/gi,'_'):'')+'.xlsx'});a.click();setTimeout(()=>URL.revokeObjectURL(a.href),9e3);tick()};
-let tab=1;const go=n=>{tab=n;for(const i of[1,2]){show('p'+i,i===n);$('t'+i).setAttribute('aria-selected',i===n)}};$('t1').onclick=()=>go(1);$('t2').onclick=()=>go(2);
+let tab=1;const go=n=>{tab=n;for(const i of[1,2,3]){show('p'+i,i===n);$('t'+i).setAttribute('aria-selected',i===n)}};$('t1').onclick=()=>go(1);$('t2').onclick=()=>go(2);$('t3').onclick=()=>go(3);
 
 // Список договоров
 const MARKS={founding:['','да','нет'],in_do:['','+'],added:['','+'],sent:['','+'],sheet:['','+']},E={};let drawn='';
@@ -142,7 +152,7 @@ $('lInfo').textContent=!l.path?'Укажите файл «Список дого�
 $('lGet').disabled=!l.titles;show('lDocs',l.titles);show('lStore',l.titles);$('lFolder').textContent=l.folder;
 show('lJob',j);show('lCancel',l.now);if(j){$('lJob').querySelector('i').style.width=100*j.part+'%';$('lJobText').textContent=j.name+': '+j.stage+(j.part?' '+Math.round(100*j.part)+'%':'')+(l.waiting.length?', ждут очереди: '+l.waiting.length:'')}
 show('lBad',l.failed.length||bad.length);$('lBad').replaceChildren(...[...bad,...l.failed].map(x=>el('div',{textContent:x.name+': '+x.error})));
-const d=l.last;show('lDone',d);if(d)$('lDone').replaceChildren(el('b',{textContent:(d.new?'Добавлена строка ':'Обновлена строка ')+d.row+': '}),[d.partner,d.number].filter(Boolean).join(', '),el('div',{className:'small soft',textContent:'Файлы сохранены в папку: '+d.folder}),el('div',{className:'small soft',textContent:'Копия списка до изменения: '+d.copy}));
+const d=l.last;show('lDone',d);if(d)$('lDone').replaceChildren(el('b',{textContent:(d.new?'Добавлена строка № ':'Обновлена строка № ')+d.no+': '}),[d.partner,d.number].filter(Boolean).join(', '),el('div',{className:'small soft',textContent:'Файлы сохранены в папку: '+d.folder}),el('div',{className:'small soft',textContent:'Копия списка до изменения: '+d.copy}));
 const now=JSON.stringify([l.items,l.rows]);if(now!==drawn){drawn=now;$('lItems').replaceChildren(...(l.titles?l.items.map(card):[]))}}
 function card(x){const l=S.list,e=E[x.id]||(E[x.id]={v:{}}),row=e.row??x.row,old=l.rows[row],val=k=>x.found[k]?.value||'';
 const box=el('section',{className:'card'},el('h2',{textContent:'Проверьте строку: '+[val('partner'),val('number')].filter(Boolean).join(', ')}),el('p',{className:'soft small',textContent:'Прочитано из: '+x.files.join(', ')}));
@@ -174,5 +184,18 @@ $('lPickF').onclick=async()=>{$('lPickF').disabled=true;await ask('/api/list/cho
 $('lAdd').onclick=()=>$('file').click();$('lCancel').onclick=()=>post('/api/list/cancel').then(tick);
 $('lGet').onclick=async()=>{const r=await fetch('/api/list/file');if(!r.ok){$('lErr').textContent=(await r.json()).error;return show('lErr',1)}
 const a=el('a',{href:URL.createObjectURL(await r.blob()),download:S.list.path.split(/[\\/]/).pop()});a.click();setTimeout(()=>URL.revokeObjectURL(a.href),9e3)};
+
+// Telegram-бот
+let people='',change=false;function drawBot(){const b=S.bot;$('where').textContent=b.on?'Документы читает ИИ на этом компьютере. Включён Telegram-бот: то, что присылают ему, и его ответы проходят через Telegram.':'Программа читает документы на этом компьютере и никуда их не отправляет.';
+$('bInfo').textContent=b.on?b.problem||`Бот @${b.name} работает.`+(b.busy?` Сейчас отвечает людям: ${b.busy}.`:''):b.problem||(b.token?`Бот @${b.name} выключен.`:'Бот не подключён.');
+const todo=[!S.model&&'Скачайте файл ИИ.',!S.company&&'На вкладке «Поручение» впишите нашу компанию, иначе ИИ может принять её за контрагента.',!S.list.titles&&'На вкладке «Список договоров» выберите файл списка.'].filter(Boolean);
+show('bTodo',b.token&&todo.length);$('bTodo').replaceChildren(...todo.map(t=>el('div',{textContent:t})));
+show('bNew',!b.token||change);show('bOn',b.token&&!b.on&&!change);show('bOff',b.on);show('bChange',b.token&&!change);show('bForget',b.token);show('bPeople',b.token);
+const now=JSON.stringify([b.asks,b.people]);if(now===people)return;people=now;
+$('bAsks').replaceChildren(...b.asks.map(x=>el('div',{className:'notes'},el('div',{textContent:`Боту пишет ${x.name}, номер ${x.id}.`}),el('div',{className:'row'},el('button',{textContent:'Разрешить',onclick:()=>ask('/api/bot/allow',{id:x.id,name:x.name},'bErr')})))));
+$('bList').replaceChildren(...(b.people.length?b.people.map(x=>el('li',{},el('span',{textContent:`${x.name}, номер ${x.id}`}),el('button',{className:'link',textContent:'Убрать',onclick:()=>ask('/api/bot/remove',{id:x.id},'bErr')}))):[el('li',{textContent:'Пока никому.'})]))}
+const wait=async(b,f)=>{b.disabled=true;await f();b.disabled=false};
+$('bAdd').onclick=e=>wait(e.target,async()=>{if(await ask('/api/bot/on',{token:$('bKey').value},'bErr')){$('bKey').value='';change=false;drawBot()}});$('bChange').onclick=()=>{change=true;drawBot();$('bKey').focus()};$('bOn').onclick=e=>wait(e.target,()=>ask('/api/bot/on',{},'bErr'));
+$('bOff').onclick=e=>wait(e.target,()=>ask('/api/bot/off',{},'bErr'));$('bForget').onclick=e=>wait(e.target,()=>ask('/api/bot/off',{forget:true},'bErr').then(()=>change=false));
 tick();
 </script></body></html>

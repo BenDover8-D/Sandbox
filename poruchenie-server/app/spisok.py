@@ -85,6 +85,15 @@ class Table:
             raise ListError(f'Под таблицей, в строке {self.next_row}, есть другая запись, поэтому непонятно, куда добавлять договор.')
 
 
+def is_list(name, data):
+    if name.lower().endswith(('.xlsx', '.xlsm')):
+        try:
+            return bool(Table(data))
+        except ListError:
+            pass
+    return False
+
+
 def number_key(s):
     return '' if squash(str(s)) in ('бн', 'безномера') else squash(str(s).upper().translate(LOOKALIKE))
 
@@ -109,16 +118,21 @@ def same_contract(a, b):
     return company and da is not None and da == db
 
 
+def label(table, row):
+    """Как назвать строку человеку: по столбцу «№ п/п», а если его нет, по номеру строки в Excel."""
+    return table.rows.get(row, {}).get('no') or row
+
+
 def match(table, found):
-    """(номер строки или 0, подсказка человеку)"""
+    """(номер строки или 0, подсказка человеку, похожая строка или 0)"""
     hits = [r for r, x in table.rows.items() if same_contract(x, found)]
     if hits:
-        return hits[0], '' if len(hits) == 1 else 'Похожих строк несколько: ' + ', '.join(map(str, hits)) + '. Проверьте, та ли выбрана.'
+        return hits[0], '' if len(hits) == 1 else 'Похожих строк несколько: № ' + ', '.join(str(label(table, r)) for r in hits) + '. Проверьте, та ли выбрана.', 0
     near = [r for r, x in table.rows.items() if number_key(found['number']) and number_key(x['number']) == number_key(found['number'])]
     if near:
-        return 0, f'Договор с таким номером уже есть в строке {near[0]}, но контрагент другой.'
+        return 0, f'Договор с таким номером уже есть в строке № {label(table, near[0])}, но контрагент другой.', near[0]
     near = [r for r, x in table.rows.items() if similar(x['partner'], found['partner'])]
-    return 0, f'В списке уже есть договор с этим контрагентом, строка {near[0]}. Если это он, выберите эту строку.' if near else ''
+    return (0, f'В списке уже есть договор с этим контрагентом, строка № {label(table, near[0])}. Если это он, выберите эту строку.', near[0]) if near else (0, '', 0)
 
 
 def folder(root, values):
