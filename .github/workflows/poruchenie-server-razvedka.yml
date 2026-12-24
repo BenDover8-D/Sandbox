@@ -1,4 +1,4 @@
-name: Программа на сервер, разведка
+name: Программа на сервер, сравнение моделей
 on:
   push:
     paths: ['.github/workflows/poruchenie-server-razvedka.yml']
@@ -7,12 +7,22 @@ permissions:
 jobs:
   probe:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        m: [unsloth/Qwen3.5-4B-GGUF/Qwen3.5-4B-Q4_K_M.gguf, unsloth/Qwen3.5-9B-GGUF/Qwen3.5-9B-Q4_K_M.gguf, unsloth/Qwen3.6-35B-A3B-GGUF/IQ2]
     steps:
+      - uses: actions/checkout@v5
       - run: |
-          for r in unsloth/Qwen4-35B-A3B-GGUF ggml-org/Qwen4-35B-A3B-GGUF; do echo "== $r"
-            curl -s "https://huggingface.co/api/models/$r" | python3 -c "import sys,json;d=json.load(sys.stdin);print(d['sha'],d.get('cardData',{}).get('license'),d['tags'])"
-            curl -s "https://huggingface.co/api/models/$r/tree/main" | python3 -c "import sys,json;[print(f['path'],f['size'],f.get('lfs',{}).get('oid')) for f in json.load(sys.stdin)]"; done
-          for r in unsloth/Qwen3.5-4B-GGUF unsloth/Qwen3.5-9B-GGUF; do curl -s "https://huggingface.co/api/models/$r" | python3 -c "import sys,json;d=json.load(sys.stdin);print(d['id'],d['sha'],d.get('cardData',{}).get('license'))"; done
-          curl -sL https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/raw/main/README.md | head -150
-          curl -s https://api.github.com/repos/tesseract-ocr/tessdata_fast/commits/main | python3 -c "import sys,json;print(json.load(sys.stdin)['sha'])"
+          (sudo apt-get update -q && sudo apt-get install -yq tesseract-ocr tesseract-ocr-rus) >/dev/null &
+          python3 -m venv ~/v && ~/v/bin/pip install -q -r poruchenie-server/requirements.txt &
+          curl -sL https://github.com/ggml-org/llama.cpp/releases/download/b13685/llama-b13685-bin-ubuntu-x64.tar.gz | tar xz -C ~ &
+          r=$(echo ${{ matrix.m }} | cut -d/ -f1,2); f=$(echo ${{ matrix.m }} | cut -d/ -f3)
+          curl -s "https://huggingface.co/api/models/unsloth/Qwen3.6-35B-A3B-GGUF" | python3 -c "import sys,json;print(json.load(sys.stdin)['sha'])"
+          curl -s "https://huggingface.co/api/models/unsloth/Qwen3.6-35B-A3B-GGUF/tree/main" | python3 -c "import sys,json;[print(f['path'],f['size'],f.get('lfs',{}).get('oid')) for f in json.load(sys.stdin)]" | tee /tmp/l
+          if [ $f = IQ2 ]; then f=$(awk '/gguf/ && !/mmproj/ && $2>10000000000 && $2<12800000000 {print $1}' /tmp/l | tail -1); fi
+          echo "модель $f"; curl -sL -o ~/m.gguf "https://huggingface.co/$r/resolve/main/$f"; wait; ls -la ~/m.gguf; find ~ -name llama-server; lscpu | grep -i model
+      - run: |
+          export LLAMA_SERVER=$(find ~ -name llama-server -type f | head -1)
+          ~/v/bin/python poruchenie-server/tools/proba.py ~/m.gguf || { echo КОД $?; tail -40 ~/.local/share/Poruchenie/ii.log; }
