@@ -64,6 +64,19 @@ def date_in(d, text):
 MISREAD = str.maketrans('OОоoQDЗзБбlI|!ВSТ', '00000033661111857')
 
 
+def torn(key, value, docs):
+    """ИИ иногда обрывает число: «2» вместо «2 230 кг». Возвращает целое число из строки, где стоит нужное слово: (число, файл, строка) или None."""
+    near, hits = NEAR[key] + (r'|\d\s*(?:шт|pcs)' if key == 'places' else ''), {}
+    for name, text in docs if value.isdigit() and len(value) < 4 else ():
+        for line in re.sub(r'(?<=\d)\n(?=\d{3}(?!\d))', ' ', text).split('\n'):  # число бывает разорвано концом строки
+            if re.search(near, line, re.I):
+                whole = re.findall(r'(?<![\d.,])(?:\d{1,3}(?:[ \u00a0\u202f,]\d{3})+|\d+)(?!\d)', line)
+                if value in whole:
+                    return None
+                hits.update({re.sub(r'\D', '', x): (name, line) for x in whole if re.match(value + r'\D', x)})
+    return (int(next(iter(hits))), *next(iter(hits.values()))) if len(hits) == 1 else None
+
+
 def misread(value, docs):
     """Похожее число в скане, где распознавание спутало один-два знака: (файл, строка) или None."""
     n = len(value)
@@ -148,6 +161,8 @@ def fields(answer, docs):
         if value is None:
             out[key] = {'value': '', 'status': 'missing', 'file': '', 'line': '', 'note': f'ИИ ответил «{raw[:80]}», это не подходит'}
             continue
+        if key in ('places', 'net_kg', 'gross_kg', 'tare_kg', 'rate') and (full := torn(key, value, docs)):
+            value = str(full[0])
         place = locate(key, value, docs)
         if key in ('number', 'date') and not (place and re.search('поручени', place[1], re.I)):
             # номер и дату заявки или договора ИИ принимает за номер и дату поручения

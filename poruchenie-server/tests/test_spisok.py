@@ -146,8 +146,8 @@ def test_right_contract_answer_is_confirmed(name):
     assert len(part) < 11500 and ('31.12.2027' in part or '31 декабря 2027' in part or 'исполнения' in part)
     f = dogovor.checked({**w, 'kind': 'договор'}, text, WANT['company'])
     assert {k: x['value'] for k, x in f.items()} == w
-    # на что программа просит взглянуть: в договоре в две колонки название перемешано с английским, в скане нет номера
-    assert {k for k, x in f.items() if x['status'] != 'ok'} == {'1': set(), '2': {'title'}, '4': {'number'}, '5': {'title'}}[name[0]], f
+    # на что программа просит взглянуть: в русско-английском договоре название перемешано с английским, в скане нет номера
+    assert {k for k, x in f.items() if x['status'] != 'ok'} == {'1': set(), '2': {'title'}, '4': {'number'}, '5': set()}[name[0]], f
 
 
 @pytest.mark.parametrize('name,answer,want,unsure', [  # так отвечали модели

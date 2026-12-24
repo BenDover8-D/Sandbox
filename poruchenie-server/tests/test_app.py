@@ -126,14 +126,17 @@ def scan(stamp=''):
     return out.getvalue()
 
 
+seen_as = lambda text: ([(0, 10, [(text, 0, 100)])], [], 10)  # одна строка на странице
+
+
 def test_scan_with_a_stamp(monkeypatch):
     """Штамп на скане это текст, но читать нужно картинку. То же, если вместо букв в PDF номера знаков."""
     stamp = 'Signed in Diadoc 24.12.2026 14:05 page 1 of 1, document id 0f8fad5b-d9cb-469f-a165-70867728950e'
     text, seen = reader.read('скан.pdf', scan(stamp))
     assert seen and 'ставк' in text.lower() and len(text) > 300
-    monkeypatch.setattr(reader, 'ocr', lambda image: 'коротко')
+    monkeypatch.setattr(reader, 'ocr', lambda image: seen_as('коротко'))
     assert reader.read('скан.pdf', scan(stamp)) == (stamp, False)  # картинка на всю страницу, но прочесть на ней больше нечего
-    monkeypatch.setattr(reader.pdfplumber.page.Page, 'extract_text', lambda *a, **k: '(cid:12)(cid:7)' * 20 + ' 2026')
+    monkeypatch.setattr(reader, '_page', lambda page: seen_as('(cid:12)(cid:7)' * 20 + ' 2026'))
     assert reader.read('скан.pdf', scan(stamp)) == ('коротко', True)
 
 
@@ -144,7 +147,7 @@ def test_picture_inside_word():
     out = io.BytesIO()
     word.save(out)
     with pytest.MonkeyPatch.context() as m:
-        m.setattr(reader, 'ocr', lambda image: f'Заявка со снимка {image.width}')
+        m.setattr(reader, 'ocr', lambda image: seen_as(f'Заявка со снимка {image.width}'))
         assert reader.read('а.docx', out.getvalue()) == ('Заявка со снимка 900', True)
 
 

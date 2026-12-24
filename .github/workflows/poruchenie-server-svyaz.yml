@@ -14,6 +14,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          - {s: llama, m: UD-IQ2_XXS, k: x1 x2 x3}
+          - {s: llama, m: UD-IQ2_XXS, k: x4 x5 x6}
           - {s: llama, m: UD-IQ2_XXS, k: v1 v2 v3}
           - {s: llama, m: UD-IQ2_XXS, k: v4 v5 v6}
           - {s: llama, m: UD-IQ2_XXS, k: w1 w2 w3}

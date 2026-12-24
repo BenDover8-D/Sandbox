@@ -34,6 +34,11 @@ def stems(text):
     return [w[:6] for w in re.findall('[а-яa-z]{5,}', low(re.sub(r'\(.*?\)|\b(ГНГ|ЕТСНГ|ТН ВЭД).*', '', text)))]
 
 
+@functools.lru_cache(20000)
+def _way(route):
+    return [re.sub('[аеиойыьэюя]$', '', low(re.sub(r'\W.*', '', s)))[:7] for s in stations(route)]
+
+
 def title(p):
     return f'поручение № {p.get("number") or "без номера"}' + (f' от {p["date"]}' if p.get('date') else '')
 
@@ -106,10 +111,10 @@ def similar(found, docs, past):
     text = squash(' '.join(t for _, t in docs))
     words = low(' '.join(t for _, t in docs))
     value = lambda k: found[k]['value']
-    again = AGAIN.search(words)
+    again, called = AGAIN.search(words), set(re.findall(r'поручени\w*\s*(?:экспедитору\s*)?№?\s*([\w/.-]*\w)', words))
     best = None
     for p in past:
-        why, score = [], 0
+        why, score, named = [], 0, bool(p.get('number') and low(p['number']) in called)
         for key, about, points in (('sender_name', 'отправитель', 3), ('receiver_name', 'получатель', 3), ('forwarder_name', 'экспедитор', 2)):
             name = core(p.get(key, ''))
             if len(name) > 3 and (core(value(key)) == name or name in text):
@@ -119,13 +124,13 @@ def similar(found, docs, past):
         if cargo and cargo[0] in words:
             why.append('груз')
             score += 1 + sum(s in words for s in cargo) / len(cargo)
-        way = [re.sub('[аеиойыьэюя]$', '', low(re.sub(r'\W.*', '', s)))[:7] for s in stations(p.get('route', ''))]
+        way = _way(p.get('route', ''))
         if len(way) > 1 and len(way[-1]) > 2 and way[-1] in words:
             why.append('куда')
             score += 1.5 + (len(way[0]) > 2 and way[0] in words)
-        if p.get('number') and re.search(rf'поручени\w*\s*(?:экспедитору\s*)?№?\s*{re.escape(low(p["number"]))}(?![\w/-])', words):
+        if named:
             why, score = ['оно названо в документе'], score + 10
-        if score >= (2 if again else 4) and (again or len(why) > 1):
+        if named or score >= (2 if again else 4) and (again or len(why) > 1):
             best = max([best or (0, date.min, None, ''), (score, when(p), p, ', '.join(why))], key=lambda x: x[:2])
     return best and best[2:]
 
@@ -173,7 +178,7 @@ def rest(found, base, past, today=None, batch=()):
             if not value('tare_kg') and p.get('tare_kg'):
                 put(found, 'tare_kg', p['tare_kg'], f'как в прошлый раз, {old}', PAST)
             for k, unit in (('places', ' мест'), ('net_kg', ' кг'), ('gross_kg', ' кг')):
-                if not value(k) and was(k):
+                if (not value(k) or found[k].get('guess')) and was(k):
                     each = amount(str(round(was(k) / before, 3)))
                     put(found, k, amount(str(round(each * count, 3))), f'в прошлый раз было {human(each)}{unit} на контейнер × {human(count)}, {old}', PAST)
         first, last, a, b = (to_date(p.get(k, '')) for k in ('ready_from', 'ready_to', 'delivery_from', 'delivery_to'))

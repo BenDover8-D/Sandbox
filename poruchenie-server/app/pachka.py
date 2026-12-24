@@ -6,6 +6,7 @@ import re
 
 import check
 import dogovor
+import sroki
 import uliki
 from check import squash
 from fields import FIELDS
@@ -16,7 +17,7 @@ from strany import CHINA, cities, low
 NEW, ALL, NOBODY = 'новое', 'всем', 'никому'  # что человек может решить о документе, кроме ключа поручения
 MAX_UNITS = 60
 CONTRACT = re.compile(r'\W*(?:договор|контракт|дополнительное соглашение|доп\.? ?соглашение|приложени[ея]|протокол|соглашение|дс \d|contract|agreement|annex|appendix|addendum)\b')
-PARTIES = re.compile(r'именуем\w+ (?:в дальнейшем|далее)|предмет договора|hereinafter')
+PARTIES = re.compile(r'именуем\w+ (?:в дальнейшем|далее)|\(\s*далее\b|предмет договора|hereinafter|referred to as')
 REQUEST = re.compile(r'\W*(?:транспортн\w+ |shipping |transport(?:ation)? |delivery )?(?:заявк[аи]|заказ(?! клиент| покупател| поставщик)|поручение|инструкци[яи]|запрос на|форма (?:на |для )?(?:перевоз|заяв|достав)|докладная|служебная записка|'
                      r'обращение|request|order|booking|instructions?|si \d)')
 PAPER = re.compile(r'\W*(?:commercial |proforma |pro-forma |про?форма[- ])?(?:invoice|inv\b|ci \w*\d|pl \w*\d|packing|proforma|pro-forma|инвойс|упаковочн|сч[её]т|накладн|смгс|cmr|сертификат|certificate|декларац|declaration|паспорт|реестр|список|'
@@ -32,9 +33,9 @@ ORDER = re.compile(r'(?<![а-яa-z])(?:заявк\w*|заказ(?!чик)\w*(?: 
 REF = re.compile(r'(?<![а-яa-z])(?:ref|исх|si)\b\.?\s*' + NUMBER)
 DEAL = re.compile(r'(?<![а-яa-z])(?:договор\w*|contract)\b(?:[^\n№]{0,60}?(?:№|no\b\.?)\s*|\s*\|\s*)([\w/-]*\d[\w/-]*)')
 BILL = re.compile(r'(?<![а-яa-z])(?:инвойс\w*|invoice|proforma|packing list|спецификаци\w*|накладн\w*|сч[её]т\w*|парти[яи])\b[^\n\d№]{0,30}(?:№|no\b\.?)?\s*([\w/-]*\d[\w/-]{2,})')
-DATE = re.compile(rf'(?<![\d.,/])(\d{{1,2}})[./](\d{{1,2}})(?:[./]\d{{2,4}})?(?![\d/]|[.,]\d)|(?<!\d)(\d{{1,2}})(?:\s*[-–—]\s*(\d{{1,2}}))?\s+{uliki.MONTH}')
+DATE = re.compile(rf'(?<![\d.,/])(\d{{1,2}})[./](\d{{1,2}})(?:[./]\d{{2,4}})?(?![\d/]|[.,]\d)|(?<!\d)(\d{{1,2}})(?:\s*[-–—]\s*(\d{{1,2}}))?\s+{sroki.MONTH}')
 WORD, ENDING = re.compile('[а-яa-z]{4,}'), re.compile('(?:ами|ями|ов|ев|ах|ях|ам|ям|ом|ем|ой|ей|ую|ая|ое|ые|ие|ых|их|ый|ий|[аяоеыиуюь])$')
-ROLES = {squash(x) for x in 'клиент экспедитор заказчик исполнитель перевозчик сторона стороны договор грузоотправитель грузополучатель'.split()}
+ROLES = {squash(x) for x in 'клиент экспедитор заказчик исполнитель перевозчик сторона стороны договор грузоотправитель грузополучатель forwarder client customer contractor carrier party parties contract agreement'.split()}
 SELLERS = ('экспедитор', 'исполнитель', 'перевозчик')  # так договор называет того, кому платят
 
 
@@ -200,7 +201,7 @@ def signs(text, ours=(), name=''):
     add('контейнеров', sizes, 1.5)
     add('число', weights(text, sizes), 1.5)
     add('город', towns(text), 1.5)
-    days = [(d, int(m[2] or uliki.MONTHS.index(next(x for x in uliki.MONTHS if m[5].startswith(x))) + 1)) for m in DATE.finditer(t + '\n' + file.replace('-', '.')) for d in (m[1] or m[3], m[4]) if d]
+    days = [(d, int(m[2] or sroki._month(m[5]))) for m in DATE.finditer(t + '\n' + file.replace('-', '.')) for d in (m[1] or m[3], m[4]) if d]
     add('дата', {f'{int(d)}.{mon}' for d, mon in days if 0 < int(d) < 32 and mon < 13}, 1.5)
     add('номер', set(re.findall(r'(?<![\w/-])\d{8,12}(?![\w/-])', t)) | {x.replace(' ', '') for x in re.findall(r'(?<!\d)\d{4} \d{2} \d{3} \d(?!\d)', t)}, 4)
     names = [core(x) for x in named(text)]
@@ -260,30 +261,36 @@ def rows(text, units, ours):
     return {i: '\n'.join([*common, *x]) for i, x in out.items()}, list(dict.fromkeys(extra))
 
 
+ENGLISH = {'client': 'клиент', 'customer': 'заказчик', 'forwarder': 'экспедитор', 'contractor': 'исполнитель', 'carrier': 'перевозчик', 'agent': 'агент'}
+
+
 def our_role(text, ours):
     """Кем договор называет нашу компанию: «клиент», «экспедитор» … или пусто."""
     text, start = low(text), 0
-    for m in re.finditer(r'именуем\w+[^«"“]{0,40}[«"“](\w+)', text):
+    for m in re.finditer(r'(?:именуем\w+|\(\s*(?:в |именуем\w+ )?дал[ие]е|referred to as|hereinafter)[^«"“]{0,40}[«"“](\w+)', text):
         if any(len(x) > 3 and x in squash(text[start:m.start()]) for x in ours):
-            return m[1]
+            return ENGLISH.get(m[1], m[1])
         start = m.end()
+    for m in re.finditer(r'(?m)^\W*(?:\w+\s*/\s*)?(клиент|заказчик|экспедитор|исполнитель)\b\W{0,4}([^\n]*(?:\n[^\n]*)?)', text):  # подписи в конце: «Клиент:», под ним наша компания
+        if any(len(x) > 3 and x in squash(m[2]) for x in ours):
+            return m[1]
     return ''
 
 
 def families(contracts, ours):
-    """Договор вместе с его приложениями и соглашениями: [{'id', 'title', 'who', 'docs', 'signs', 'ways', 'ours'}]. title: как назвать его человеку, who: с кем он."""
+    """Договор вместе с его приложениями и соглашениями: [{'id', 'title', 'who', 'name', 'docs', 'signs', 'ways', 'ours'}]. title: как назвать его человеку, who и name: с кем он."""
     out = {}
     for name, text in contracts:
         head = low(re.sub(r'(?<=\w)-\n(?=\w)', '-', text[:1500]))
         base = re.search(r'к договору[^\n]{0,60}?(?:№|\bn\b|\bno\b\.?)\s*([\w/-]*\d[\w/-]*)', head) or DEAL.search(head)
         id = number_key(base[1]) if base else name
-        f = out.setdefault(id, {'id': id, 'title': f'№ {base[1].upper()}' if base else name, 'who': '', 'docs': [], 'signs': {}, 'ways': set(), 'ours': ''})
+        f = out.setdefault(id, {'id': id, 'title': f'№ {base[1].upper()}' if base else name, 'who': '', 'docs': [], 'signs': {}, 'ways': set(), 'ours': '', 'name': ''})
         f['docs'].append((name, text))
         f['signs'].update(signs(text, ours, name))
         f['ways'] |= ways(text)
         f['ours'] = f['ours'] or our_role(text, ours)
         if not f['who'] and PARTIES.search(low(text)) and (who := next((x for x in named(text[:3000]) if (k := core(x)) and len(k) > 3 and k not in ROLES and not {k, k.translate(dogovor.TRANSLIT)} & set(ours)), '')):
-            f['who'] = core(who)
+            f['who'], f['name'] = core(who), ' '.join(who.split())
             f['title'] += ', ' + ' '.join(who.split())
     return list(out.values())
 

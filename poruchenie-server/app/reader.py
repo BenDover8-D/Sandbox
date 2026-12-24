@@ -1,8 +1,10 @@
 """Достаёт текст из файлов. Всё происходит в памяти этого компьютера, на диск документы не пишутся. Сканы читает Tesseract."""
+import bisect
 import concurrent.futures
 import io
 import os
 import re
+import statistics
 import subprocess
 import unicodedata
 import zipfile
@@ -16,6 +18,9 @@ import xlrd
 from docx.table import Table
 from docx.text.paragraph import Paragraph
 from PIL import Image, ImageOps
+
+import ramki
+import stolbcy
 
 IMAGES = ('.jpg', '.jpeg', '.png', '.tif', '.tiff', '.bmp')
 SUPPORTED = ('.pdf', '.docx', '.xlsx', '.xlsm', '.xls', '.txt', '.csv') + IMAGES
@@ -124,16 +129,13 @@ def _tesseract():
     return (exe, {**env, 'TESSDATA_PREFIX': os.path.join(own, 'tessdata')}) if os.path.exists(exe) else ('tesseract', env)
 
 
-def ocr(image):
-    image = ImageOps.exif_transpose(image).convert('L')
-    if max(image.size) < 1800:  # мелкие фото читаются лучше после увеличения
-        k = 1800 / max(image.size)
-        image = image.resize((int(image.width * k), int(image.height * k)))
+def _tsv(image):
+    """Слова с картинки по строкам: [(верх, низ, [(слово, слева, справа)])]"""
     page = io.BytesIO()
     image.save(page, 'PNG', compress_level=1)
     exe, env = _tesseract()
     try:
-        r = subprocess.run([exe, 'stdin', 'stdout', '-l', 'rus+eng', '--psm', '6'], input=page.getvalue(), capture_output=True,
+        r = subprocess.run([exe, 'stdin', 'stdout', '-l', 'rus+eng', '--psm', '6', '-c', 'tessedit_create_tsv=1'], input=page.getvalue(), capture_output=True,
                            timeout=240, creationflags=NO_WINDOW, env=env)
     except FileNotFoundError:
         raise ReadError('программа для чтения сканов не установлена.')
@@ -141,7 +143,31 @@ def ocr(image):
         raise ReadError('скан распознаётся слишком долго.')
     if r.returncode:
         raise ReadError('скан не удалось распознать.')
-    return r.stdout.decode('utf-8', errors='replace')
+    lines = {}
+    for row in r.stdout.decode('utf-8', errors='replace').split('\n')[1:]:
+        c = row.split('\t')
+        if len(c) > 11 and c[11].strip():
+            x, y, w, h = map(int, c[6:10])
+            lines.setdefault(tuple(map(int, c[1:5])), []).append((c[11].strip(), x, x + w, y, y + h))
+    return [(statistics.median(w[3] for w in row), statistics.median(w[4] for w in row), sorted((w[:3] for w in row), key=lambda w: w[1])) for _, row in sorted(lines.items())]
+
+
+def ocr(image):
+    """Страница скана для stolbcy.join: строки слов, таблицы, размер шрифта"""
+    image = ImageOps.exif_transpose(image).convert('L')
+    if max(image.size) < 1800:  # мелкие фото читаются лучше после увеличения
+        k = 1800 / max(image.size)
+        image = image.resize((int(image.width * k), int(image.height * k)))
+    image, tables, pictures = ramki.read(image)
+    cells = []
+    for sheet, starts in ramki.column(pictures):
+        texts = [[] for _ in starts]
+        for top, bottom, words in _tsv(sheet):
+            texts[max(0, bisect.bisect(starts, (top + bottom) / 2) - 1)].append(' '.join(w[0] for w in words))
+        cells += texts
+    lines = _tsv(image)
+    em = 1.4 * statistics.median([b - a for a, b, _ in lines] or [30])
+    return lines, [(top, [[[] if c is None else cells[c] for c in row] for row in rows]) for top, *_, rows in tables], em
 
 
 def _broken(text):
@@ -156,13 +182,29 @@ def _russian(text):
     return ''.join(bytes([ord(c)]).decode('cp1251', 'replace') if 127 < ord(c) < 256 else c for c in text) if strange > 20 and strange > len(re.findall('[a-zA-Zа-яА-Я]', text)) else text
 
 
+def _page(page):
+    """Страница PDF для stolbcy.join. Таблицы в рамках читаются по ячейкам, остальное складывается из слов."""
+    words = page.extract_words(x_tolerance=1.5)
+    if not words:
+        return [], [], 10
+    em, tables = statistics.median(w['bottom'] - w['top'] for w in words), []
+    if 5 < len(page.edges) < 5000:
+        for t in page.find_tables():
+            if max(len(r.cells) for r in t.rows) > 1 and sum(map(bool, t.cells)) > 1:
+                tables.append((t.bbox, [[_russian(c or '').split('\n') for c in row] for row in t.extract(x_tolerance=1.5)]))
+    inside = lambda w, box: box[0] <= (w['x0'] + w['x1']) / 2 <= box[2] and box[1] <= (w['top'] + w['bottom']) / 2 <= box[3]
+    rest = [(w['text'], w['x0'], w['x1'], w['top'], w['bottom']) for w in words if not any(inside(w, box) for box, _ in tables)]
+    return stolbcy.lines(rest, em), [(box[1], rows) for box, rows in tables], em
+
+
 def _pdf(data):
     pages, scans = [], []
     pictures = pypdfium2.PdfDocument(data)
     try:
         with pdfplumber.open(io.BytesIO(data)) as pdf, concurrent.futures.ThreadPoolExecutor(WORKERS) as pool:
             for i, page in enumerate(pdf.pages):
-                text, scan = _russian(page.extract_text(x_tolerance=1.5) or ''), None
+                seen, scan = _page(page), None
+                text = _russian(stolbcy.join([seen]))
                 empty, broken = len(text.strip()) < 30 and bool(page.images), _broken(text)
                 stamped = len(text) < 600 and any(x['width'] * x['height'] > page.width * page.height / 2 for x in page.images)  # скан, поверх которого есть только штамп
                 if (empty or broken) and len(scans) == MAX_SCAN_PAGES:
@@ -172,13 +214,13 @@ def _pdf(data):
                         scans[-WORKERS].exception()
                     scan = pool.submit(ocr, pictures[i].render(scale=300 / 72).to_pil().convert('L'))
                     scans.append(scan)
-                pages.append((text, scan, empty or broken))
+                pages.append((seen, len(text), scan, empty or broken))
                 page.close()
-            read = [(text, scan and scan.result(), sure) for text, scan, sure in pages]
+            read = [(seen, long, scan and scan.result(), sure) for seen, long, scan, sure in pages]
     finally:
         pictures.close()
-    pages = [(scan, True) if scan and (sure or len(scan) > 1.3 * len(text)) else (text, False) for text, scan, sure in read]
-    return '\n'.join(x for x, _ in pages), any(x for _, x in pages)
+    pages = [(scan, True) if scan and (sure or len(stolbcy.join([scan])) > 1.3 * long) else (seen, False) for seen, long, scan, sure in read]
+    return _russian(stolbcy.join([x for x, _ in pages])), any(x for _, x in pages)
 
 
 def _pictures(data):
@@ -189,7 +231,18 @@ def _pictures(data):
             with Image.open(io.BytesIO(z.read(n))) as image:
                 if min(image.size) > 400:  # мельче бывают только логотипы и печати
                     out.append(ocr(image))
-    return '\n'.join(out)
+    return stolbcy.join(out)
+
+
+def _words(cell):
+    """Абзацы ячейки Word. Перенос строки и табуляция внутри абзаца тоже разделяют слова."""
+    out = ['']
+    for t in cell.iter():
+        tag = t.tag.rsplit('}', 1)[-1] if isinstance(t.tag, str) else ''
+        if tag == 'p':
+            out.append('')
+        out[-1] += (t.text or '') if tag == 't' else ' ' if tag in ('br', 'cr', 'tab') else ''
+    return out
 
 
 def _docx(data):
@@ -200,12 +253,11 @@ def _docx(data):
         if isinstance(block, Paragraph):
             out.append(block.text)
         elif isinstance(block, Table):
+            rows = []
             for row in block.rows:
-                cells = []
-                for c in row.cells:  # объединённые ячейки повторяются
-                    if not cells or cells[-1] is not c._tc:
-                        cells.append(c._tc)
-                out.append(' | '.join(''.join(t.text or '' for t in tc.iter() if t.tag.endswith('}t')) for tc in cells))
+                cells = [c._tc for c in row.cells]  # объединённые ячейки повторяются
+                rows.append([[] if i and tc is cells[i - 1] else _words(tc) for i, tc in enumerate(cells)])
+            out += stolbcy.table(rows)
     return '\n'.join(out)
 
 
@@ -220,7 +272,10 @@ def _cell(v):
 
 
 def _rows(rows):
-    return [' | '.join(r).strip(' |') for r in rows if any(r)]
+    """Строки листа Excel. Столбцы, пустые на всём листе, пропускаются, остальные стоят на своих местах: по ним видно, к какому заголовку относится число."""
+    rows = [r for r in rows if any(r)]
+    used = [i for i in range(max(map(len, rows), default=0)) if any(i < len(r) and r[i].strip() for r in rows)]
+    return [' | '.join(r[i] if i < len(r) else '' for i in used).rstrip(' |') for r in rows]
 
 
 def _xlsx(data):
@@ -262,7 +317,7 @@ def read(name, data):
                 if sum(i.file_size for i in z.infolist()) > MAX_UNZIPPED:
                     raise ReadError('файл слишком большой.')
         if ext in IMAGES:
-            text, scan = ocr(Image.open(io.BytesIO(data))), True
+            text, scan = stolbcy.join([ocr(Image.open(io.BytesIO(data)))]), True
         elif ext == '.pdf':
             text, scan = _pdf(data)
         else:
