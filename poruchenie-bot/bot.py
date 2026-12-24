@@ -190,6 +190,16 @@ def main():
     except Exception as e:
         sys.exit(f'Telegram не принял токен или недоступен: {type(e).__name__}')
     log(f'бот работает, остановится через {minutes} мин; ИИ {"подключён" if ai.connected() else "не подключён"}')
+    # Только количество: сами номера в открытый журнал не пишем.
+    odd = sum(not 6 <= len(str(i)) <= 12 for i in allowed)
+    started = 0
+    for i in allowed:
+        try:
+            tg.call('getChat', chat_id=i)
+            started += 1
+        except Exception:
+            pass  # человек ещё не нажал «Старт»
+    log(f'в списке: {len(allowed)}, странной длины: {odd}, уже нажали «Старт»: {started}')
     Bot(tg, allowed).run(minutes * 60)
     log('время вышло, бот остановлен')
 
