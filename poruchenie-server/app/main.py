@@ -186,6 +186,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
 
 def open_browser(url):
+    if '--no-browser' in sys.argv:
+        return
     if os.name != 'nt':
         return print(url, flush=True)
     for base in ('ProgramFiles(x86)', 'ProgramFiles', 'LOCALAPPDATA'):
@@ -217,8 +219,7 @@ def main():
     url = f'http://127.0.0.1:{server.server_port}/?k={app.token}'
     with open(run_file, 'w', encoding='utf-8') as f:
         json.dump({'url': url}, f)
-    if '--no-browser' not in sys.argv:
-        open_browser(url)
+    open_browser(url)
 
     def watch():
         while time.time() - app.seen < QUIT_SECONDS or app.job or app.download.active:

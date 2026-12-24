@@ -88,6 +88,7 @@ before = running('pythonw.exe')
 launch()  # повторное нажатие на ярлык не должно открыть вторую копию
 time.sleep(4)
 print('процессов программы до и после второго запуска:', before, running('pythonw.exe'))
+assert running('pythonw.exe') == before
 for p in glob.glob(DATA + r'\**\*', recursive=True):  # тексты документов на диск попадать не должны
     if os.path.isfile(p) and not p.endswith('.gguf'):
         raw = open(p, 'rb').read()
