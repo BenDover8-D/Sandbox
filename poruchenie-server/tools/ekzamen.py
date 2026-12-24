@@ -2,6 +2,7 @@
 Запуск: ekzamen.py МОДЕЛЬ КОМПЛЕКТ [КОМПЛЕКТ …], например ekzamen.py 4b n1 k1 b. Строки с «##» это ответы целиком: по ним счёт повторяется без ИИ командой ekzamen.py --log ФАЙЛ."""
 import json
 import os
+import re
 import sys
 import time
 import urllib.request
@@ -24,7 +25,8 @@ def load(name):
         want = json.load(f)
     if not isinstance(next(iter(want['fields'].values())), dict):  # комплекты a, b, c: значение целиком
         exact = DATES + NUMBERS + DIGITS + ('empty', 'sender_country', 'receiver_country', 'origin')
-        want['fields'] = {k: {'k': 'документ', **({'est': [v]} if k in exact else {'slova': [check.squash(v)]})} if (v := want['fields'].get(k)) else {'k': 'не важно' if k in OPEN else 'пусто'} for k in FIELDS}
+        plain = lambda k, v: re.sub(r'^(Казахстан|КНР|Китай|Россия),\s*', '', v) if k.endswith('_address') else v  # страна в поручении стоит отдельно
+        want['fields'] = {k: {'k': 'документ', **({'est': [v, *(['Китай'] if name == 'a' and k == 'receiver_country' else [])]} if k in exact else {'slova': [check.squash(plain(k, v))]})} if (v := want['fields'].get(k)) else {'k': 'не важно' if k in OPEN else 'пусто'} for k in FIELDS}
     files = [n for n in sorted(os.listdir(folder)) if n != 'otvet.json']
     docs = []
     for n in files:
@@ -38,9 +40,9 @@ def right(spec, value):
         return not value
     if not value:
         return False
-    if 's' in spec:
+    if 'ot' in spec:
         d = check.to_date(value)
-        return bool(d) and check.to_date(spec['s']) <= d <= check.to_date(spec['po'])
+        return bool(d) and check.to_date(spec['ot']) <= d <= check.to_date(spec['do'])
     if 'est' in spec:
         same = lambda s: check.COUNTRIES.get(s.lower(), s.lower())
         return same(value) in map(same, spec['est'])

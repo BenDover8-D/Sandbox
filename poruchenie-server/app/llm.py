@@ -216,21 +216,21 @@ class Engine:
         self.stop()
         raise AIError('ИИ слишком долго запускается.')
 
-    def extract(self, model, docs, company, progress, cancelled):
-        """Поля поручения. docs: [(имя, текст)]; progress(этап, доля 0..1)"""
+    def extract(self, model, docs, company, progress, cancelled, fields=None, more=()):
+        """Поля поручения. docs: [(имя, текст)]; progress(этап, доля 0..1). Второй вопрос по тем же документам: more это [прошлый ответ, новый вопрос], fields это схема ответа."""
         system = PROMPT.format(company=f' ({company})' if company else '',
                                fields='\n'.join(f'- {k}: {n}. {h}' for k, (_, n, h) in FIELDS.items()))
         user = '\n\n'.join(f'<документ имя="{n}">\n{t}\n</документ>' for n, t in docs)
-        return self.ask(model, system, user, {k: {'type': 'string'} for k in FIELDS}, progress, cancelled)
+        return self.ask(model, system, user, fields or {k: {'type': 'string'} for k in FIELDS}, progress, cancelled, more)
 
-    def ask(self, model, system, user, fields, progress, cancelled):
-        """Ответ ИИ: {код поля: текст}. fields: {код: схема JSON}"""
+    def ask(self, model, system, user, fields, progress, cancelled, more=()):
+        """Ответ ИИ: {код поля: текст}. fields: {код: схема JSON}, more: продолжение беседы, по очереди ответ ИИ и следующий вопрос."""
         while not self.lock.acquire(timeout=1):
             progress('ИИ занят другим документом, жду', 0)
             if cancelled():
                 raise AIError('Остановлено.')
         try:
-            return self._ask(model, system, user, fields, progress, cancelled)
+            return self._ask(model, system, user, fields, progress, cancelled, more)
         except (OSError, http.client.HTTPException) as e:
             self.stop()
             raise AIError('Связь с ИИ прервалась. Попробуйте ещё раз.') from e
@@ -238,10 +238,10 @@ class Engine:
             self.used = time.time()
             self.lock.release()
 
-    def _ask(self, model, system, user, fields, progress, cancelled):
+    def _ask(self, model, system, user, fields, progress, cancelled, more):
         progress('Запускаю ИИ', 0)
         self.start(model, cancelled)
-        c, r = self._http('POST', '/tokenize', {'content': system + user})
+        c, r = self._http('POST', '/tokenize', {'content': system + user + ''.join(more)})
         size = len(json.loads(r.read())['tokens'])
         c.close()
         if size > CONTEXT - ANSWER - 200:
@@ -251,7 +251,7 @@ class Engine:
         c, r = self._http('POST', '/v1/chat/completions', {
             'temperature': 0, 'max_tokens': ANSWER, 'stream': True, 'return_progress': True, 'cache_prompt': True,
             'chat_template_kwargs': {'enable_thinking': False},
-            'messages': [{'role': 'system', 'content': system}, {'role': 'user', 'content': user}],
+            'messages': [{'role': 'system', 'content': system}, {'role': 'user', 'content': user}, *({'role': ('assistant', 'user')[i % 2], 'content': x} for i, x in enumerate(more))],
             'response_format': {'type': 'json_schema', 'json_schema': {'name': 'otvet', 'strict': True, 'schema': schema}}})
         try:
             if r.status != 200:
@@ -278,6 +278,6 @@ class Engine:
         try:
             text = text.rpartition('</think>')[2]
             answer = json.loads(text[text.index('{'):text.rindex('}') + 1])
-            return {k: str(answer.get(k) or '') for k in fields}
+            return {k: (answer.get(k) if isinstance(answer.get(k), dict) else {}) if f['type'] == 'object' else str(answer.get(k) or '') for k, f in fields.items()}
         except (ValueError, AttributeError) as e:
             raise AIError('ИИ ответил непонятно. Попробуйте ещё раз.') from e

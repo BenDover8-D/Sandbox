@@ -3,18 +3,12 @@ import re
 from datetime import date
 
 from fields import COUNTRY, DATES, DIGITS, FIELDS, NAMES, NUMBERS
+from strany import COUNTRIES, TITLES, country, named
 
 MONTHS = ['январ', 'феврал', 'март', 'апрел', 'ма', 'июн', 'июл', 'август', 'сентябр', 'октябр', 'ноябр', 'декабр']
-COUNTRIES = {'россия': '643', 'российская федерация': '643', 'рф': '643', 'китай': '156', 'кнр': '156',
-             'китайская народная республика': '156', 'казахстан': '398', 'республика казахстан': '398',
-             'беларусь': '112', 'республика беларусь': '112', 'узбекистан': '860', 'кыргызстан': '417', 'киргизия': '417',
-             'монголия': '496', 'таджикистан': '762', 'туркменистан': '795', 'азербайджан': '031'}
-IN_ADDRESS = {'156': r'china|кита|кнр|shanghai|xiamen|beijing', '398': r'kazakhstan|казахстан|алматы|астана',
-              '643': r'russia|росси|г\. ?москва|петербург', '112': r'belarus|беларус|минск'}
-TITLES = {'643': 'Россия', '156': 'Китай', '398': 'Казахстан', '112': 'Беларусь'}
 # слова, рядом с которыми число действительно означает это поле
-NEAR = {'places': r'мест', 'net_kg': r'нетто', 'gross_kg': r'брутто', 'containers': r'контейнер|количество|кол-во',
-        'tare_kg': r'тар[аы]', 'rate': r'ставк|стоимост|руб|цена'}
+NEAR = {'places': r'мест|кип|рулон|пакет|паллет|поддон|короб|ящик|боч|бэг|мешк|ctns|cartons|cases|packages|pkgs|pallets', 'net_kg': r'нетто|n\.? ?w\b|\bnet\b',
+        'gross_kg': r'брутто|g\.? ?w\b|\bgross\b', 'containers': r'контейнер|количество|кол-во|\d\s?[xх×*]\s?(20|40|45)|container', 'tare_kg': r'тар[аы]|собственн\w+ (вес|масс)|\btare\b', 'rate': r'ставк|стоимост|руб|цена'}
 
 
 def squash(s):
@@ -53,12 +47,32 @@ def numbers_in(text):
     return found
 
 
+def number_in(n, text):
+    """Есть ли число в строке, в том числе в тоннах или тысячах рублей: 26 500 как «26,5 т»."""
+    return float(n) in numbers_in(text) or n >= 1000 and n / 1000 in numbers_in(text) and bool(re.search(r'(?<![а-яa-z])(т|тн|тонн\w*|тыс\w*|mt|tons?|tonnes?)(?![а-яa-z])', text, re.I))
+
+
 def date_in(d, text):
     t = text.lower()
     for m in re.finditer(r'(\d{1,2})[./-](\d{1,2})(?:[./-](\d{2,4}))?', t):
         if (int(m[1]), int(m[2])) == (d.day, d.month) and (not m[3] or int(m[3]) % 100 == d.year % 100):
             return True
     return d.isoformat() in t or bool(re.search(rf'(?<!\d)0?{d.day}(?!\d)', t) and MONTHS[d.month - 1] in t)
+
+
+MISREAD = str.maketrans('OОоoQDЗзБбlI|!ВSТ', '00000033661111857')
+
+
+def misread(value, docs):
+    """Похожее число в скане, где распознавание спутало один-два знака: (файл, строка) или None."""
+    n = len(value)
+    for name, text in docs if value.isdigit() and n > 3 else ():
+        for line in text.split('\n'):
+            s = re.sub(r'(?<=\d)[ \u00a0](?=\d)', '', line.translate(MISREAD))
+            for m in re.finditer(rf'(?<!\d)\d{{{n}}}(?!\d)', s):
+                if sum(a != b for a, b in zip(m[0], value)) <= (1 if n < 9 else 2):
+                    return name, line
+    return None
 
 
 def locate(key, value, docs):
@@ -71,9 +85,8 @@ def locate(key, value, docs):
         return None if value == 'Да' else (docs[0][0], 'слова «порожние» в документах нет', True)
     if key in COUNTRY:
         code = COUNTRIES.get(value.lower())
-        stems = {squash(c)[:6] for c, x in COUNTRIES.items() if x == code and len(c) > 3} or {squash(value)[:6]}
-        hits = [(n, line) for n, t in docs for line in t.split('\n') if any(x in squash(line) for x in stems)]
-        near = {'sender_country': r'отправител|погрузк|поставщик', 'receiver_country': r'получател', 'origin': r'происхожд'}[key]
+        hits = [(n, line) for n, t in docs for line in t.split('\n') if (code in named(line) if code else squash(value)[:6] in squash(line))]
+        near = {'sender_country': r'отправител|погрузк|поставщик|seller|shipper|sender', 'receiver_country': r'получател|consignee|buyer|receiver', 'origin': r'происхожд|origin|made in'}[key]
         sure = [h for h in hits if re.search(near, h[1], re.I)]
         return (*sure[0], True) if sure else (*hits[0], False) if hits else None
     weak = None
@@ -82,7 +95,7 @@ def locate(key, value, docs):
             if key in DATES:
                 ok = date_in(to_date(value), line)
             elif key in NUMBERS:
-                ok = float(to_number(value)) in numbers_in(line)
+                ok = number_in(to_number(value), line)
                 if ok and not re.search(NEAR[key], line, re.I):
                     weak, ok = weak or (n, line, False), False
             elif key in DIGITS:
@@ -214,9 +227,8 @@ def remarks(values, numbers):
     if v['gng'] and v['tnved'] and v['gng'][:6] != v['tnved'][:6]:
         out.append(f'Коды ГНГ {v["gng"]} и ТН ВЭД {v["tnved"]} расходятся в первых 6 знаках')
     for who, title in (('sender', 'Грузоотправитель'), ('receiver', 'Грузополучатель')):
-        code = COUNTRIES.get(v[f'{who}_country'].lower())
-        seen = {c for c, rx in IN_ADDRESS.items() if re.search(rx, v[f'{who}_address'].lower())}
-        if code and seen and code not in seen:
+        real = country(v[f'{who}_address'])
+        if real and v[f'{who}_country'] and COUNTRIES.get(v[f'{who}_country'].lower()) != COUNTRIES[real[0].lower()]:
             out.append(f'{title}: страна не совпадает с адресом')
     if v['forwarder_inn'] and not inn_ok(v['forwarder_inn']):
         out.append('ИНН экспедитора: контрольная цифра не сходится')

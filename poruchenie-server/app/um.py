@@ -1,0 +1,154 @@
+"""Заполняет поручение, как опытный сотрудник. ИИ списывает данные из документов, программа проверяет их и выводит недостающее, берёт остальное из похожего прошлого поручения,
+а потом ИИ второй раз смотрит на то, что осталось пустым или сомнительным, и пишет к каждому выводу основание."""
+import ast
+import json
+import re
+
+import check
+import pamyat
+import vyvod
+from fields import DATES, FIELDS, NAMES, NUMBERS
+from strany import low
+from uliki import ARRIVE, FORM, READY, paragraphs
+
+# поле: (есть ли о чём спрашивать, как рассуждает опытный сотрудник)
+TIPS = {
+    'forwarder_name': (r'экспедитор', 'компания, с которой у нас договор транспортной экспедиции и которой мы платим; не наша компания и не заказчик'),
+    'forwarder_details': (r'экспедитор', 'название, ИНН, КПП и адрес этой же компании'),
+    'forwarder_inn': (r'экспедитор[\s\S]*инн|инн[\s\S]*экспедитор', 'только из документов'),
+    'contract': (r'договор', 'договор между нами и экспедитором, а не договор с заказчиком'),
+    'sender_name': (FORM.lower() + r'|\b(ltd|co|llc|inc)\b|отправител', 'кто отдаёт груз. В письме это обычно сам автор письма или его поставщик'),
+    'sender_inn': (r'инн', 'только из документов'),
+    'sender_country': (r'', 'по адресу или городу отправителя'),
+    'sender_address': (r'адрес|ул\.|улиц|г\.|street|road|склад|погрузк', 'где забирают груз: склад, терминал, адрес погрузки'),
+    'receiver_name': (FORM.lower() + r'|\b(ltd|co|llc|inc)\b|получател', 'кому везут груз'),
+    'receiver_country': (r'', 'по адресу или городу получателя'),
+    'receiver_address': (r'адрес|ул\.|улиц|г\.|street|road|склад', 'адрес того, кому везут'),
+    'route': (r'станц|маршрут|из |в |до ', 'станции отправления, погранперехода и назначения через « - »; если станции не названы, города отправления и назначения'),
+    'ready_from': (READY + '|числ', 'первый день, когда груз готов, его грузят, отгружают, подают или вывозят. Год, если он не назван, возьми из даты документа'),
+    'ready_to': (READY + '|числ', 'последний день готовности или погрузки; если день один, повтори его'),
+    'delivery_from': (ARRIVE + '|суток|дней|срок', 'первый день доставки. Если назван срок в сутках, прибавь его к дню готовности'),
+    'delivery_to': (ARRIVE + '|суток|дней|срок', 'последний день доставки; «до 5 марта» это 5 марта'),
+    'cargo': (r'груз|товар|везти|отправ|порожн|goods|cargo', 'что везут, в именительном падеже; если везут пустые контейнеры, так и напиши: Порожние контейнеры'),
+    'gng': (r'гнг', 'только из документов'),
+    'tnved': (r'тн ?вэд|hs ?code|код товара', 'только из документов'),
+    'origin': (r'происхожд|origin|made in|производ', 'где произведён груз; если не сказано, страна отправителя'),
+    'places': (r'мест|кип|рулон|пакет|пал+ет|короб|ящик|мешк|боч|бэг|биг|ctns|cartons|cases|pkgs|шт', 'сколько всего мешков, рулонов, пакетов, ящиков; если названо на один контейнер, умножь на число контейнеров; число контейнеров сюда не пиши'),
+    'net_kg': (r'нетто|вес|масс|тонн|\bт\b|кг|n\.?w|net', 'чистый вес всего груза в килограммах без тары; вес на один контейнер умножь на число контейнеров'),
+    'gross_kg': (r'брутто|вес|масс|тонн|\bт\b|кг|g\.?w|gross', 'вес всего груза с упаковкой в килограммах, без веса самих контейнеров'),
+    'containers': (r'контейнер|40|20|hc', 'сколько контейнеров едет'),
+    'tare_kg': (r'\bтар[аыеу]\b|собственн\w+ (вес|масс)|tare', 'вес одного пустого контейнера в килограммах'),
+    'rate': (r'ставк|стоимост|руб', 'сколько мы платим экспедитору за один контейнер; бери последнее соглашение, маршрут и размер контейнера этой перевозки'),
+    'service': (r'ставк|включ|услуг', 'абзац о ставке экспедитора и о том, что в неё включено'),
+}
+ASK = '''Программа проверила твой ответ и поправила его, как показано выше. Часть полей осталась пустой или вызывает сомнение. Теперь работай как опытный сотрудник отдела перевозок: перечитай документы и выведи эти поля из того, что в них сказано другими словами. Считать и делать выводы теперь можно, но только из документов.
+
+По каждому полю сначала напиши основание, потом значение:
+osnovanie: короткая цитата из документа или расчёт, до 15 слов;
+znachenie: само значение. Для чисел можно записать действие, например 3*21000.
+Если в документах нет ничего, из чего это следует, оставь обе строки пустыми. Компании, ИНН, коды и суммы, которых нет в документах, не придумывай.
+
+Поля:
+{fields}'''
+
+
+def questions(found, docs):
+    """О чём спросить второй раз: {поле: в чём сомнение}"""
+    text, out = low(' '.join(t for _, t in docs)), {}
+    abroad = found['sender_country']['value'] not in ('', 'Россия')
+    for k, (about, _) in TIPS.items():
+        f = found[k]
+        if f['value'] and f['status'] != 'check' or not re.search(about, text) or k == 'sender_inn' and abroad:
+            continue
+        out[k] = f['value'] and (f['note'] or 'значение не нашлось в документах')
+    return out
+
+
+def _count(text, known):
+    """Число из ответа ИИ. Действие вроде «3*21000» считает программа, и только если все числа в нём взяты из документов."""
+    s = re.sub(r'(?<=\d)[ \u00a0\u202f](?=\d{3}(?!\d))', '', re.sub(r'(?i)\s*(кг|шт|мест\w*|руб\w*|контейнер\w*)\.?', '', text)).replace('×', '*').replace('х', '*').replace('x', '*').replace(',', '.').split('=')[0].strip()
+    if re.fullmatch(r'\d+(\.\d+)?', s):
+        return s
+    if not re.fullmatch(r'[\d.\s*+/()-]{3,60}', s):
+        return None
+
+    def value(x):
+        if isinstance(x, ast.BinOp) and type(x.op) in (ast.Add, ast.Sub, ast.Mult, ast.Div):
+            a, b = value(x.left), value(x.right)
+            return a + b if isinstance(x.op, ast.Add) else a - b if isinstance(x.op, ast.Sub) else a * b if isinstance(x.op, ast.Mult) else a / b
+        if isinstance(x, ast.Constant) and (float(x.value) in known or x.value == 1000 or x.value / 1000 in known):
+            return x.value
+        raise ValueError
+    try:
+        n = value(ast.parse(s, mode='eval').body)
+    except (ValueError, SyntaxError, ZeroDivisionError):
+        return None
+    return str(vyvod.amount(str(round(n, 3)))) if n > 0 else None
+
+
+def merge(found, answer, docs):
+    """Второй ответ ИИ. Берётся то, что подтверждается документами: само значение, цитата или расчёт."""
+    text = ' '.join(t for _, t in docs)
+    known, whole = check.numbers_in(text), check.squash(text)
+    for k, x in answer.items():
+        raw, why = str(x.get('znachenie') or '').strip(), ' '.join(str(x.get('osnovanie') or '').split())[:200]
+        computed = raw and k in NUMBERS and _count(raw, known)
+        value = check.normal(k, computed or raw) if raw else None
+        if not value or check.squash(value) in ('', 'нет', 'пусто', 'неуказано', check.squash(found[k]['value'])):
+            continue
+        place = check.locate(k, value, docs)
+        if k in vyvod.STRICT and not place:
+            continue
+        words = [check.squash(w) for w in re.findall(r'[\w.,-]{4,}', why)]
+        proved = place or computed and computed != raw or words and sum(w in whole for w in words) >= 0.6 * len(words)
+        if found[k]['value'] and not proved:
+            continue
+        note = why if proved else 'ИИ предположил это сам, в документах основания не видно' + (f': {why}' if why else '')
+        vyvod.put(found, k, value, note or 'ИИ нашёл со второго раза', vyvod.THOUGHT if proved else 'check', place[:2] if place else ('', ''))
+
+
+def first(answer, docs, past=(), memory=None):
+    """Поля после первого ответа ИИ: проверка по документам, выводы программы, похожее прошлое поручение."""
+    found, numbers = check.fields(answer, docs), check.containers(docs)
+    vyvod.complete(found, docs, numbers)
+    base = pamyat.similar(found, docs, past)
+    if base:
+        pamyat.take(found, base)
+        vyvod.complete(found, docs, numbers)
+    if memory:
+        memory.correct(found)
+    return found, numbers, base
+
+
+def last(found, numbers, base, docs, past=(), memory=None):
+    vyvod.complete(found, docs, numbers)
+    pamyat.rest(found, base, past)
+    if memory:
+        memory.correct(found)
+    values = {k: f['value'] for k, f in found.items()}
+    doubt = [] if found['rate']['status'] in ('ok', vyvod.THOUGHT) else check.other_rates(values['rate'], docs)
+    return {'fields': found, 'containers': numbers, 'remarks': doubt + check.remarks(values, numbers), 'base': f'{pamyat.title(base[0])} ({base[1]})' if base else ''}
+
+
+def fill(engine, model, docs, company, progress, cancelled, past=(), memory=None, log=None):
+    """Готовое поручение. past: поля прошлых поручений, memory: ещё и исправления человека. log: сюда складываются ответы ИИ для экзамена."""
+    log = {} if log is None else log
+    past = memory.past() if memory else past
+    log['answer'] = answer = engine.extract(model, docs, company, progress, cancelled)
+    found, numbers, base = first(answer, docs, past, memory)
+    if asked := questions(found, [(n, paragraphs(t)) for n, t in docs]):
+        listed = '\n'.join(f'- {k}: {NAMES[k]}. ' + (f'Сейчас «{found[k]["value"]}», сомнение: {why}. ' if why else '') + TIPS[k][1] for k, why in asked.items())
+        part = {'type': 'object', 'additionalProperties': False, 'required': ['osnovanie', 'znachenie'], 'properties': {'osnovanie': {'type': 'string'}, 'znachenie': {'type': 'string'}}}
+        now = json.dumps({k: found[k]['value'] for k in FIELDS}, ensure_ascii=False)
+        log['asked'], log['second'] = asked, engine.extract(model, docs, company, lambda stage, share: progress('ИИ додумывает недостающее', share), cancelled,
+                                                            {k: part for k in asked}, [now, ASK.format(fields=listed)])
+        merge(found, log['second'], docs)
+    return last(found, numbers, base, docs, past, memory)
+
+
+def rules(answer, docs, company='', past=(), second=None):
+    """То же по сохранённым ответам ИИ, без самого ИИ."""
+    found, numbers, base = first(answer, docs, past)
+    if second:
+        merge(found, second, docs)
+    return last(found, numbers, base, docs, past)

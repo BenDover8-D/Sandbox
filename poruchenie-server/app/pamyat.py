@@ -1,0 +1,174 @@
+"""Память программы: поля прошлых поручений и исправления человека. Лежит только на этом компьютере, в файле, который открыт только его владельцу.
+Сами документы сюда не попадают. По прошлым поручениям программа заполняет похожую перевозку, а исправленное однажды больше не путает."""
+import json
+import os
+import re
+import threading
+from datetime import date
+
+import llm
+from check import squash, to_date, to_number
+from strany import low
+from uliki import FORM, amount, human
+from vyvod import THOUGHT, put, same, stations
+
+PAST = 'past'
+MAX_ORDERS = 3000
+# поля, которые от перевозки к перевозке не меняются, пока те же стороны и груз
+GROUPS = {'forwarder_name': ('forwarder_name', 'forwarder_details', 'forwarder_inn', 'contract', 'registry_number'), 'sender_name': ('sender_name', 'sender_inn', 'sender_country', 'sender_address'),
+          'receiver_name': ('receiver_name', 'receiver_country', 'receiver_address', 'destination'), 'cargo': ('cargo', 'gng', 'tnved', 'origin'), 'route': ('route',), 'client': ('client',)}
+STABLE = [k for keys in GROUPS.values() for k in keys]
+
+
+def core(name):
+    """Название без формы собственности и реквизитов: «ООО «Ромашка», ИНН …» и «Ромашка» это одна компания."""
+    name = re.split(r',|\bИНН\b|\bБИН\b', name)[0]
+    return squash(re.sub(rf'^\W*{FORM}\b|\b(co|ltd|llc|inc|limited|gmbh)\b\.?', '', name, flags=re.I))
+
+
+def stems(text):
+    return [w[:6] for w in re.findall('[а-яa-z]{5,}', low(re.sub(r'\(.*?\)|\b(ГНГ|ЕТСНГ|ТН ВЭД).*', '', text)))]
+
+
+def title(p):
+    return f'поручение № {p.get("number") or "без номера"}' + (f' от {p["date"]}' if p.get('date') else '')
+
+
+def when(p):
+    return to_date(p.get('date') or '') or date.min
+
+
+class Memory:
+    def __init__(self):
+        self.path, self.lock = os.path.join(llm.data_dir(), 'pamyat.json'), threading.Lock()
+        try:
+            with open(self.path, encoding='utf-8') as f:
+                saved = json.load(f)
+        except (OSError, ValueError):
+            saved = {}
+        self.orders, self.fixes = list(saved.get('orders', [])), list(saved.get('fixes', []))
+
+    def save(self):
+        part = self.path + '.part'
+        with open(os.open(part, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), 'w', encoding='utf-8') as f:
+            json.dump({'orders': self.orders, 'fixes': self.fixes}, f, ensure_ascii=False)
+        os.replace(part, self.path)
+
+    def past(self):
+        return [o['fields'] for o in self.orders]
+
+    def state(self):
+        last = max(self.past(), key=when, default=None)
+        return {'orders': len(self.orders), 'fixes': len(self.fixes), 'last': last and title(last)}
+
+    def add(self, id, values, before=None):
+        """Поручение, которое человек проверил и выдал. id: одно и то же поручение могли выгрузить несколько раз. before: что программа поставила сама."""
+        values = {k: ' '.join(str(v).split()) for k, v in values.items() if str(v or '').strip()}
+        with self.lock:
+            twin = lambda o: o['id'] == id or values.get('number') and all(squash(o['fields'].get(k, '')) == squash(values.get(k, '')) for k in ('number', 'date', 'forwarder_inn'))
+            self.orders = [o for o in self.orders if not twin(o)][-MAX_ORDERS + 1:] + [{'id': id, 'fields': values}]
+            for k in STABLE if before else ():
+                was, now = before.get(k, ''), values.get(k, '')
+                if was and now and squash(was) != squash(now):
+                    self.fixes = [f for f in self.fixes if (f['key'], squash(f['was'])) != (k, squash(was))][-MAX_ORDERS + 1:] + [{'key': k, 'was': was, 'now': now, 'from': title(values)}]
+            self.save()
+
+    def clear(self):
+        with self.lock:
+            self.orders, self.fixes = [], []
+            self.save()
+
+    def correct(self, found):
+        """Ставит то, на что человек уже исправлял такое же значение."""
+        for f in self.fixes:
+            if found[f['key']]['value'] and squash(found[f['key']]['value']) == squash(f['was']):
+                put(found, f['key'], f['now'], f'так вы исправили, {f["from"]}', PAST)
+
+
+def similar(found, docs, past):
+    """Похожее прошлое поручение: (поля, чем похоже) или None. Сравниваются и найденные поля, и сам текст документов: в коротком письме ИИ мог ничего не найти."""
+    text = squash(' '.join(t for _, t in docs))
+    words = low(' '.join(t for _, t in docs))
+    value = lambda k: found[k]['value']
+    again = re.search(r'прошл\w+ (раз|поручени|отправк|перевозк|заявк)|в прошлом|как (раньше|прежде|обычно|всегда)|тех же условиях|так же|прежн|повтор|аналогич|опять|снова|ещ[её] раз|ещ[её] (одн|\d)|те же|тот же|та же|тому же|той же|того же', words)
+    best = None
+    for p in past:
+        why, score = [], 0
+        for key, about, points in (('sender_name', 'отправитель', 3), ('receiver_name', 'получатель', 3), ('forwarder_name', 'экспедитор', 2)):
+            name = core(p.get(key, ''))
+            if len(name) > 3 and (core(value(key)) == name or name in text):
+                why.append(about)
+                score += points
+        cargo = stems(p.get('cargo', ''))
+        if cargo and cargo[0] in words:
+            why.append('груз')
+            score += 1 + sum(s in words for s in cargo) / len(cargo)
+        way = [re.sub('[аеиойыьэюя]$', '', low(re.sub(r'\W.*', '', s)))[:7] for s in stations(p.get('route', ''))]
+        if len(way) > 1 and len(way[-1]) > 2 and way[-1] in words:
+            why.append('куда')
+            score += 1.5 + (len(way[0]) > 2 and way[0] in words)
+        if p.get('number') and re.search(rf'поручени\w*\s*(?:экспедитору\s*)?№?\s*{re.escape(low(p["number"]))}(?![\w/-])', words):
+            why, score = ['оно названо в документе'], score + 10
+        if score >= (2 if again else 4) and (again or len(why) > 1):
+            best = max([best or (0, date.min, None, ''), (score, when(p), p, ', '.join(why))], key=lambda x: x[:2])
+    return best and best[2:]
+
+
+def _agrees(main, now, before):
+    if main in ('forwarder_name', 'sender_name', 'receiver_name', 'client'):
+        return core(now) == core(before)
+    if main == 'cargo':
+        a, b = set(stems(now)), set(stems(before))
+        return bool(a & b)
+    a, b = stations(now), stations(before)
+    return bool(a and b) and same(a[0], b[0]) and same(a[-1], b[-1])
+
+
+def take(found, base):
+    """Стороны, договор, груз с кодами и маршрут похожего поручения. Документы важнее: берётся только то, чего в них нет."""
+    p, why = base
+    note = f'как в прошлый раз, {title(p)}'
+    for main, keys in GROUPS.items():
+        now = found[main]['value']
+        if now and not _agrees(main, now, p.get(main, '')):
+            continue
+        for k in keys:
+            was = p.get(k, '')
+            if was and (not found[k]['value'] or found[k]['status'] == 'check' and k != main or k in ('client', 'sender_name') and squash(found[k]['value']) != squash(was) and squash(found[k]['value']) in squash(was)):
+                put(found, k, was, note, PAST)
+    if p.get('empty') and not found['cargo']['value'] and found['empty']['status'] != 'ok':
+        put(found, 'empty', p['empty'], note, PAST)
+
+
+def rest(found, base, past, today=None):
+    """Последнее: ставка, количество на контейнер и срок в пути как в прошлый раз, следующий номер и сегодняшняя дата."""
+    value = lambda k: found[k]['value']
+    number = lambda k: to_number(value(k)) if value(k) else None
+    if base:
+        p, _ = base
+        was, old = lambda k: to_number(p.get(k, '') or 'x'), title(p)
+        alike = _agrees('forwarder_name', value('forwarder_name'), p.get('forwarder_name', '')) and _agrees('route', value('route'), p.get('route', '')) and value('empty') == p.get('empty', 'Нет')
+        if alike and not value('rate') and p.get('rate'):
+            put(found, 'rate', p['rate'], f'в документах ставки нет, взята из прошлого раза, {old}. Проверьте, что она ещё действует', PAST)
+        if alike and not value('service') and p.get('service') and value('rate') == p.get('rate'):
+            put(found, 'service', p['service'], f'как в прошлый раз, {old}', PAST)
+        count, before = number('containers'), was('containers')
+        if count and before and _agrees('cargo', value('cargo'), p.get('cargo', '')):
+            if not value('tare_kg') and p.get('tare_kg'):
+                put(found, 'tare_kg', p['tare_kg'], f'как в прошлый раз, {old}', PAST)
+            for k, unit in (('places', ' мест'), ('net_kg', ' кг'), ('gross_kg', ' кг')):
+                if not value(k) and was(k):
+                    each = amount(str(round(was(k) / before, 3)))
+                    put(found, k, amount(str(round(each * count, 3))), f'в прошлый раз было {human(each)}{unit} на контейнер × {human(count)}, {old}', PAST)
+        first, last, a, b = (to_date(p.get(k, '')) for k in ('ready_from', 'ready_to', 'delivery_from', 'delivery_to'))
+        start, end = (to_date(value(k)) if value(k) else None for k in ('ready_from', 'ready_to'))
+        if alike and first and a and start and not value('delivery_from') and not value('delivery_to') and a >= first:
+            put(found, 'delivery_from', f'{start + (a - first):%d.%m.%Y}', f'в прошлый раз груз шёл {(a - first).days} дней, {old}', PAST)
+            put(found, 'delivery_to', f'{(end or start) + ((b or a) - (last or first)):%d.%m.%Y}', f'срок в пути как в прошлый раз, {old}', PAST)
+    if not value('number') and value('forwarder_name'):
+        mine = [p for p in past if core(p.get('forwarder_name', '')) == core(value('forwarder_name')) and re.search(r'\d+$', p.get('number', ''))]
+        if mine:
+            p = max(mine, key=lambda p: (when(p), int(re.search(r'\d+$', p['number'])[0])))
+            put(found, 'number', re.sub(r'\d+$', lambda m: str(int(m[0]) + 1).zfill(len(m[0])), p['number']), f'следующий после последнего этому экспедитору, {title(p)}', PAST)
+    if not value('date'):
+        put(found, 'date', f'{today or date.today():%d.%m.%Y}', 'сегодняшняя дата', THOUGHT)
