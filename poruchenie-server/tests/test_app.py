@@ -171,6 +171,13 @@ def test_whole_path(server, monkeypatch):
                                    'line': 'Стоимость услуг составляет 20 000 рублей за 1 (один) 40-футовый контейнер'}
     status, x = call('POST', '/api/excel', {'values': {k: f['value'] for k, f in r['fields'].items()}, 'containers': r['containers'], 'remarks': r['remarks']})
     assert status == 200 and openpyxl.load_workbook(io.BytesIO(x)).sheetnames == ['Поручение', 'Контейнеры', 'Что проверить']
+    app.forget()
+    state = json.loads(call('GET', '/api/state')[1])
+    assert state['forget'] == 10 and state['result'] and state['docs']
+    app.issued -= main.FORGET_SECONDS + 1  # после выдачи прошло время: документы и ответ забыты
+    app.forget()
+    state = json.loads(call('GET', '/api/state')[1])
+    assert not state['docs'] and not state['result'] and not state['forget']
 
 
 def test_broken_download_is_refused(monkeypatch, tmp_path):

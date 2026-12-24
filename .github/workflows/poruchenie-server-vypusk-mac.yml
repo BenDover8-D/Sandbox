@@ -1,5 +1,5 @@
 name: Программа для Mac, выпуск
-# Выкладывает уже проверенную программу: в vypusk-mac.txt номер запуска сборки и версия.
+# Выкладывает программу: в vypusk-mac.txt номер запуска сборки и версия. Третье слово «obnovit»: взять готовую сборку и положить в неё свежие файлы app/.
 on:
   push:
     paths: ['poruchenie-server/vypusk-mac.txt']
@@ -14,9 +14,15 @@ jobs:
     steps:
       - uses: actions/checkout@v5
       - run: |
-          read run version < poruchenie-server/vypusk-mac.txt
-          test "$(gh run view $run --json conclusion -q .conclusion)" = success
+          read run version how < poruchenie-server/vypusk-mac.txt
           gh run download $run -n Poruchenie-mac -D .
+          sha=$(gh run view $run --json headSha -q .headSha)
+          if [ "$how" = obnovit ]; then
+            curl -sL https://github.com/indygreg/apple-platform-rs/releases/download/apple-codesign%2F0.29.0/apple-codesign-0.29.0-x86_64-unknown-linux-musl.tar.gz | tar xz --strip-components=1 -C /tmp --wildcards '*/rcodesign'
+            PATH=/tmp:$PATH python3 poruchenie-server/installer/obnovit_mac.py Poruchenie-mac.zip; sha=$GITHUB_SHA
+          else
+            test "$(gh run view $run --json conclusion -q .conclusion)" = success
+          fi
           python3 - <<'P'
           import os, zipfile
           with zipfile.ZipFile('primer-dokumenty.zip', 'w', zipfile.ZIP_DEFLATED) as z:
@@ -26,7 +32,7 @@ jobs:
                           z.write(f'poruchenie-server/primer/{src}/{n}', f'Вымышленные документы/{dst}/{n}')
           P
           sha256sum Poruchenie-mac.zip primer-dokumenty.zip | tee summy.txt
-          gh release create "poruchenie-mac-$version" Poruchenie-mac.zip primer-dokumenty.zip --prerelease --target "$(gh run view $run --json headSha -q .headSha)" \
+          gh release create "poruchenie-mac-$version" Poruchenie-mac.zip primer-dokumenty.zip --prerelease --target "$sha" \
             --title "Поручение экспедитору $version для Mac (пробная)" --notes "Для Mac с процессором Apple (M1 и новее), macOS 14 и новее. Документы остаются на компьютере. Программа не подписана сертификатом Apple. Документы в primer-dokumenty.zip вымышленные.
 
           SHA-256:

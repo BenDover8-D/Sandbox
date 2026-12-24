@@ -61,7 +61,7 @@ summary{cursor:pointer}
 <p id="summary" class="noprint"></p><div id="notes" class="notes noprint" hidden></div><div id="form"></div>
 <h3>Контейнеры <span class="soft" id="ccount"></span></h3>
 <div class="soft small noprint">По одному в строке: номер и, если известен, вес груза в кг.</div><textarea id="cont" rows="6" aria-label="Контейнеры"></textarea>
-<div class="row noprint"><button class="main" id="xlsx">Скачать Excel</button><button id="print">Печать или PDF</button></div></section></div>
+<div class="row noprint"><button class="main" id="xlsx">Скачать Excel</button><button id="print">Печать или PDF</button></div><p class="small soft noprint" id="forget" hidden></p></section></div>
 
 <div id="p2" role="tabpanel" aria-labelledby="t2" class="noprint" hidden>
 <section class="card"><h2>Файл Excel со списком</h2><p id="lInfo"></p>
@@ -77,7 +77,7 @@ summary{cursor:pointer}
 <div id="lBad" class="err" role="alert" hidden></div></section>
 <section class="card done" id="lDone" role="status" hidden></section><div id="lItems"></div></div>
 
-<p class="small soft noprint">Загруженные документы программа держит только в памяти и забывает, когда её закрывают. На диск она пишет лишь список договоров, его прежние копии и свои настройки.</p>
+<p class="small soft noprint">Загруженные документы программа держит только в памяти: забывает их через 10 минут после выдачи поручения, сразу после записи договора в список и при закрытии. На диске остаются лишь список договоров, его прежние копии и настройки.</p>
 <p class="small soft noprint">Версия <span id="ver"></span>. ИИ: <span id="mname"></span>. Служебная папка: <code id="ddir"></code>
 <button class="link small" id="quit">Закрыть программу</button></p>
 </main><script>
@@ -99,7 +99,7 @@ $('docs').replaceChildren(...S.docs.map(x=>el('li',{},el('span',{},x.name,el('sp
 $('fill').disabled=!S.docs.length||!S.model||!!S.job||busy>0;$('reset').disabled=!!S.job;
 show('job',S.job||busy);if(S.job){const s=Math.round(Date.now()/1000-S.job.started);$('job').querySelector('i').style.width=100*S.job.part+'%';
 $('jobText').textContent=S.job.stage+(S.job.part?' '+Math.round(100*S.job.part)+'%':'')+', прошло '+Math.floor(s/60)+' мин '+s%60+' с'}else if(busy)$('jobText').textContent='Читаю файлы, сканы читаются дольше';show('cancel',S.job);
-show('err',S.error);$('err').textContent=S.error;
+show('err',S.error);$('err').textContent=S.error;show('forget',S.forget);$('forget').textContent=`Поручение выдано. Через ${S.forget} мин программа забудет документы и этот черновик. Забыть сейчас: кнопка «Начать заново».`;
 drawList();const id=S.result?JSON.stringify(S.result):'';if(id!==shown){shown=id;S.result?result(S.result):show('resultCard',0)}}
 function result(r){show('resultCard',1);$('form').replaceChildren();let sec='',n={ok:0,check:0,missing:0};
 const T={ok:'есть в документе',check:'проверить',missing:'не найдено'};
@@ -122,7 +122,7 @@ for(const i of['company','company2'])$(i).onchange=()=>post('/api/company',{comp
 $('fill').onclick=async()=>{await post('/api/company',{company:$('company').value});await post('/api/fill');tick()};
 $('reset').onclick=()=>post('/api/reset').then(tick);$('cancel').onclick=()=>post('/api/cancel').then(tick);$('dlStop').onclick=()=>post('/api/download-stop').then(tick);
 $('print').onclick=()=>print();$('quit').onclick=async()=>{await post('/api/quit');clearTimeout(timer);document.body.innerHTML='<main><h1>Программа закрыта</h1><p>Эту вкладку можно закрыть.</p></main>'};
-$('xlsx').onclick=async()=>{const r=await post('/api/excel',{values:values(),containers:conts(),remarks:R});const a=el('a',{href:URL.createObjectURL(await r.blob()),download:'Поручение'+($('f_number').value?' '+$('f_number').value.replace(/[^\wа-яё-]+/gi,'_'):'')+'.xlsx'});a.click();setTimeout(()=>URL.revokeObjectURL(a.href),9e3)};
+$('xlsx').onclick=async()=>{const r=await post('/api/excel',{values:values(),containers:conts(),remarks:R});const a=el('a',{href:URL.createObjectURL(await r.blob()),download:'Поручение'+($('f_number').value?' '+$('f_number').value.replace(/[^\wа-яё-]+/gi,'_'):'')+'.xlsx'});a.click();setTimeout(()=>URL.revokeObjectURL(a.href),9e3);tick()};
 let tab=1;const go=n=>{tab=n;for(const i of[1,2]){show('p'+i,i===n);$('t'+i).setAttribute('aria-selected',i===n)}};$('t1').onclick=()=>go(1);$('t2').onclick=()=>go(2);
 
 // Список договоров

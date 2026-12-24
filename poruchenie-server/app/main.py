@@ -29,6 +29,7 @@ from fields import FIELDS, LONG  # noqa: E402
 VERSION = '0.3'
 MAX_FILE, MAX_DOCS = 50 * 1024 * 1024, 20
 QUIT_SECONDS = 10 * 60  # страницу закрыли, программа завершается сама
+FORGET_SECONDS = 10 * 60  # поручение выдано, документы и ответ забываются
 HERE = os.path.dirname(os.path.abspath(__file__))
 
 
@@ -48,12 +49,19 @@ class App:
         self.contracts = Contracts(self, str(saved.get('list', '')))
 
     def reset(self):
-        self.docs, self.job, self.result, self.error = [], None, None, ''
+        self.docs, self.job, self.result, self.error, self.issued = [], None, None, '', 0
+
+    def forget(self):
+        """Документы хранятся только в памяти, и то недолго: после выдачи поручения они больше не нужны."""
+        with self.lock:
+            if self.issued and not self.job and time.time() - self.issued > FORGET_SECONDS:
+                self.reset()
 
     def state(self):
         model = llm.find_model()
         d = self.download
         return {'version': VERSION, 'docs': [{'name': x['name'], 'chars': len(x['text']), 'scan': x['scan']} for x in self.docs],
+                'forget': self.issued and max(1, round((self.issued + FORGET_SECONDS - time.time()) / 60)),
                 'company': self.company, 'job': self.job, 'error': self.error, 'result': self.result,
                 'model': model and model['title'], 'data': llm.data_dir(), 'models_dir': llm.models_dir(),
                 'free_gb': round(shutil.disk_usage(llm.data_dir()).free / 1e9),
@@ -86,6 +94,7 @@ class App:
             if self.job or not self.docs or not model:
                 return
             self.job, self.result, self.error, self.cancel = {'stage': 'Запускаю ИИ', 'part': 0, 'started': time.time()}, None, '', False
+            self.issued = 0
             docs = [(x['name'], x['text']) for x in self.docs]
         threading.Thread(target=self._fill, args=(model, docs), daemon=True).start()
 
@@ -303,8 +312,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     app.reset()
             elif path == '/api/remarks':
                 docs = [(x['name'], x['text']) for x in app.docs]
+                app.issued = app.issued and time.time()  # черновик ещё правят, отсчёт начинается заново
                 return self.reply(check.other_rates(data['values'].get('rate'), docs) + check.remarks(data['values'], data['containers']))
             elif path == '/api/excel':
+                app.issued = time.time()
                 return self.reply(output.excel(data['values'], data['containers'], data['remarks']),
                                   'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
             elif path == '/api/download':
@@ -442,6 +453,7 @@ def main():
 
     def watch():
         while time.time() - app.seen < QUIT_SECONDS or app.job or app.contracts.now or app.download.active:
+            app.forget()
             time.sleep(10)
         server.shutdown()
     threading.Thread(target=watch, daemon=True).start()
