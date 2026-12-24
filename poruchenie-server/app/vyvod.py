@@ -20,7 +20,10 @@ STRICT = ('forwarder_inn', 'sender_inn', 'gng', 'tnved', 'registry_number', 'tar
 
 
 def stations(route):
-    return [s for s in re.split(r'\s+[-–—]\s+|\s*[–—]\s*', route) if s.strip()]
+    out = [s for s in re.split(r'\s+[-–—]\s+|\s*[–—]\s*', route) if s.strip()]
+    if len(out) == 1:  # «Тучково-Железорудная-Достык» без пробелов
+        out = re.split(r'(?<!Санкт)(?<!Улан)(?<!Нур)(?<!Алма)(?<!Усть)-(?=[А-ЯЁA-Z])', route)
+    return out
 
 
 def same(a, b):
@@ -54,6 +57,36 @@ def complete(found, docs, numbers):
     _places(found, value, sure)
     _money(found, docs, value, number, sure)
     _dates(found, docs, value, day, sure)
+
+
+def from_contract(found, docs, saved):
+    """Чего нет в присланных документах, берётся из договора с этим экспедитором, который уже лежит в папке программы: реквизиты, номер в реестре, ставка с условиями."""
+    docs, saved = ([(name, uliki.paragraphs(text)) for name, text in x] for x in (docs, saved))
+    names, value = {n for n, _ in saved}, lambda k: found[k]['value']
+    number = lambda k: to_number(value(k)) if value(k) else None
+    sure = lambda k: found[k]['status'] == 'ok'
+    open_ = lambda k: not value(k) or found[k]['status'] == 'check'
+    take = lambda key, n, place: put(found, key, n, 'из сохранённого договора', 'ok', place)
+    for key, name in (('client', value('client')), ('forwarder_details', value('forwarder_name'))):
+        full = uliki.company(saved, name.split(',')[0])
+        if full and (open_(key) or not re.search(r'ИНН|БИН', value(key))):
+            take(key, full[0], full[1:])
+    for key, rx in (('contract', r'(Договор[^\n|]{0,60}?№\s*\S+\s+от\s+\d{1,2}\.\d{1,2}\.\d{4})'), ('registry_number', r'\b(GL-[\w-]+/\d+)'), ('forwarder_inn', None)):
+        if key == 'forwarder_inn':
+            m = re.search(r'ИНН\W{0,3}(\d{12}|\d{10})\b', value('forwarder_details'))
+            hit = m and (m, found['forwarder_details']['file'], found['forwarder_details']['line'])
+        else:
+            hit = next(((m, n, line) for n, t in saved for line in t.split('\n') if (m := re.search(rx, line))), None)
+        if hit and open_(key):
+            take(key, hit[0][1], hit[1:])
+    if open_('rate'):
+        before = {k: found[k] for k in ('rate', 'service', 'route')}
+        _money(found, docs + saved, value, number, sure)
+        for k in before:
+            if k == 'route' and not before[k]['value']:  # договор может быть о другом маршруте
+                found[k] = before[k]
+            elif found[k] is not before[k] and found[k]['file'] in names:
+                found[k].update(status=THOUGHT, note=(found[k]['note'] + '. ' if found[k]['note'] else '') + 'Взято из сохранённого договора, проверьте, что условия не изменились')
 
 
 def _sides(found, docs, value, sure, literal):

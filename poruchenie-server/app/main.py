@@ -19,14 +19,16 @@ else:
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import bot  # noqa: E402
-import check  # noqa: E402
 import epe  # noqa: E402
 import kontur  # noqa: E402
 import llm  # noqa: E402
 import output  # noqa: E402
+import pamyat  # noqa: E402
+import proshlye  # noqa: E402
 import reader  # noqa: E402
 import spisok  # noqa: E402
 import stroki  # noqa: E402
+import um  # noqa: E402
 from fields import FIELDS, LONG  # noqa: E402
 
 VERSION = '0.7'
@@ -47,13 +49,14 @@ class App:
         except (OSError, ValueError):
             saved = {}
         self.company, self.signer, self.transport = (str(saved.get(k, d)) for k, d in (('company', ''), ('signer', ''), ('transport', '4')))
-        self.cancel = False
+        self.cancel, self.memory = False, pamyat.Memory()
         self.reset()
         self.contracts = stroki.Contracts(self, str(saved.get('list', '')), str(saved.get('folder', '')))
         self.kontur, self.bot = kontur.Kontur(), bot.Bot(self)
 
     def reset(self):
         self.docs, self.job, self.result, self.error, self.issued, self.place = [], None, None, '', 0, {}  # place: черновик этого поручения в Контуре
+        self.order = ''  # номер этого поручения в памяти программы
 
     def forget(self):
         """Документы хранятся только в памяти, и то недолго: после выдачи поручения они больше не нужны."""
@@ -64,7 +67,7 @@ class App:
     def state(self):
         model = llm.find_model()
         d = self.download
-        return {'version': VERSION, 'docs': [{'name': x['name'], 'folder': x['folder'], 'chars': len(x['text']), 'scan': x['scan']} for x in self.docs],
+        return {'version': VERSION, 'docs': [{'name': x['name'], 'folder': x['folder'], 'scan': x['scan'], 'past': bool(x['past'])} for x in self.docs],
                 'forget': self.issued and max(1, round((self.issued + FORGET_SECONDS - time.time()) / 60)),
                 'company': self.company, 'signer': self.signer, 'transport': self.transport, 'transports': epe.TRANSPORT, 'job': self.job, 'error': self.error, 'result': self.result,
                 'model': model and model['title'], 'data': llm.data_dir(), 'models_dir': llm.models_dir(),
@@ -72,16 +75,41 @@ class App:
                 'models': [{k: m[k] for k in ('id', 'title', 'about', 'size', 'url', 'file')} for m in llm.MODELS],
                 'download': {'active': d.active, 'done': d.done, 'total': d.total, 'error': d.error, 'stage': d.stage},
                 'fields': [{'key': k, 'section': s, 'name': n, 'long': k in LONG} for k, (s, n, _) in FIELDS.items()],
-                'list': self.contracts.state(), 'bot': self.bot.state(), 'kontur': self.kontur.state(), 'draft': bool(self.place.get('draft'))}
+                'list': self.contracts.state(), 'bot': self.bot.state(), 'kontur': self.kontur.state(), 'draft': bool(self.place.get('draft')), 'memory': self.memory.state()}
 
     def add(self, name, data, folder=''):
         if len(self.docs) >= MAX_DOCS:
             raise reader.ReadError(f'уже {MAX_DOCS} файлов, больше не поместится.')
-        text, scan = reader.read(name, data)
+        doc = self.read(name, data)
         with self.lock:
             while any(x['name'] == name for x in self.docs):
                 name = '(ещё один) ' + name
-            self.docs.append({'name': name, 'text': text, 'scan': scan, 'folder': folder})
+            self.docs.append({'name': name, 'folder': folder, **doc})
+
+    def read(self, name, data):
+        """Текст документа. Готовое поручение из Контура не читается как заявка: программа его запоминает и берёт за основу."""
+        if old := proshlye.sample(name, data):
+            self.memory.add(*old)
+            return {'text': '', 'scan': False, 'past': old[1]}
+        text, scan = reader.read(name, data)
+        return {'text': text, 'scan': scan, 'past': None}
+
+    def learn(self, name, data):
+        """Прошлые поручения из Контура, по одному или архивом: только в память программы."""
+        files, bad = reader.unpack(name, data)
+        added = 0
+        for name, content, _ in files:
+            try:
+                self.memory.add(*proshlye.read(content))
+                added += 1
+            except reader.ReadError as e:
+                bad.append(f'{name}: {e}')
+        return {'added': added, 'bad': bad}
+
+    def infer(self, model, docs, progress, cancelled):
+        """Поручение по документам из программы или бота: ИИ, выводы, память и сохранённые договоры."""
+        return um.fill(self.engine, model, [(x['name'], x['text']) for x in docs if not x['past']], self.company, progress, cancelled, memory=self.memory,
+                       samples=[x['past'] for x in docs if x['past']], library=self.contracts.saved)
 
     def set_company(self, company):
         self.company = ' '.join(company.split())[:200]
@@ -101,6 +129,12 @@ class App:
         self.remember(signer, transport)
         return self.kontur.draft(place, values, numbers, self.signer, self.transport, VERSION)
 
+    def issue(self, data):
+        """Человек проверил поручение и забирает его: с этой минуты идёт отсчёт до забывания документов, а поля запоминаются для похожих перевозок."""
+        self.issued = time.time()
+        if self.result and self.order:
+            self.memory.add(self.order, data['values'], {k: f['value'] for k, f in self.result['fields'].items()})
+
     def remember(self, signer, transport):
         self.signer, self.transport = ' '.join(signer.split())[:200], transport if transport in epe.TRANSPORT else '4'
         self.save_settings()
@@ -111,8 +145,8 @@ class App:
             if self.job or not self.docs or not model:
                 return
             self.job, self.result, self.error, self.cancel = {'stage': 'Запускаю ИИ', 'part': 0, 'started': time.time()}, None, '', False
-            self.issued, self.place = 0, {}
-            docs = [(x['name'], x['text']) for x in self.docs]
+            self.issued, self.place, self.order = 0, {}, secrets.token_hex(8)
+            docs = list(self.docs)
         threading.Thread(target=self._fill, args=(model, docs), daemon=True).start()
 
     def _fill(self, model, docs):
@@ -120,8 +154,7 @@ class App:
             if self.job:
                 self.job.update(stage=stage, part=round(part, 3))
         try:
-            answer = self.engine.extract(model, docs, self.company, progress, lambda: self.cancel)
-            result = {**check.order(answer, docs), 'seconds': round(time.time() - self.job['started'])}
+            result = {**self.infer(model, docs, progress, lambda: self.cancel), 'seconds': round(time.time() - self.job['started'])}
             with self.lock:
                 self.result = result
         except llm.AIError as e:
@@ -190,8 +223,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
         app.seen = time.time()
         path = self.path
         try:
+            name = urllib.parse.unquote(self.headers.get('X-Name', ''))
+            if path == '/api/memory/add':
+                return self.reply(app.learn(name, body))
             if path in ('/api/file', '/api/list/add'):
-                files, bad = reader.unpack(urllib.parse.unquote(self.headers.get('X-Name', '')), body)
+                files, bad = reader.unpack(name, body)
                 for name, content, folder in files:
                     try:
                         app.add(name, content, folder) if path == '/api/file' else app.contracts.add(name, content)
@@ -213,21 +249,24 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 if not app.job:
                     app.reset()
             elif path == '/api/remarks':
-                docs = [(x['name'], x['text']) for x in app.docs]
                 app.issued = app.issued and time.time()  # черновик ещё правят, отсчёт начинается заново
-                return self.reply(check.other_rates(data['values'].get('rate'), docs) + check.remarks(data['values'], data['containers']))
+                return self.reply(um.remarks(app.result and app.result['fields'], data['values'], data['containers'], [(x['name'], x['text']) for x in app.docs]))
+            elif path == '/api/issue':
+                app.issue(data)
+            elif path == '/api/memory/clear':
+                app.memory.clear()
             elif path == '/api/excel':
-                app.issued = time.time()
-                return self.reply(output.excel(data['values'], data['containers'], data['remarks']),
+                app.issue(data)
+                return self.reply(output.excel(data['values'], data['containers'], data['remarks'], app.result and app.result['fields']),
                                   'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
             elif path == '/api/xml':
                 r = app.xml(data['values'], data['containers'], data['signer'], data['transport'])
                 if r['xml']:
-                    app.issued = time.time()
+                    app.issue(data)
                 return self.reply({**r, 'xml': r['xml'] and r['xml'].decode()})
             elif path == '/api/draft':
                 r = app.draft(app.place, data['values'], data['containers'], data['signer'], data['transport'])
-                app.issued = time.time()
+                app.issue(data)
                 return self.reply(r)
             elif path == '/api/kontur/on':
                 app.kontur.connect(data.get('client', ''), data.get('secret', ''))

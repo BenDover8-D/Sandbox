@@ -22,7 +22,7 @@ STABLE = [k for keys in GROUPS.values() for k in keys]
 
 def core(name):
     """Название без формы собственности и реквизитов: «ООО «Ромашка», ИНН …» и «Ромашка» это одна компания."""
-    name = re.split(r',|\bИНН\b|\bБИН\b', name)[0]
+    name = re.split(r',|\bИНН\b|\bБИН\b', re.sub(r'(?i)(\w+ое )?акционерное общество|(общество|товарищество) с ограниченной ответственностью', '', name))[0]
     return squash(re.sub(rf'^\W*{FORM}\b|\b(co|ltd|llc|inc|limited|gmbh)\b\.?', '', name, flags=re.I))
 
 

@@ -33,11 +33,23 @@ def _put(ws, row, col, v, fill=None, bold=False):
     return c
 
 
-def excel(values, numbers, remarks):
+def source(f, v):
+    """Откуда взято значение: по этому столбцу человек видит, что проверить в первую очередь."""
+    if not v:
+        return ''
+    if f['value'] != v:
+        return 'исправлено человеком'
+    mark = {'ok': 'из документа', 'thought': 'додумано', 'past': 'из прошлых поручений', 'check': 'проверить'}[f['status']]
+    return mark + (f': {f["note"]}' if f['note'] else f': {f["file"]}' if f['file'] else '')
+
+
+def excel(values, numbers, remarks, found=None):
+    """found: поля, как их заполнила программа, с пометками."""
     wb = openpyxl.Workbook()
     ws = wb.active
     ws.title = 'Поручение'
-    ws.column_dimensions['A'].width, ws.column_dimensions['B'].width = 36, 90
+    for col, width in zip('ABC', (36, 80, 44) if found else (36, 90)):
+        ws.column_dimensions[col].width = width
     ws['A1'] = 'Поручение экспедитору (черновик, проверить перед подписанием)'
     ws['A1'].font = Font(name='Arial', size=13, bold=True)
     row, section = 3, None
@@ -46,8 +58,12 @@ def excel(values, numbers, remarks):
             section = sec
             _put(ws, row, 1, sec, HEAD, True)
             _put(ws, row, 2, None, HEAD)
+            if found:
+                _put(ws, row, 3, 'Откуда' if row == 3 else None, HEAD, True)
             row += 1
         v = str(values.get(key) or '').strip()
+        if found:
+            _put(ws, row, 3, source(found[key], v), WARN if v and found[key]['value'] == v and found[key]['status'] == 'check' else None)
         if v and key in COUNTRY and v.lower() in COUNTRIES:
             v = f'{v} ({COUNTRIES[v.lower()]})'
         number = to_number(v) if key in NUMBERS and v else None

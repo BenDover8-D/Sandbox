@@ -12,6 +12,7 @@ sys.path.insert(0, os.path.join(ROOT, 'app'))
 import check  # noqa: E402
 import llm  # noqa: E402
 import reader  # noqa: E402
+import um  # noqa: E402
 from fields import DATES, DIGITS, FIELDS, NUMBERS  # noqa: E402
 
 PRIMER = os.path.join(ROOT, 'primer')
@@ -117,19 +118,12 @@ def main():
         CACHE[name] = (want, None)
         t, more = time.time(), {}
         try:
-            try:
-                import um
-            except ImportError:
-                answer = engine.extract(model, docs, want['company'], lambda *a: None, lambda: False)
-                r = check.order(answer, docs)
-            else:
-                r = um.fill(engine, model, docs, want['company'], lambda *a: None, lambda: False, past=want.get('pamyat', []), log=more)
-                answer = more.pop('answer', {})
+            r = um.fill(engine, model, docs, want['company'], lambda *a: None, lambda: False, past=want.get('pamyat', []), log=more)
         except llm.AIError as e:
             print(f'{name}: {e}')
             continue
         seconds = round(time.time() - t)
-        print('##' + json.dumps({'model': model['id'], 'set': name, 'seconds': seconds, 'answer': answer, 'fields': r['fields'], 'remarks': r['remarks'], **more}, ensure_ascii=False), flush=True)
+        print('##' + json.dumps({'model': model['id'], 'set': name, 'seconds': seconds, 'fields': r['fields'], 'remarks': r['remarks'], **more}, ensure_ascii=False), flush=True)
         print(f'{model["id"]} {name}: {seconds} с', flush=True)
         results.append((model['id'], name, r['fields']))
     engine.stop()

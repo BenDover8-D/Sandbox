@@ -9,7 +9,7 @@ import pamyat
 import vyvod
 from fields import DATES, FIELDS, NAMES, NUMBERS
 from strany import low
-from uliki import ARRIVE, FORM, READY, paragraphs
+from uliki import ARRIVE, COUNT, FORM, READY, paragraphs, periods
 
 # поле: (есть ли о чём спрашивать, как рассуждает опытный сотрудник)
 TIPS = {
@@ -89,8 +89,10 @@ def _count(text, known):
 def merge(found, answer, docs):
     """Второй ответ ИИ. Берётся то, что подтверждается документами: само значение, цитата или расчёт."""
     text = ' '.join(t for _, t in docs)
-    known, whole = check.numbers_in(text), check.squash(text)
+    known, whole, text_docs = check.numbers_in(text), check.squash(text), [(n, paragraphs(t)) for n, t in docs]
+    known |= {COUNT[w] for w in re.findall('[а-я]+', low(text)) if w in COUNT} | {check.to_number(found['containers']['value'] or 'x')}  # «три контейнера» словами
     for k, x in answer.items():
+        x = x if isinstance(x, dict) else {'znachenie': x}  # модель без схемы ответа иногда пишет только значение
         raw, why = str(x.get('znachenie') or '').strip(), ' '.join(str(x.get('osnovanie') or '').split())[:200]
         computed = raw and k in NUMBERS and _count(raw, known)
         value = check.normal(k, computed or raw) if raw else None
@@ -99,6 +101,11 @@ def merge(found, answer, docs):
         place = check.locate(k, value, docs)
         if k in vyvod.STRICT and not place:
             continue
+        if k in ('ready_from', 'ready_to', 'delivery_from', 'delivery_to'):  # срок вывоза ИИ иногда повторяет как срок доставки, и наоборот
+            mine, other = (ARRIVE, READY) if k.startswith('delivery') else (READY, ARRIVE)
+            days = lambda rx: {d for span in periods(text_docs, rx) for d in span[:2] if d}
+            if check.to_date(value) in days(other) - days(mine):
+                continue
         words = [check.squash(w) for w in re.findall(r'[\w.,-]{4,}', why)]
         proved = place or computed and computed != raw or words and sum(w in whole for w in words) >= 0.6 * len(words)
         if found[k]['value'] and not proved:
@@ -107,14 +114,18 @@ def merge(found, answer, docs):
         vyvod.put(found, k, value, note or 'ИИ нашёл со второго раза', vyvod.THOUGHT if proved else 'check', place[:2] if place else ('', ''))
 
 
-def first(answer, docs, past=(), memory=None):
-    """Поля после первого ответа ИИ: проверка по документам, выводы программы, похожее прошлое поручение."""
+def first(answer, docs, past=(), memory=None, samples=(), library=None):
+    """Поля после первого ответа ИИ: проверка по документам, выводы программы, похожее прошлое поручение, сохранённый договор."""
     found, numbers = check.fields(answer, docs), check.containers(docs)
     vyvod.complete(found, docs, numbers)
-    base = pamyat.similar(found, docs, past)
+    base = pamyat.similar(found, docs, samples or past) or samples and (samples[-1], 'вы прислали его вместе с документами')
     if base:
         pamyat.take(found, base)
         vyvod.complete(found, docs, numbers)
+    if library and found['forwarder_name']['value']:
+        number = re.search(r'№\s*(\S+)', found['contract']['value'])
+        if saved := library(found['forwarder_name']['value'], number[1] if number else ''):
+            vyvod.from_contract(found, docs, saved)
     if memory:
         memory.correct(found)
     return found, numbers, base
@@ -125,18 +136,23 @@ def last(found, numbers, base, docs, past=(), memory=None):
     pamyat.rest(found, base, past)
     if memory:
         memory.correct(found)
-    values = {k: f['value'] for k, f in found.items()}
-    doubt = [] if found['rate']['status'] in ('ok', vyvod.THOUGHT) else check.other_rates(values['rate'], docs)
-    return {'fields': found, 'containers': numbers, 'remarks': doubt + check.remarks(values, numbers), 'base': f'{pamyat.title(base[0])} ({base[1]})' if base else ''}
+    return {'fields': found, 'containers': numbers, 'remarks': remarks(found, {k: f['value'] for k, f in found.items()}, numbers, docs), 'base': f'{pamyat.title(base[0])} ({base[1]})' if base else ''}
 
 
-def fill(engine, model, docs, company, progress, cancelled, past=(), memory=None, log=None):
-    """Готовое поручение. past: поля прошлых поручений, memory: ещё и исправления человека. log: сюда складываются ответы ИИ для экзамена."""
+def remarks(found, values, numbers, docs):
+    """Что проверить в поручении. О других ставках программа не напоминает, если сама выбрала действующую и человек её не менял."""
+    chosen = found and found['rate']['status'] in ('ok', vyvod.THOUGHT) and found['rate']['value'] == values.get('rate')
+    return ([] if chosen else check.other_rates(values.get('rate'), docs)) + check.remarks(values, numbers)
+
+
+def fill(engine, model, docs, company, progress, cancelled, past=(), memory=None, log=None, samples=(), library=None):
+    """Готовое поручение. past: поля прошлых поручений, memory: ещё и исправления человека, samples: поручения, которые прислали за образец,
+    library: сохранённые договоры по названию экспедитора. log: сюда складываются ответы ИИ для экзамена."""
     log = {} if log is None else log
     past = memory.past() if memory else past
-    log['answer'] = answer = engine.extract(model, docs, company, progress, cancelled)
-    found, numbers, base = first(answer, docs, past, memory)
-    if asked := questions(found, [(n, paragraphs(t)) for n, t in docs]):
+    log['answer'] = answer = engine.extract(model, docs, company, progress, cancelled) if docs else {}
+    found, numbers, base = first(answer, docs, past, memory, samples, library)
+    if asked := docs and questions(found, [(n, paragraphs(t)) for n, t in docs]):
         listed = '\n'.join(f'- {k}: {NAMES[k]}. ' + (f'Сейчас «{found[k]["value"]}», сомнение: {why}. ' if why else '') + TIPS[k][1] for k, why in asked.items())
         part = {'type': 'object', 'additionalProperties': False, 'required': ['osnovanie', 'znachenie'], 'properties': {'osnovanie': {'type': 'string'}, 'znachenie': {'type': 'string'}}}
         now = json.dumps({k: found[k]['value'] for k in FIELDS}, ensure_ascii=False)

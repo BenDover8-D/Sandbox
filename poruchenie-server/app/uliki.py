@@ -80,15 +80,15 @@ def loads(docs):
             t = low(line)
             if not re.search(EACH, t) or re.search(r'мешк\w* по|(?<!до)ставк|стоимост|руб', t) and not re.search(NET + '|' + GROSS, t):
                 continue
-            for kind, rx in (('net_kg', NET), ('gross_kg', GROSS), ('tare_kg', TARE)):
-                for m in [*re.finditer(rf'({rx})([^\d|;]{{0,45}}?)({NUMBER})\s*(кг|kgs?|{TONS})', t), *re.finditer(rf'(?P<n>{NUMBER})\s*(?P<u>кг|kgs?|{TONS})\.?\s*({rx})', t)]:
-                    if 'n' in m.groupdict():
-                        n, unit, between = m['n'], m['u'], ''
-                    else:
-                        found = re.search(rf'({NUMBER})\s*(кг|kgs?|{TONS})$', m[0])
-                        n, unit, between = found[1], found[2], m[0][:found.start()]
+            kinds = [(m, kind) for kind, rx in (('net_kg', NET), ('gross_kg', GROSS), ('tare_kg', TARE)) for m in re.finditer(rx, t)]
+            weight = rf'(?<![\d.,])({NUMBER})\s*(кг|kgs?|{TONS})'
+            ahead = kinds and re.search(weight + r'\.?\s*$', t[:min(kinds, key=lambda x: x[0].start())[0].start()])  # «26 тонн нетто, 27 тонн брутто»: число стоит перед словом
+            for m, kind in kinds:
+                w = re.search(weight + r'\.?\s*$', t[:m.start()]) if ahead else re.match(rf'[^\d|;]{{0,45}}?{weight}', t[m.end():])
+                if w:
+                    between = '' if ahead else m[0] + w[0][:w.start(1)]
                     key = 'with_box' if kind == 'gross_kg' and re.search(WITH_BOX, between) else kind
-                    out.setdefault(key, (amount(n, not unit.startswith('к')), name, line))
+                    out.setdefault(key, (amount(w[1], not w[2].startswith('к')), name, line))
             if m := re.search(rf'(\d[\d ]*)\s*(\w+\s+)?({PLACES})', t):
                 out.setdefault('places', (amount(m[1].strip()), name, line))
     return out
@@ -206,7 +206,7 @@ def packages(docs):
 MONTH = r'(январ|феврал|март|апрел|ма[йяе]|июн|июл|август|сентябр|октябр|ноябр|декабр)[а-я]*'
 YEAR = r'(?:\s*(\d{4})(?!\d))?'
 TO = r'\s*(?:г\w*\.?\s*)?(?:по|до|[-–—])\s*'
-NUMERIC = r'(\d{1,2})[./](\d{1,2})(?:[./](\d{4}|\d{2}))?(?![\d./])'
+NUMERIC = r'(\d{1,2})[./](\d{1,2})(?:[./](\d{4}|\d{2}))?(?!\d|[./]\d)'
 PERIODS = [  # в скобках: какие группы это день, месяц, год начала и конца
     (re.compile(NUMERIC + TO + NUMERIC), (1, 2, 3, 4, 5, 6)),
     (re.compile(r'(\d{4})-(\d{2})-(\d{2})\s*(?:to|по|[-–—])\s*(\d{4})-(\d{2})-(\d{2})'), (3, 2, 1, 6, 5, 4)),
@@ -235,7 +235,21 @@ def _parts(line):
         if re.search(r'\d', out[-1]) and not re.search(r'\d', cell):
             out.append('')
         out[-1] += ' | ' * bool(out[-1]) + cell
-    return [x for part in out for x in re.split(r'(?<=[а-яa-z»)])[.;]\s+', part)]
+    return [x for part in out for x in re.split(r'(?:(?<=[а-яa-z»)])|(?<=\d{4}))[.;]\s+', part)]
+
+
+def _about(part, words):
+    """В одном предложении бывает и срок готовности, и срок доставки. Остаётся только кусок с датами, который относится к нужному слову."""
+    marks = sorted([(m.start(), m.end(), rx) for rx in (READY, ARRIVE) for m in re.finditer(rx, part)])
+    if words not in (READY, ARRIVE) or len({rx for *_, rx in marks}) < 2:
+        return part
+    dated = lambda s: any(rx.search(s) for rx, _ in PERIODS)
+    out, before = [], dated(part[:marks[0][0]])  # «10 марта вывоз, 25 марта прибытие»: дата стоит перед словом
+    for i, (start, end, rx) in enumerate(marks):
+        if rx == words:
+            piece = part[marks[i - 1][1] if i else 0:start] if before else part[start:next((s for s, _, other in marks[i + 1:] if other != rx), len(part))]
+            out += [piece] if dated(piece) else []
+    return out[0] if out else ''
 
 
 def periods(docs, words):
@@ -245,7 +259,7 @@ def periods(docs, words):
         when = written(text)
         for line in text.split('\n'):
             for part in _parts(line):
-                if not re.search(words, part) or re.search('(?<!до)ставк|руб', part):
+                if not re.search(words, part) or re.search('(?<!до)ставк|руб', part) or not (part := _about(part, words)):
                     continue
                 for rx, groups in PERIODS:
                     m = next((m for m in rx.finditer(part) if not re.search(r'(\bот|№\s*\S*)\s*$', part[:m.start()])), None)

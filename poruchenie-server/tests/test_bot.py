@@ -54,7 +54,7 @@ def test_order_in_chat(chat, monkeypatch):
     tg.write(ANNA, 'Поручение № 35 от 24.12.2026')
     tg.write(ANNA, bot.FILL)
     text = tg.wait(ANNA, 'Документы я забыл')['text']
-    assert '• Ставка' in text and 'пункта назначения' in text and '95 000' in text and asked == [[*files, f'Уточнение сотрудника {len(files) + 1}']]
+    assert '• Страна грузоотправителя: Россия\n   по адресу: Архангельская область' in text.split('Додумал сам:')[1] and 'пункта назначения' in text and asked == [[*files, f'Уточнение сотрудника {len(files) + 1}']]
     ws = openpyxl.load_workbook(io.BytesIO(tg.wait(ANNA, lambda m: m['file'])['data'])).active
     assert any('Магистраль-Тест' in str(c.value) for r in ws for c in r) and not app.bot.chats[ANNA].docs
 
@@ -118,7 +118,26 @@ def test_excel_with_corrections(chat, monkeypatch):
     tg.write(ANNA, 'Номер поручения: 35/А')
     tg.press(ANNA, tg.wait(ANNA, 'Исправил'), 'Excel с исправлениями')
     file = tg.wait(ANNA, lambda m: m['file'])
-    assert file['file'] == 'Поручение 35_А.xlsx' and any(c.value == '35/А' for r in openpyxl.load_workbook(io.BytesIO(file['data'])).active for c in r)
+    rows = {r[0].value: [c.value for c in r[1:]] for r in openpyxl.load_workbook(io.BytesIO(file['data'])).active.iter_rows(min_row=3)}
+    assert file['file'] == 'Поручение 35_А.xlsx' and rows['Номер поручения'] == ['35/А', 'исправлено человеком'] and app.memory.past()[0]['number'] == '35/А'
+
+
+def test_past_order_is_the_base(chat, monkeypatch):
+    """Прислали прошлое поручение и короткое письмо: стороны, договор и коды берутся из поручения."""
+    app, tg, _ = chat
+    asked = []
+    monkeypatch.setattr(app.engine, 'extract', lambda model, docs, *a: asked.append(docs) or {'containers': '2'} if len(a) < 4 else {})
+    with open(os.path.join(ROOT, 'primer', 'proshlye', 'Поручение 41.pdf'), 'rb') as f:
+        tg.write(ANNA, file=('Поручение 41.pdf', f.read()))
+    tg.wait(ANNA, 'прошлое поручение, возьму его за основу')
+    tg.write(ANNA, 'Такая же перевозка, 2 контейнера, груз готов 25.01.2027')
+    tg.write(ANNA, bot.FILL)
+    done = tg.wait(ANNA, 'Документы я забыл')
+    assert 'Взял из прошлого раза, похожее поручение № 41 от 20.11.2026' in done['text'] and '• ИНН экспедитора: 9900002021' in done['text'] and '• Вес нетто, кг: 52000' in done['text']
+    assert len(asked[0]) == 1 and asked[0][0][1].startswith('Такая же')
+    tg.press(ANNA, done, 'Всё верно, запомнить')
+    tg.wait(ANNA, 'Запомнил')
+    assert [p['number'] for p in app.memory.past()] == ['41', '42']
 
 
 def test_contract_in_chat(chat, monkeypatch):
@@ -195,7 +214,7 @@ def test_everyone_waits_for_own_turn(chat, monkeypatch):
     app, tg, _ = chat
     want, files, _ = load('b')
     go, asked = threading.Event(), []
-    monkeypatch.setattr(app.engine, 'extract', lambda model, docs, *a: asked.append([n for n, _ in docs]) or go.wait(10) and want['fields'])
+    monkeypatch.setattr(app.engine, 'extract', lambda model, docs, *a: {} if len(a) > 3 else asked.append([n for n, _ in docs]) or go.wait(10) and want['fields'])
     (a, da), (b, db) = list(files.items())[:2]
     tg.write(ANNA, file=(a, da))
     tg.write(ANNA, bot.FILL)

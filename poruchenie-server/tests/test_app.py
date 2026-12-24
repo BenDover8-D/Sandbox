@@ -230,10 +230,13 @@ def test_whole_path(server, monkeypatch):
             break
         time.sleep(0.1)
     r = state['result']
-    assert r['fields']['rate'] == {'value': '20000', 'status': 'check', 'file': '2-dogovor.pdf', 'note': 'в документах есть и другие ставки, сверьте',
-                                   'line': 'Стоимость услуг составляет 20 000 рублей за 1 (один) 40-футовый контейнер'}
+    rate = r['fields']['rate']
+    assert (rate['value'], rate['status'], rate['file']) == ('20000', 'thought', '2-dogovor.pdf') and 'последнее соглашение' in rate['note'] and rate['line'].startswith('Стоимость услуг составляет 20 000 рублей')
     status, x = call('POST', '/api/excel', {'values': {k: f['value'] for k, f in r['fields'].items()}, 'containers': r['containers'], 'remarks': r['remarks']})
-    assert status == 200 and openpyxl.load_workbook(io.BytesIO(x)).sheetnames == ['Поручение', 'Контейнеры', 'Что проверить']
+    book = openpyxl.load_workbook(io.BytesIO(x))
+    assert status == 200 and book.sheetnames == ['Поручение', 'Контейнеры', 'Что проверить']
+    source = {r[0].value: r[2].value for r in book['Поручение'].iter_rows(min_row=3)}
+    assert source['Ставка экспедитора за контейнер, руб.'].startswith('додумано: выбрана из нескольких') and source['Экспедитор'] == 'из документа: 1-zayavka.docx' and not source['Номер поручения']
     app.forget()
     state = json.loads(call('GET', '/api/state')[1])
     assert state['forget'] == 10 and state['result'] and state['docs']

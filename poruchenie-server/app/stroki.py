@@ -103,13 +103,30 @@ class Contracts(Rows):
     def __init__(self, app, path, chosen):
         super().__init__(app)
         self.path, self.chosen, self.table, self.problem = path, chosen, None, ''
-        self.jobs, self.now, self.failed, self.cancel = [], None, [], False
+        self.jobs, self.now, self.failed, self.cancel, self.texts = [], None, [], False, {}  # texts: прочитанные сохранённые договоры, чтобы не распознавать их каждый раз
         if path:
             threading.Thread(target=self.reload, daemon=True).start()  # сетевая папка может отвечать долго
 
     @property
     def folder(self):
         return self.chosen or self.path and os.path.join(os.path.dirname(self.path), 'Договоры')
+
+    def saved(self, partner, number=''):
+        """Тексты сохранённых договоров с этой компанией: [(имя, текст)]. Листы согласования и нечитаемые файлы пропускаются."""
+        out = []
+        for folder in spisok.saved(self.folder, partner, number):
+            for name in sorted(os.listdir(folder))[:10]:
+                path = os.path.join(folder, name)
+                try:
+                    now = os.path.getmtime(path), os.path.getsize(path)
+                    if self.texts.get(path, (None,))[0] != now:
+                        with open(path, 'rb') as f:
+                            self.texts[path] = now, reader.read(name, f.read())[0]
+                except (OSError, reader.ReadError):
+                    self.texts[path] = None, ''
+                if (text := self.texts[path][1]) and not dogovor.is_sheet(text):
+                    out.append((f'{os.path.basename(folder)}: {name}', text))
+        return out
 
     def set_folder(self, path):
         path = os.path.abspath(os.path.expanduser(path.strip().strip('"')))

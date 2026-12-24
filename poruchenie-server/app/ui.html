@@ -2,7 +2,7 @@
 <html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <link rel="icon" href="data:,"><title>Поручение экспедитору</title>
 <style>
-:root{--ink:#1c2733;--soft:#5b6b7b;--line:#d5dde5;--blue:#0b5cab;--ok:#1b7a43;--warn:#9a5b00;--bad:#b3261e;--bg:#f4f6f8}
+:root{--ink:#1c2733;--soft:#5b6b7b;--line:#d5dde5;--blue:#0b5cab;--ok:#1b7a43;--warn:#9a5b00;--bad:#b3261e;--mind:#6a3fa0;--bg:#f4f6f8}
 *{box-sizing:border-box}body{margin:0;font:15px/1.45 "Segoe UI",Arial,sans-serif;color:var(--ink);background:var(--bg)}
 main{max-width:1080px;margin:0 auto;padding:24px 20px 60px}h1{font-size:24px;margin:0 0 4px}h2{font-size:17px;margin:0 0 12px}
 .card{background:#fff;border:1px solid var(--line);border-radius:8px;padding:18px 20px;margin-top:16px}
@@ -19,8 +19,9 @@ textarea{resize:vertical;min-height:38px}
 .bar{height:8px;background:#e3e9ef;border-radius:4px;overflow:hidden;margin:10px 0}.bar i{display:block;height:100%;background:var(--blue);width:0;transition:width .4s}
 .f{display:grid;grid-template-columns:220px 1fr 130px;gap:6px 14px;padding:9px 0;border-top:1px solid var(--line);align-items:start}
 .f label{padding-top:7px}.f .src{grid-column:2/4;font-size:13px;color:var(--soft);overflow-wrap:anywhere}
-.tag{font-size:13px;padding-top:8px;font-weight:600}.tag.ok{color:var(--ok)}.tag.check{color:var(--warn)}.tag.missing{color:var(--bad)}.tag.edited{color:var(--blue)}
+.tag{font-size:13px;padding-top:8px;font-weight:600}.tag.ok{color:var(--ok)}.tag.check{color:var(--warn)}.tag.missing{color:var(--bad)}.tag.edited{color:var(--blue)}.tag.thought,.tag.past{color:var(--mind)}
 .f.check input,.f.check textarea{background:#fff8e6;border-color:#e2c27a}.f.missing input,.f.missing textarea{background:#fdf0ef;border-color:#e3aaa6}
+.f.thought input,.f.thought textarea,.f.past input,.f.past textarea{background:#f7f3fc;border-color:#cdb9e6}
 h3{font-size:15px;margin:22px 0 6px}.err{color:var(--bad);margin-top:12px}
 .notes{background:#fff8e6;border:1px solid #e2c27a;border-radius:6px;padding:10px 14px}.notes ul{margin:4px 0;padding-left:20px}
 code{background:#eef1f4;padding:1px 5px;border-radius:4px;overflow-wrap:anywhere}
@@ -50,8 +51,8 @@ summary{cursor:pointer}
 
 <div id="p1" role="tabpanel" aria-labelledby="t1"><section class="card noprint" id="docsCard"><h2>1. Документы</h2>
 <div id="drop" class="drop"><p style="margin:0 0 10px">Перетащите сюда заявку, договор с экспедитором и выгрузку из 1С</p>
-<button id="pick">Выбрать файлы</button><input type="file" id="file" multiple hidden accept=".zip,.pdf,.docx,.xlsx,.xlsm,.xls,.txt,.csv,.jpg,.jpeg,.png,.tif,.tiff,.bmp">
-<div class="small soft" style="margin-top:8px">PDF, Word, Excel, фото, скан или архив ZIP с ними</div></div>
+<button id="pick">Выбрать файлы</button><input type="file" id="file" multiple hidden accept=".zip,.pdf,.docx,.xlsx,.xlsm,.xls,.txt,.csv,.xml,.jpg,.jpeg,.png,.tif,.tiff,.bmp">
+<div class="small soft" style="margin-top:8px">PDF, Word, Excel, фото, скан или архив ZIP с ними. Можно добавить прошлое поручение из Контура, программа возьмёт его за основу</div></div>
 <ul id="docs"></ul><div id="fileErr" class="err" hidden></div>
 <div style="margin-top:14px"><label for="company">Наша компания (чтобы ИИ не путал нас с экспедитором)</label>
 <input type="text" id="company" placeholder="Например: ООО «Название»"></div>
@@ -70,7 +71,11 @@ summary{cursor:pointer}
 <div class="row"><button class="main" id="draft">Создать черновик в Контуре</button><button id="xml">Скачать XML для Контура</button></div>
 <div class="small soft" id="kHow" style="margin-top:8px">Чтобы черновик появлялся в Контуре сам, подключите его на вкладке «Контур».</div>
 <div id="kBad" class="notes" role="alert" style="margin-top:12px" hidden></div><div id="kOk" class="card done" role="status" hidden></div><div id="kErr" class="err" role="alert" hidden></div></div>
-<p class="small soft noprint" id="forget" hidden></p></section></div>
+<p class="small soft noprint" id="forget" hidden></p></section>
+<section class="card noprint"><h2>Память о прошлых поручениях</h2><p id="mInfo"></p>
+<div class="row"><button id="mAdd">Загрузить прошлые поручения</button><button id="mClear">Очистить память</button><input type="file" id="mFile" multiple hidden accept=".zip,.xml,.pdf"></div>
+<div id="mDone" class="card done" role="status" hidden></div><div id="mBad" class="err" role="alert" hidden></div>
+<p class="small soft">Программа запоминает поля поручения, когда вы его забираете: скачиваете Excel или XML, создаёте черновик. В похожей перевозке она подставит стороны, договор, коды и ставку, если в документах их нет, и пометит «из прошлых поручений». Исправляйте поля здесь, а не в Excel: тогда исправление тоже запомнится. Чтобы память не начиналась с нуля, загрузите старые поручения из Контура: XML или печатную форму PDF, можно одним архивом ZIP. Память лежит только на этом компьютере, самих документов в ней нет.</p></section></div>
 
 <div id="p2" role="tabpanel" aria-labelledby="t2" class="noprint" hidden>
 <section class="card"><h2>Файл Excel со списком</h2><p id="lInfo"></p>
@@ -111,7 +116,7 @@ summary{cursor:pointer}
 <div id="cErr" class="err" role="alert" hidden></div>
 <p class="small soft">Пароль и электронная подпись программе не нужны. Она только создаёт черновики: подписывает и отправляет человек в Контуре, экспедитор черновика не видит. Лучше подключать под отдельным сотрудником, которому разрешено создавать документы и не разрешено подписывать. Черновики смогут создавать и те, кому отвечает Telegram-бот. Ключ хранится только на этом компьютере.</p></section></div>
 
-<p class="small soft noprint">Заявки, выгрузки и поручения программа держит только в памяти и забывает через 10 минут после выдачи поручения или при закрытии. На диск она сохраняет список договоров, его прежние копии, сами договоры с листами согласования и свои настройки.</p>
+<p class="small soft noprint">Заявки, выгрузки и другие документы программа держит только в оперативной памяти и забывает через 10 минут после выдачи поручения или при закрытии. На диск она сохраняет поля выданных поручений и ваши исправления, список договоров, его прежние копии, сами договоры с листами согласования и свои настройки.</p>
 <p class="small soft noprint">Версия <span id="ver"></span>. ИИ: <span id="mname"></span>. Служебная папка: <code id="ddir"></code>
 <button class="link small" id="quit">Закрыть программу</button></p>
 <div id="paper"></div></main><script>
@@ -130,20 +135,21 @@ if(!$('modelList').children.length)for(const m of S.models){
  $('mlinks').append(el('li',{},el('a',{href:m.url,textContent:m.file,rel:'noreferrer'}),' '+gb(m.size)))}
 const d=S.download;show('modelList',!d.active);show('dl',d.active);show('dlErr',d.error);$('dlErr').textContent=d.error;
 $('dl').querySelector('i').style.width=100*d.done/(d.total||1)+'%';$('dlText').textContent=(d.stage||'начинаю')+': '+gb(d.done)+' из '+gb(d.total)+'. Свободно на диске '+S.free_gb+' ГБ.';
-$('docs').replaceChildren(...S.docs.map(x=>el('li',{},el('span',{},x.name,el('span',{className:'soft small',textContent:(x.folder?'  папка «'+x.folder+'»':'')+(x.scan?'  скан, возможны ошибки чтения':'')})),el('button',{className:'link',textContent:'Убрать',disabled:!!S.job,onclick:()=>post('/api/remove',{name:x.name}).then(tick)}))));
+$('docs').replaceChildren(...S.docs.map(x=>el('li',{},el('span',{},x.name,el('span',{className:'soft small',textContent:(x.folder?'  папка «'+x.folder+'»':'')+(x.past?'  прошлое поручение, возьму его за основу':x.scan?'  скан, возможны ошибки чтения':'')})),el('button',{className:'link',textContent:'Убрать',disabled:!!S.job,onclick:()=>post('/api/remove',{name:x.name}).then(tick)}))));
 $('fill').disabled=!S.docs.length||!S.model||!!S.job||busy>0;$('reset').disabled=!!S.job;
 show('job',S.job||busy);if(S.job){const s=Math.round(Date.now()/1000-S.job.started);$('job').querySelector('i').style.width=100*S.job.part+'%';
 $('jobText').textContent=S.job.stage+(S.job.part?' '+Math.round(100*S.job.part)+'%':'')+', прошло '+Math.floor(s/60)+' мин '+s%60+' с'}else if(busy)$('jobText').textContent='Читаю файлы, сканы читаются дольше';show('cancel',S.job);
 show('err',S.error);$('err').textContent=S.error;show('forget',S.forget);$('forget').textContent=`Поручение выдано. Через ${S.forget} мин программа забудет документы и этот черновик. Забыть сейчас: кнопка «Начать заново».`;
-drawList();drawBot();drawKontur();const id=S.result?JSON.stringify(S.result):'';if(id!==shown){shown=id;S.result?result(S.result):show('resultCard',0)}}
-function result(r){show('resultCard',1);$('form').replaceChildren();let sec='',n={ok:0,check:0,missing:0};
-const T={ok:'есть в документе',check:'проверить',missing:'не найдено'};
+drawList();drawBot();drawKontur();drawMemory();const id=S.result?JSON.stringify(S.result):'';if(id!==shown){shown=id;S.result?result(S.result):show('resultCard',0)}}
+function result(r){show('resultCard',1);$('form').replaceChildren();let sec='',n={ok:0,thought:0,past:0,check:0,missing:0};
+const T={ok:'есть в документе',thought:'додумано',past:'из прошлых поручений',check:'проверить',missing:'не найдено'};
 for(const f of S.fields){const v=r.fields[f.key];n[v.status]++;if(f.section!==sec)$('form').append(el('h3',{textContent:sec=f.section}));
 const i=f.long?el('textarea',{rows:Math.min(8,1+Math.floor(v.value.length/75))}):el('input',{type:'text'});i.value=v.value;i.id='f_'+f.key;
 const tag=el('div',{className:'tag '+v.status,textContent:T[v.status]});const box=el('div',{className:'f '+v.status},el('label',{htmlFor:i.id,textContent:f.name}),i,tag);
 const src=[v.note,v.file&&v.file+': '+v.line].filter(Boolean).join('. ');if(src)box.append(el('div',{className:'src',textContent:src}));
 i.oninput=()=>{box.className='f';tag.className='tag edited';tag.textContent='исправлено вами';later()};$('form').append(box)}
-$('summary').textContent=`Заполнено ${n.ok+n.check} полей из ${S.fields.length} за ${Math.floor(r.seconds/60)} мин ${r.seconds%60} с. Проверить: ${n.check}, не найдено: ${n.missing}. Даже поля с пометкой «есть в документе» просмотрите: значение могло относиться к другому полю.`;
+$('summary').textContent=`Заполнено ${S.fields.length-n.missing} полей из ${S.fields.length} за ${Math.floor(r.seconds/60)} мин ${r.seconds%60} с. Из документов: ${n.ok}, додумано: ${n.thought}, из прошлых поручений: ${n.past}, проверить: ${n.check}, не найдено: ${n.missing}. `
++(r.base?`За основу взято похожее ${r.base}. `:'')+'Под полем написано, откуда значение. Просмотрите все поля, даже с пометкой «есть в документе»: значение могло относиться к другому полю.';
 show('kBad',0);show('kOk',0);show('kErr',0);$('cont').value=r.containers.map(c=>c.number+(c.cargo_kg?' '+c.cargo_kg:'')).join('\n');notes(r.remarks);$('resultCard').scrollIntoView({behavior:'smooth'})}
 const values=()=>Object.fromEntries(S.fields.map(f=>[f.key,$('f_'+f.key).value]));
 const conts=()=>$('cont').value.split('\n').map(s=>s.trim()).filter(Boolean).map(s=>{const m=s.match(/^([A-Za-z]{4}[ -]?\d{6}[ -]?\d)\s*(.*)$/);return m?{number:m[1].replace(/[ -]/g,'').toUpperCase(),cargo_kg:m[2]}:{number:s,cargo_kg:''}});
@@ -175,6 +181,15 @@ $('kOk').replaceChildren(el('b',{textContent:`Черновик в Контуре
 el('div',{style:'margin-top:8px'},...points('Проверьте:',r.notes)),'Подписать и отправить поручение можно только в Контуре.')}}
 catch(x){$('kErr').textContent='Программа не ответила, попробуйте ещё раз.';show('kErr',1)}b.disabled=false;await tick()};
 let tab=1;const go=n=>{tab=n;for(const i of[1,2,3,4]){show('p'+i,i===n);$('t'+i).setAttribute('aria-selected',i===n)}};$('t1').onclick=()=>go(1);$('t2').onclick=()=>go(2);$('t3').onclick=()=>go(3);$('t4').onclick=()=>go(4);
+
+// Память о прошлых поручениях
+let sure=0;function drawMemory(){const m=S.memory;$('mInfo').textContent=m.orders?`Помню поручений: ${m.orders}, ваших исправлений: ${m.fixes}. Последнее: ${m.last}.`:'Пока пусто.';
+$('mClear').disabled=!m.orders&&!m.fixes;$('mClear').textContent=sure>Date.now()?'Точно очистить? Вернуть нельзя':'Очистить память'}
+$('mAdd').onclick=()=>$('mFile').click();$('mClear').onclick=async()=>{if(sure>Date.now()){sure=0;await post('/api/memory/clear');show('mDone',0);await tick()}else{sure=Date.now()+6e3;drawMemory();setTimeout(drawMemory,6100)}};
+$('mFile').onchange=async e=>{const files=[...e.target.files];e.target.value='';let n=0;$('mBad').replaceChildren();$('mAdd').disabled=true;$('mDone').textContent='Читаю…';show('mDone',1);
+for(const f of files){let bad;try{const r=await fetch('/api/memory/add',{method:'POST',headers:{...H,'X-Name':encodeURIComponent(f.name)},body:f}),a=await r.json();n+=a.added||0;bad=r.ok?a.bad:[f.name+': '+a.error]}catch(x){bad=[f.name+': не удалось прочитать']}
+$('mBad').append(...bad.map(x=>el('div',{textContent:x})));$('mDone').textContent='Запомнил поручений: '+n+'.';await tick()}
+show('mBad',$('mBad').children.length);show('mDone',n);$('mAdd').disabled=false};
 
 // Список договоров
 const HAN=/[\u2e80-\u2fdf\u3400-\u9fff\uf900-\ufaff]/,MARKS={founding:['','да','нет'],in_do:['','+'],added:['','+'],sent:['','+'],sheet:['','+']},E={};let drawn='';

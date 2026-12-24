@@ -167,13 +167,6 @@ def fields(answer, docs):
     return out
 
 
-def order(answer, docs):
-    """Поручение из ответа ИИ: поля с отметками, номера контейнеров и что проверить."""
-    found, numbers = fields(answer, docs), containers(docs)
-    values = {k: f['value'] for k, f in found.items()}
-    return {'fields': found, 'containers': numbers, 'remarks': other_rates(values['rate'], docs) + remarks(values, numbers)}
-
-
 def container_ok(s):
     abc = '0123456789A?BCDEFGHIJK?LMNOPQRSTU?VWXYZ'
     return bool(re.fullmatch(r'[A-Z]{4}\d{7}', s)) and sum(abc.index(c) * 2 ** i for i, c in enumerate(s[:10])) % 11 % 10 == int(s[10])
