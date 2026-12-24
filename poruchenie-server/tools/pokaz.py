@@ -1,4 +1,4 @@
-"""Показ настоящей работы: открывает программу в браузере и проходит путь сотрудника. Модель и документы настоящие (документы вымышленные).
+"""Показ настоящей работы: открывает программу в браузере и проходит путь сотрудника. ИИ настоящий, документы вымышленные, вместо Контура отвечает ложный сервер.
 Запуск: pokaz.py ПАПКА_С_ДОКУМЕНТАМИ ПАПКА_ДЛЯ_РЕЗУЛЬТАТА [название нашей компании]. Нужны playwright и Chrome."""
 import json
 import os
@@ -8,13 +8,23 @@ import time
 
 from playwright.sync_api import sync_playwright
 
+import lozhnyj_kontur
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(ROOT, 'app'))
+import check  # noqa: E402
+import epe  # noqa: E402
+
 src, out = os.path.abspath(sys.argv[1]), os.path.abspath(sys.argv[2])
 want = os.path.join(src, 'otvet.json')
 want = json.load(open(want, encoding='utf-8')) if os.path.exists(want) else {}
 company = sys.argv[3] if len(sys.argv) > 3 else want.get('company', '')
 os.makedirs(out, exist_ok=True)
-app = subprocess.Popen([sys.executable, os.path.join(ROOT, 'app', 'main.py')], stdout=subprocess.PIPE, text=True)
+kontur = lozhnyj_kontur.Kontur()
+if want:  # в Контуре состоит клиент из этих документов
+    us = epe.split_party(want['fields']['client'])
+    kontur.mine = [lozhnyj_kontur.org(us['name'], us['inn'], us['kpp'])]
+app = subprocess.Popen([sys.executable, os.path.join(ROOT, 'app', 'main.py')], stdout=subprocess.PIPE, text=True, env={**os.environ, 'KONTUR_API': kontur.url, 'KONTUR_LOGIN': kontur.url})
 url = app.stdout.readline().strip()
 try:
     with sync_playwright() as p:
@@ -54,8 +64,29 @@ try:
                 page.click('#xml')
             d.value.save_as(f'{out}/Poruchenie.xml')
         page.wait_for_timeout(500)
-        xml = page.locator('#kOk, #kBad').all_inner_texts()
+        xml = page.locator('#kOk:visible, #kBad:visible').all_inner_texts()
         page.locator('#resultCard').screenshot(path=f'{out}/4-xml.png')
+        page.click('#t4')
+        page.screenshot(path=f'{out}/5-kontur.png')
+        page.fill('#cId', kontur.client)
+        page.fill('#cKey', kontur.secret)
+        page.click('#cAdd')
+        page.wait_for_function('S.kontur.ask')
+        page.screenshot(path=f'{out}/6-kontur-dostup.png')
+        kontur.answer = ''  # человек нажал «Разрешить» на странице Контура
+        page.wait_for_function('S.kontur.on')
+        page.screenshot(path=f'{out}/7-kontur-podklyuchen.png')
+        page.click('#t1')
+        drafts = []
+        for number, wait in (('', 'создан,'), ('35', 'обновлён,')):
+            page.fill('#f_number', number)
+            page.click('#draft')
+            page.wait_for_function(f"!$('kErr').hidden || !$('kOk').hidden && $('kOk').innerText.includes('{wait}')")
+            drafts += page.locator('#kOk:visible, #kBad:visible, #kErr:visible').all_inner_texts()
+            page.locator('#resultCard').screenshot(path=f'{out}/{9 if number else 8}-chernovik.png')
+        assert len(kontur.live) == 1 and len(kontur.drafts) == 2, (drafts, kontur.drafts)
+        with open(f'{out}/Chernovik.xml', 'wb') as f:
+            f.write(kontur.live[0]['xml'])
         page.click('#quit')
         app.wait(30)
 finally:
@@ -63,8 +94,6 @@ finally:
 with open(f'{out}/otvet-ii.json', 'w', encoding='utf-8') as f:
     json.dump({'model': state['model'], **state['result']}, f, ensure_ascii=False, indent=1)
 if want:
-    sys.path.insert(0, os.path.join(ROOT, 'app'))
-    import check
     bad = [(k, want['fields'].get(k, ''), f['value'], f['status']) for k, f in state['result']['fields'].items()
            if check.squash(f['value']) != check.squash(want['fields'].get(k, ''))]
     print(f'{os.path.basename(src)}: {state["model"]}, {state["result"]["seconds"]} с, совпало {33 - len(bad)} из 33')
@@ -72,4 +101,5 @@ if want:
         print('  ', *x, sep=' | ')
 print('\n'.join(state['result']['remarks']))
 print('XML, сначала не хватало:', *missing, sep='\n   ')
-print('XML потом:', *filter(None, xml), sep='\n')
+print('XML потом:', *xml, sep='\n')
+print('Черновик в Контуре, без номера поручения и с ним:', *drafts, 'По официальной схеме: ' + ('; '.join(kontur.live[0]['problems']) or 'возражений нет'), sep='\n')

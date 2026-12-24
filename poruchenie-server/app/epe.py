@@ -49,7 +49,7 @@ NEEDED = {('5.3', 'СопрДок'): lambda x: x.get('ДокГруз') == '1', (
           ('5.12', 'ВесТара'): lambda x: x.get('ПредКонтейн') == '1', ('5.12', 'КолПломб'): lambda x: 'НомПломб' in x, ('5.12', 'НомПломб'): lambda x: 'КолПломб' in x,
           ('5.16', 'НаимЕдИзм'): lambda x: 'ОКЕИ_Усл' in x, ('5.22', 'ИныеСвед'): lambda x: 'ФИО' not in x, ('5.22', 'ФИО'): lambda x: 'ИННФЛ' not in x and 'ИныеСвед' not in x,
           ('5.27', 'Идентиф'): lambda x: 'ИныеСвед' not in x, ('5.27', 'ИныеСвед'): lambda x: 'Идентиф' not in x, ('5.31', 'НаимГосСистИное'): lambda x: x.get('НаимГосСист') == '99',
-          ('5.35', 'ИныеСвед'): lambda x: not any(k in x for k in ('Город', 'НаселПункт', 'Улица', 'Дом')), ('5.36', 'МуниципРайон'): lambda x: x.get('Регион') != '99',
+          ('5.35', 'ИныеСвед'): lambda x: not all(k in x for k in ('Город', 'НаселПункт', 'Улица', 'Дом')), ('5.36', 'МуниципРайон'): lambda x: x.get('Регион') != '99',
           ('5.42', 'СвДоверЭл'): lambda x: x.get('СпосПодтПолном') == '3', ('5.42', 'СвДоверБум'): lambda x: x.get('СпосПодтПолном') == '5',
           ('5.45', 'ИнКонт'): lambda x: 'Тлф' not in x and 'ЭлПочта' not in x}
 ONLY = {k: NEEDED[k] for k in (('5.3', 'СопрДок'), ('5.4', 'СвУведСторон'), ('5.4', 'СвКонтейн'), ('5.9', 'КодТовНом'), ('5.9', 'ИнфУпГруз'), ('5.9', 'СвОпаснГруз'),
@@ -168,9 +168,10 @@ def full_name(s):
     return dict(zip(('Фамилия', 'Имя', 'Отчество'), (*words[:2], ' '.join(words[2:])))) if len(words) > 1 and not re.search(r'[\d.]', ''.join(words)) else None
 
 
-def build(values, numbers, signer='', transport='4', ids=None, version='', now=None):
-    """Собирает файл. ids: {ИНН: идентификатор в ЭДО}. Возвращает name и xml, stop: чего не хватает (тогда файла нет), notes: что программа подставила сама."""
-    v, stop, notes, now, ids = {k: clean(x, 5000) for k, x in values.items()}, [], [], now or datetime.now(), ids or {}
+def build(values, numbers, signer='', transport='4', ids=None, version='', now=None, gaps=False):
+    """Собирает файл. ids: {ИНН: идентификатор в ЭДО}. Возвращает name и xml, stop: чего не хватает (тогда файла нет), notes: что программа подставила сама.
+    gaps: собрать файл с пропусками, для черновика, который допишут в Контуре. Тогда stop это список пропусков."""
+    v, stop, notes, now, known = {k: clean(x, 5000) for k, x in values.items()}, [], [], now or datetime.now(), ids or {}
 
     def need(k):
         if not v.get(k):
@@ -223,6 +224,9 @@ def build(values, numbers, signer='', transport='4', ids=None, version='', now=N
                 ident = {'СвЮЛУч': {'НаимОрг': clean(p['name']), 'ИННЮЛ': inn, 'КПП': p.get('kpp'), 'ОГРН': p['ogrn'] if len(p.get('ogrn', '')) == 13 else ''}}
         return {'ИдСв': ident, 'Адрес': address(where, addr) if addr else None}
 
+    if not v.get('date'):
+        v['date'] = f'{now:%d.%m.%Y}'
+        notes.append('Даты поручения в документах нет, поставлена сегодняшняя.')
     order_number, order_date = need('number'), day('date')
     russia = ('643', OKSM['643'])
     client, forwarder = party('client', russia), party('forwarder_details', russia)
@@ -245,7 +249,8 @@ def build(values, numbers, signer='', transport='4', ids=None, version='', now=N
         notes.append('Груз это порожние контейнеры, поэтому в файле стоит «контейнер порожний как груз», контейнеры даёт клиент.')
     goods = {'НаимГруз': clean(cargo), 'КолМестГр': places, 'ПрзОпаснГруз': '0', 'ПрзИзъятВещ': '0', 'УказОбъем': '0', 'ЗапрПерегруз': '1', 'УчГосСист': '0', 'НалУпак': '0',
              'НалКодТовНом': '1' if v.get('tnved') else '0', 'КодТовНом': v.get('tnved'), 'КодГрузГНГ': [v['gng']] if v.get('gng') else [], 'Марк': [NONE],
-             'КодГрузЕТСНГ': [m[1]] if (m := re.search(r'ЕТСНГ\D{0,5}(\d{5,6})(?!\d)', cargo)) else [], 'СвСтрПроисх': [{'КодСтр': origin[0], 'НаимСтран': origin[1]}], 'ВесГруз': weight}
+             'КодГрузЕТСНГ': [m[1]] if (m := re.search(r'ЕТСНГ\D{0,5}(\d{5,6})(?!\d)', cargo)) else [], 'СвСтрПроисх': [{'КодСтр': origin[0], 'НаимСтран': origin[1]}], 'ВесГруз': weight,
+             'НомКонтейн': [str(i + 1) for i in range(count)]}  # груз лежит во всех контейнерах поручения
     kg, boxes = [to_number(c.get('cargo_kg') or '') for c in numbers], []
     exact = len(numbers) == count and all(kg) and str(sum(kg)) == weight['ВесБрутто']  # иначе неизвестно, нетто это или брутто
     for i in range(count):
@@ -280,30 +285,41 @@ def build(values, numbers, signer='', transport='4', ids=None, version='', now=N
     who = full_name(signer)
     if not who:
         stop.append('Кто подписывает: фамилия, имя и отчество полностью')
-    if stop:
+    if stop and not gaps:
         return {'name': '', 'xml': None, 'stop': list(dict.fromkeys(stop)), 'notes': []}
 
-    temporary = []
-
     def member(who):
-        """Идентификатор участника в ЭДО. Пока его не вписали, стоит временный: код оператора (Контур), ИНН и КПП."""
-        ident = who['ИдСв'].get('СвЮЛУч') or who['ИдСв']['СвИП']
-        inn = ident.get('ИННЮЛ') or ident['ИННФЛ']
-        if not ids.get(inn):
-            temporary.append(inn)
-        return re.sub(r'[^\w@.-]', '', ids.get(inn) or '') or '-'.join(x for x in ('2BM', inn, ident.get('КПП')) if x)
+        """Идентификатор участника в ЭДО. Пока он неизвестен, стоит временный: код оператора (Контур), ИНН и КПП."""
+        ident = next(iter(who.get('ИдСв', {}).values()), {})
+        inn = ident.get('ИННЮЛ') or ident.get('ИННФЛ') or ''
+        return re.sub(r'[^\w@.-]', '', known.get(inn) or '') or '-'.join(x for x in ('2BM', inn, ident.get('КПП')) if x)
     name = f'ON_POREXPKLT_{member(forwarder)}_{member(client)}_0_{now:%Y%m%d}_{uuid.uuid4()}'
     data = _full({'ИдФайл': name, 'ВерсПрог': f'Поручение экспедитору {version}'.strip(), 'ВерсФорм': '5.01', 'Документ': {
         'КНД': '1110486', 'НаимДок': 'электронное поручение экспедитору, информация клиента', 'ДатИнфКлнт': f'{now:%d.%m.%Y}', 'ВрИнфКлнт': f'{now:%H:%M:%S}',
         'СодИнфКлнт': {'СодОпер': 'представление электронного поручения экспедитору', 'НомДок': order_number, 'ДатаДок': order_date, 'ДокГруз': '0', 'СвГруз': [load],
-                       'СвКлнт': client, 'СвЭксп': forwarder, 'ДогТрЭксп': {'РеквНаимДок': contract[0], 'РеквНомерДок': contract[1], 'РеквДатаДок': contract[2].strftime('%d.%m.%Y')}},
+                       'СвКлнт': client, 'СвЭксп': forwarder, 'ДогТрЭксп': contract and {'РеквНаимДок': contract[0], 'РеквНомерДок': contract[1], 'РеквДатаДок': contract[2].strftime('%d.%m.%Y')}},
         'ПодпИнфКлнт': {'СпосПодтПолном': '2', 'ФИО': who}}})  # доверенность Контур приложит при подписании
-    if bad := errors(data):
+    bad = errors(data)
+    if bad and not gaps:
         return {'name': '', 'xml': None, 'stop': list(dict.fromkeys(human(*x) for x in bad)), 'notes': []}
+    for path, value, why in bad:
+        if value:  # неподходящее значение в черновик не идёт, его впишут в Контуре
+            _drop(data, path, value)
+            stop.append(human(path, value, why))
     notes.append('Подставлено по образцу ваших поручений: ' + '; '.join(f'{a.lower()}: {b}' for a, b in fixed(empty)) + f'; транспорт: {TRANSPORT[transport].lower()}.')
-    if temporary:
+    if ids is None:
         notes.append('Идентификаторы участников в ЭДО не вписаны, в имени файла стоят временные.')
-    return {'name': name, 'xml': text(data), 'stop': [], 'notes': notes}
+    return {'name': name, 'xml': text(_full(data)), 'stop': list(dict.fromkeys(stop)), 'notes': notes}
+
+
+def _drop(x, path, value):
+    for y in x if isinstance(x, list) else [x]:
+        if len(path) > 1:
+            _drop(y.get(path[0], []), path[1:], value)
+        elif isinstance(y.get(path[0]), list):
+            y[path[0]] = [z for z in y[path[0]] if z != value]
+        elif y.get(path[0]) == value:
+            del y[path[0]]
 
 
 def _full(x):

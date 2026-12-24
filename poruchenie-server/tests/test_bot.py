@@ -68,7 +68,7 @@ def test_order_goes_to_kontur(chat, monkeypatch):
     tg.write(ANNA, bot.FILL)
     done = tg.wait(ANNA, 'Документы я забыл')
     tg.press(ANNA, done, 'XML для Контура')
-    assert all(x in tg.wait(ANNA, 'не хватает')['text'] for x in ('• Номер поручения\n', '• Дата поручения\n', '• Кто подписывает'))
+    assert all(x in tg.wait(ANNA, 'Не хватает')['text'] for x in ('• Номер поручения\n', '• Кто подписывает', 'Номер поручения: 35\nПодписывает: Иванов'))
     tg.write(ANNA, 'Номер поручения: 35\nДата поручения: 24.12.2026\n\nПодписывает: Петров Пётр Петрович')
     file = tg.wait(ANNA, lambda m: (m['file'] or '').endswith('.xml'))
     assert file['file'].startswith('ON_POREXPKLT_') and 'НомДок="35"' in file['data'].decode() and 'Фамилия="Петров"' in file['data'].decode()

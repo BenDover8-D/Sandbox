@@ -1,4 +1,4 @@
-"""Показ бота с настоящим ИИ на вымышленных документах. Вместо Telegram отвечает ложный сервер на этом же компьютере, токен не нужен.
+"""Показ бота с настоящим ИИ на вымышленных документах. Вместо Telegram и Контура отвечают ложные серверы на этом же компьютере, токен и ключ не нужны.
 Запуск: pokaz_bot.py ПАПКА_ДЛЯ_РЕЗУЛЬТАТА [номер модели на странице: 0 большая, 1 малая]. Нужны playwright и Chrome. WRAP: как в pokaz_spisok.py."""
 import json
 import os
@@ -9,6 +9,7 @@ import time
 
 from playwright.sync_api import sync_playwright
 
+import lozhnyj_kontur
 import lozhnyj_telegram
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -20,8 +21,9 @@ want = json.load(open(os.path.join(src, 'spisok', 'otvet.json'), encoding='utf-8
 os.makedirs(out, exist_ok=True)
 path = os.path.join(out, 'Список договоров.xlsx')
 shutil.copyfile(os.path.join(src, 'spisok', 'Список договоров.xlsx'), path)
-tg = lozhnyj_telegram.Telegram()
-app = subprocess.Popen([*os.environ.get('WRAP', '').split(), sys.executable, os.path.join(ROOT, 'app', 'main.py')], stdout=subprocess.PIPE, text=True, env={**os.environ, 'TELEGRAM_API': tg.url})
+tg, kontur = lozhnyj_telegram.Telegram(), lozhnyj_kontur.Kontur()
+app = subprocess.Popen([*os.environ.get('WRAP', '').split(), sys.executable, os.path.join(ROOT, 'app', 'main.py')], stdout=subprocess.PIPE, text=True,
+                       env={**os.environ, 'TELEGRAM_API': tg.url, 'KONTUR_API': kontur.url, 'KONTUR_LOGIN': kontur.url})
 url, log = app.stdout.readline().strip(), []
 
 
@@ -66,6 +68,13 @@ try:
         page.fill('#lPath', path)
         page.click('#lSet')
         page.wait_for_function('S.list.titles')
+        page.click('#t4')
+        page.fill('#cId', kontur.client)
+        page.fill('#cKey', kontur.secret)
+        page.click('#cAdd')
+        page.wait_for_function('S.kontur.ask')
+        kontur.answer = ''  # человек нажал «Разрешить» на странице Контура
+        page.wait_for_function('S.kontur.on')
         page.click('#t3')
         page.screenshot(path=f'{out}/1-bot-ne-podklyuchen.png')
         page.fill('#bKey', tg.token)
@@ -82,14 +91,14 @@ try:
         answer(f'документов: {len(files)}')
         press(bot.FILL)
         answer(lambda m: m['file'])
-        done = answer('Документы я забыл')
-        say('СОТРУДНИК: [ XML для Контура ]')
-        tg.press(who, done, 'XML для Контура')
-        answer('не хватает')
-        press('Номер поручения: 35\nДата поручения: 24.12.2026\nПодписывает: Петров Пётр Петрович')
-        answer('Проверьте в файле')
-        with open(f'{out}/Poruchenie.xml', 'wb') as f:
-            f.write(tg.wait(who, lambda m: (m['file'] or '').endswith('.xml'))['data'])
+        answer('Документы я забыл')
+        answer('создан в Контуре')
+        press('Номер поручения: 35\nПодписывает: Петров Пётр Петрович')
+        answer('в Контуре обновлён')
+        draft, = kontur.live
+        say('ЧЕРНОВИК ПО ОФИЦИАЛЬНОЙ СХЕМЕ: ' + ('; '.join(draft['problems']) or 'возражений нет') + '\n')
+        with open(f'{out}/Chernovik.xml', 'wb') as f:
+            f.write(draft['xml'])
         send('spisok', ['5-dogovor-ru-cn.pdf', '5-list-soglasovaniya.pdf'])
         answer('документов: 2')
         press(bot.LIST)

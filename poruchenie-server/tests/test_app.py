@@ -184,7 +184,7 @@ def test_xml_for_kontur(server):
     app, call = server
     want, *_ = load('b')
     ask = lambda **more: json.loads(call('POST', '/api/xml', {'values': {**want['fields'], **more}, 'containers': [], 'signer': ' Петров  Пётр ', 'transport': '4'})[1])
-    assert ask() == {'name': '', 'xml': None, 'notes': [], 'stop': ['Номер поручения', 'Дата поручения']} and not app.issued
+    assert ask() == {'name': '', 'xml': None, 'notes': [], 'stop': ['Номер поручения']} and not app.issued
     r = ask(number='35', date='24.12.2026')
     assert r['name'].startswith('ON_POREXPKLT_') and 'ВерсПрог="Поручение экспедитору ' + main.VERSION in r['xml'] and app.issued
     assert main.App().signer == 'Петров Пётр'  # запоминается до следующего раза

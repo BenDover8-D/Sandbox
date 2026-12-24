@@ -37,7 +37,7 @@ summary{cursor:pointer}
 </style></head><body><main>
 <h1>Поручение экспедитору</h1>
 <div class="soft noprint"><span id="where">Программа читает документы на этом компьютере и никуда их не отправляет.</span> Поручение программа готовит как черновик, проверяет и подписывает человек.</div>
-<div class="tabs noprint" role="tablist"><button role="tab" id="t1" aria-selected="true" aria-controls="p1">Поручение</button><button role="tab" id="t2" aria-selected="false" aria-controls="p2">Список договоров</button><button role="tab" id="t3" aria-selected="false" aria-controls="p3">Telegram-бот</button></div>
+<div class="tabs noprint" role="tablist"><button role="tab" id="t1" aria-selected="true" aria-controls="p1">Поручение</button><button role="tab" id="t2" aria-selected="false" aria-controls="p2">Список договоров</button><button role="tab" id="t3" aria-selected="false" aria-controls="p3">Telegram-бот</button><button role="tab" id="t4" aria-selected="false" aria-controls="p4">Контур</button></div>
 <div id="old" class="card" hidden>Этот браузер слишком старый. Скопируйте адрес страницы и откройте его в Edge или Chrome.</div>
 <script>if(!window.fetch)document.getElementById('old').hidden=false</script>
 
@@ -64,11 +64,12 @@ summary{cursor:pointer}
 <h3>Контейнеры <span class="soft" id="ccount"></span></h3>
 <div class="soft small noprint">По одному в строке: номер и, если известен, вес груза в кг.</div><textarea id="cont" rows="6" aria-label="Контейнеры"></textarea>
 <div class="row noprint"><button class="main" id="xlsx">Скачать Excel</button><button id="print">Печать или PDF</button></div>
-<div class="noprint"><h3>Электронное поручение для Контура</h3>
+<div class="noprint"><h3>Электронное поручение в Контуре</h3>
 <div class="f"><label for="kWho">Кто подписывает</label><input type="text" id="kWho" placeholder="Фамилия Имя Отчество"></div>
 <div class="f"><label for="kBy">Транспорт</label><select id="kBy"></select></div>
-<div class="row"><button id="xml">Скачать XML для Контура</button></div>
-<div id="kBad" class="notes" role="alert" style="margin-top:12px" hidden></div><div id="kOk" class="card done" role="status" hidden></div></div>
+<div class="row"><button class="main" id="draft">Создать черновик в Контуре</button><button id="xml">Скачать XML для Контура</button></div>
+<div class="small soft" id="kHow" style="margin-top:8px">Чтобы черновик появлялся в Контуре сам, подключите его на вкладке «Контур».</div>
+<div id="kBad" class="notes" role="alert" style="margin-top:12px" hidden></div><div id="kOk" class="card done" role="status" hidden></div><div id="kErr" class="err" role="alert" hidden></div></div>
 <p class="small soft noprint" id="forget" hidden></p></section></div>
 
 <div id="p2" role="tabpanel" aria-labelledby="t2" class="noprint" hidden>
@@ -98,6 +99,18 @@ summary{cursor:pointer}
 <section class="card" id="bPeople"><h2>Кому бот отвечает</h2><div id="bAsks"></div><ul id="bList"></ul>
 <p class="small soft">Остальным бот не отвечает. Чтобы добавить сотрудника, попросите его открыть бота в Telegram и нажать «Старт», его имя появится здесь. Имя в Telegram каждый пишет себе сам, поэтому проверьте, что это действительно он.</p></section></div>
 
+<div id="p4" role="tabpanel" aria-labelledby="t4" class="noprint" hidden>
+<section class="card"><h2>Контур</h2><p id="cInfo"></p><div id="cAsk" class="notes" hidden></div>
+<div id="cOrgs" hidden><p style="margin-bottom:0">В чей ящик складывать черновики?</p><div class="row"></div></div>
+<div id="cNew"><ol style="padding-left:20px"><li>Откройте <a href="https://cabinet.kontur.ru/identity/service-integrations" target="_blank" rel="noreferrer">Кабинет клиента Контура</a>, раздел «Интеграции с сервисами», и нажмите «Создать интеграцию».</li>
+<li>Выберите сервис «Диадок» и способ получения токенов «Device», название любое.</li><li>Сразу скопируйте сюда Client ID и Client Secret кнопками рядом с ними: потом секрет уже не скопировать.</li></ol>
+<div class="f"><label for="cId">Client ID</label><input type="text" id="cId" autocomplete="off" spellcheck="false"></div>
+<div class="f"><label for="cKey">Client Secret</label><input type="password" id="cKey" autocomplete="off"></div>
+<p class="small soft">Сначала можно попробовать на <a href="https://diadoc.kontur.ru/easyregistration" target="_blank" rel="noreferrer">тестовой организации</a>, её создают сами. Тогда в ящик вашей компании ничего не попадёт.</p></div>
+<div class="row"><button class="main" id="cAdd">Подключить</button><button id="cPick" hidden>Сменить организацию</button><button class="link" id="cOff" hidden>Отключить и удалить ключ</button></div>
+<div id="cErr" class="err" role="alert" hidden></div>
+<p class="small soft">Пароль и электронная подпись программе не нужны. Она только создаёт черновики: подписывает и отправляет человек в Контуре, экспедитор черновика не видит. Лучше подключать под отдельным сотрудником, которому разрешено создавать документы и не разрешено подписывать. Черновики смогут создавать и те, кому отвечает Telegram-бот. Ключ хранится только на этом компьютере.</p></section></div>
+
 <p class="small soft noprint">Заявки, выгрузки и поручения программа держит только в памяти и забывает через 10 минут после выдачи поручения или при закрытии. На диск она сохраняет список договоров, его прежние копии, сами договоры с листами согласования и свои настройки.</p>
 <p class="small soft noprint">Версия <span id="ver"></span>. ИИ: <span id="mname"></span>. Служебная папка: <code id="ddir"></code>
 <button class="link small" id="quit">Закрыть программу</button></p>
@@ -122,7 +135,7 @@ $('fill').disabled=!S.docs.length||!S.model||!!S.job||busy>0;$('reset').disabled
 show('job',S.job||busy);if(S.job){const s=Math.round(Date.now()/1000-S.job.started);$('job').querySelector('i').style.width=100*S.job.part+'%';
 $('jobText').textContent=S.job.stage+(S.job.part?' '+Math.round(100*S.job.part)+'%':'')+', прошло '+Math.floor(s/60)+' мин '+s%60+' с'}else if(busy)$('jobText').textContent='Читаю файлы, сканы читаются дольше';show('cancel',S.job);
 show('err',S.error);$('err').textContent=S.error;show('forget',S.forget);$('forget').textContent=`Поручение выдано. Через ${S.forget} мин программа забудет документы и этот черновик. Забыть сейчас: кнопка «Начать заново».`;
-drawList();drawBot();const id=S.result?JSON.stringify(S.result):'';if(id!==shown){shown=id;S.result?result(S.result):show('resultCard',0)}}
+drawList();drawBot();drawKontur();const id=S.result?JSON.stringify(S.result):'';if(id!==shown){shown=id;S.result?result(S.result):show('resultCard',0)}}
 function result(r){show('resultCard',1);$('form').replaceChildren();let sec='',n={ok:0,check:0,missing:0};
 const T={ok:'есть в документе',check:'проверить',missing:'не найдено'};
 for(const f of S.fields){const v=r.fields[f.key];n[v.status]++;if(f.section!==sec)$('form').append(el('h3',{textContent:sec=f.section}));
@@ -131,7 +144,7 @@ const tag=el('div',{className:'tag '+v.status,textContent:T[v.status]});const bo
 const src=[v.note,v.file&&v.file+': '+v.line].filter(Boolean).join('. ');if(src)box.append(el('div',{className:'src',textContent:src}));
 i.oninput=()=>{box.className='f';tag.className='tag edited';tag.textContent='исправлено вами';later()};$('form').append(box)}
 $('summary').textContent=`Заполнено ${n.ok+n.check} полей из ${S.fields.length} за ${Math.floor(r.seconds/60)} мин ${r.seconds%60} с. Проверить: ${n.check}, не найдено: ${n.missing}. Даже поля с пометкой «есть в документе» просмотрите: значение могло относиться к другому полю.`;
-show('kBad',0);show('kOk',0);$('cont').value=r.containers.map(c=>c.number+(c.cargo_kg?' '+c.cargo_kg:'')).join('\n');notes(r.remarks);$('resultCard').scrollIntoView({behavior:'smooth'})}
+show('kBad',0);show('kOk',0);show('kErr',0);$('cont').value=r.containers.map(c=>c.number+(c.cargo_kg?' '+c.cargo_kg:'')).join('\n');notes(r.remarks);$('resultCard').scrollIntoView({behavior:'smooth'})}
 const values=()=>Object.fromEntries(S.fields.map(f=>[f.key,$('f_'+f.key).value]));
 const conts=()=>$('cont').value.split('\n').map(s=>s.trim()).filter(Boolean).map(s=>{const m=s.match(/^([A-Za-z]{4}[ -]?\d{6}[ -]?\d)\s*(.*)$/);return m?{number:m[1].replace(/[ -]/g,'').toUpperCase(),cargo_kg:m[2]}:{number:s,cargo_kg:''}});
 const points=(t,x)=>[el('b',{textContent:t}),el('ul',{},...x.map(y=>el('li',{textContent:y})))];
@@ -151,10 +164,17 @@ for(const f of S.fields){if(f.section!==sec)p.append(el('h3',{textContent:sec=f.
 if(c.length)p.append(el('h3',{textContent:'Контейнеры: '+c.length}),el('ol',{},...c.map(x=>el('li',{textContent:x.number+(x.cargo_kg?', '+x.cargo_kg+' кг':'')}))))};
 $('print').onclick=()=>print();$('quit').onclick=async()=>{await post('/api/quit');clearTimeout(timer);document.body.innerHTML='<main><h1>Программа закрыта</h1><p>Эту вкладку можно закрыть.</p></main>'};
 $('xlsx').onclick=async()=>{const r=await post('/api/excel',{values:values(),containers:conts(),remarks:R});save(await r.blob(),'Поручение'+($('f_number').value?' '+$('f_number').value.replace(/[^\wа-яё-]+/gi,'_'):'')+'.xlsx');tick()};
-$('xml').onclick=async()=>{const r=await(await post('/api/xml',{values:values(),containers:conts(),signer:$('kWho').value,transport:$('kBy').value})).json();show('kBad',r.stop.length);show('kOk',r.xml);
+const order=()=>({values:values(),containers:conts(),signer:$('kWho').value,transport:$('kBy').value});
+$('xml').onclick=async()=>{const r=await(await post('/api/xml',order())).json();show('kErr',0);show('kBad',r.stop.length);show('kOk',r.xml);
 $('kBad').replaceChildren(...points('Файла пока нет. Впишите или исправьте:',r.stop));if(r.xml)save(new Blob([r.xml],{type:'text/xml'}),r.name+'.xml');
 $('kOk').replaceChildren(...points('Файл скачан. Проверьте в нём:',r.notes),el('div',{textContent:'В Контур.Логистике откройте «Новый документ», «Поручение экспедитору», «За свою организацию» и нажмите «Загрузить XML». Проверьте все поля и только потом подписывайте.'}));tick()};
-let tab=1;const go=n=>{tab=n;for(const i of[1,2,3]){show('p'+i,i===n);$('t'+i).setAttribute('aria-selected',i===n)}};$('t1').onclick=()=>go(1);$('t2').onclick=()=>go(2);$('t3').onclick=()=>go(3);
+$('draft').onclick=async e=>{const b=e.target;b.disabled=true;b.textContent='Передаю в Контур…';for(const i of['kBad','kOk','kErr'])show(i,0);
+try{const a=await post('/api/draft',order()),r=await a.json();if(!a.ok){$('kErr').textContent=r.error;show('kErr',1)}else{show('kBad',r.stop.length);show('kOk',1);
+$('kBad').replaceChildren(...points('В черновике не хватает:',r.stop),'Впишите здесь и нажмите «Обновить черновик в Контуре» или допишите прямо в Контуре.');
+$('kOk').replaceChildren(el('b',{textContent:`Черновик в Контуре ${r.again?'обновлён':'создан'}, организация ${r.org}. `}),el('a',{href:S.kontur.web,target:'_blank',rel:'noreferrer',textContent:'Открыть Диадок'}),', раздел «Черновики».',
+el('div',{style:'margin-top:8px'},...points('Проверьте:',r.notes)),'Подписать и отправить поручение можно только в Контуре.')}}
+catch(x){$('kErr').textContent='Программа не ответила, попробуйте ещё раз.';show('kErr',1)}b.disabled=false;await tick()};
+let tab=1;const go=n=>{tab=n;for(const i of[1,2,3,4]){show('p'+i,i===n);$('t'+i).setAttribute('aria-selected',i===n)}};$('t1').onclick=()=>go(1);$('t2').onclick=()=>go(2);$('t3').onclick=()=>go(3);$('t4').onclick=()=>go(4);
 
 // Список договоров
 const HAN=/[\u2e80-\u2fdf\u3400-\u9fff\uf900-\ufaff]/,MARKS={founding:['','да','нет'],in_do:['','+'],added:['','+'],sent:['','+'],sheet:['','+']},E={};let drawn='';
@@ -198,7 +218,7 @@ $('lGet').onclick=async()=>{const r=await fetch('/api/list/file');if(!r.ok){$('l
 save(await r.blob(),S.list.path.split(/[\\/]/).pop())};
 
 // Telegram-бот
-let people='',change=false;function drawBot(){const b=S.bot;$('where').textContent=b.on?'Документы читает ИИ на этом компьютере. Включён Telegram-бот: то, что присылают ему, и его ответы проходят через Telegram.':'Программа читает документы на этом компьютере и никуда их не отправляет.';
+let people='',change=false;function drawBot(){const b=S.bot;$('where').textContent=(b.on?'Документы читает ИИ на этом компьютере. Включён Telegram-бот: то, что присылают ему, и его ответы проходят через Telegram.':'Программа читает документы на этом компьютере и никуда их не отправляет.')+(S.kontur.on?' В Контур уходит только черновик поручения.':'');
 $('bInfo').textContent=b.on?b.problem||`Бот @${b.name} работает.`+(b.busy?` Сейчас отвечает людям: ${b.busy}.`:''):b.problem||(b.token?`Бот @${b.name} выключен.`:'Бот не подключён.');
 const todo=[!S.model&&'Скачайте файл ИИ.',!S.company&&'На вкладке «Поручение» впишите нашу компанию, иначе ИИ может принять её за контрагента.',!S.list.titles&&'На вкладке «Список договоров» выберите файл списка.'].filter(Boolean);
 show('bTodo',b.token&&todo.length);$('bTodo').replaceChildren(...todo.map(t=>el('div',{textContent:t})));
@@ -209,5 +229,14 @@ $('bList').replaceChildren(...(b.people.length?b.people.map(x=>el('li',{},el('sp
 const wait=async(b,f)=>{b.disabled=true;await f();b.disabled=false};
 $('bAdd').onclick=e=>wait(e.target,async()=>{if(await ask('/api/bot/on',{token:$('bKey').value},'bErr')){$('bKey').value='';change=false;drawBot()}});$('bChange').onclick=()=>{change=true;drawBot();$('bKey').focus()};$('bOn').onclick=e=>wait(e.target,()=>ask('/api/bot/on',{},'bErr'));
 $('bOff').onclick=e=>wait(e.target,()=>ask('/api/bot/off',{},'bErr'));$('bForget').onclick=e=>wait(e.target,()=>ask('/api/bot/off',{forget:true},'bErr').then(()=>change=false));
+
+// Контур
+let picking=false;function drawKontur(){const k=S.kontur;show('draft',k.on);show('kHow',!k.on);if(!$('draft').disabled)$('draft').textContent=S.draft?'Обновить черновик в Контуре':'Создать черновик в Контуре';$('xml').className=k.on?'link':'';
+$('cInfo').textContent=k.ask?'Осталось разрешить доступ.':k.problem||(k.on?`Подключено: ${k.org.name}, ИНН ${k.org.inn}${k.org.test?', тестовая организация':''}. Черновик создаёт кнопка на вкладке «Поручение», а Telegram-бот делает это сам.`:k.orgs.length?'Доступ получен, выберите организацию.':'Подключите Контур один раз, и готовое поручение будет появляться там черновиком.');
+show('cAsk',k.ask);if(k.ask)$('cAsk').replaceChildren(el('a',{href:k.ask.url,target:'_blank',rel:'noreferrer',textContent:'Откройте страницу Контура'}),`, войдите и нажмите «Разрешить». Код ${k.ask.code} должен совпасть. На это есть 5 минут.`);
+const choose=!k.ask&&k.orgs.length>1&&(!k.org||picking);show('cOrgs',choose);if(choose)$('cOrgs').lastChild.replaceChildren(...k.orgs.map(o=>el('button',{textContent:`${o.name}, ИНН ${o.inn}${o.test?' (тестовая)':''}`,onclick:()=>ask('/api/kontur/org',{box:o.box},'cErr').then(()=>{picking=false;drawKontur()})})));
+show('cNew',!k.on&&!k.ask&&!k.orgs.length);for(const i of['cId','cKey'])$(i).placeholder=k.key?'сохранён, можно не вписывать':'';show('cAdd',!k.on&&!k.ask&&!k.orgs.length);show('cPick',k.on&&!picking);show('cOff',k.key||k.ask);$('cOff').textContent=k.ask?'Отменить':'Отключить и удалить ключ'}
+$('cAdd').onclick=e=>wait(e.target,async()=>{if(await ask('/api/kontur/on',{client:$('cId').value,secret:$('cKey').value},'cErr'))$('cId').value=$('cKey').value=''});
+$('cPick').onclick=e=>wait(e.target,async()=>{picking=await ask('/api/kontur/orgs',{},'cErr')&&S.kontur.orgs.length>1;drawKontur()});$('cOff').onclick=e=>wait(e.target,()=>ask('/api/kontur/off',{},'cErr'));
 tick();
 </script></body></html>

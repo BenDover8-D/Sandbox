@@ -21,6 +21,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import bot  # noqa: E402
 import check  # noqa: E402
 import epe  # noqa: E402
+import kontur  # noqa: E402
 import llm  # noqa: E402
 import output  # noqa: E402
 import reader  # noqa: E402
@@ -49,10 +50,10 @@ class App:
         self.cancel = False
         self.reset()
         self.contracts = stroki.Contracts(self, str(saved.get('list', '')), str(saved.get('folder', '')))
-        self.bot = bot.Bot(self)
+        self.kontur, self.bot = kontur.Kontur(), bot.Bot(self)
 
     def reset(self):
-        self.docs, self.job, self.result, self.error, self.issued = [], None, None, '', 0
+        self.docs, self.job, self.result, self.error, self.issued, self.place = [], None, None, '', 0, {}  # place: черновик этого поручения в Контуре
 
     def forget(self):
         """Документы хранятся только в памяти, и то недолго: после выдачи поручения они больше не нужны."""
@@ -71,7 +72,7 @@ class App:
                 'models': [{k: m[k] for k in ('id', 'title', 'about', 'size', 'url', 'file')} for m in llm.MODELS],
                 'download': {'active': d.active, 'done': d.done, 'total': d.total, 'error': d.error, 'stage': d.stage},
                 'fields': [{'key': k, 'section': s, 'name': n, 'long': k in LONG} for k, (s, n, _) in FIELDS.items()],
-                'list': self.contracts.state(), 'bot': self.bot.state()}
+                'list': self.contracts.state(), 'bot': self.bot.state(), 'kontur': self.kontur.state(), 'draft': bool(self.place.get('draft'))}
 
     def add(self, name, data):
         name = reader.file_name(name)
@@ -93,9 +94,17 @@ class App:
 
     def xml(self, values, numbers, signer, transport):
         """Файл поручения для Контура. Кто подписывает и транспорт запоминаются до следующего раза."""
+        self.remember(signer, transport)
+        return epe.build(values, numbers, self.signer, self.transport, version=VERSION)
+
+    def draft(self, place, values, numbers, signer, transport):
+        """Черновик поручения сразу в Контуре."""
+        self.remember(signer, transport)
+        return self.kontur.draft(place, values, numbers, self.signer, self.transport, VERSION)
+
+    def remember(self, signer, transport):
         self.signer, self.transport = ' '.join(signer.split())[:200], transport if transport in epe.TRANSPORT else '4'
         self.save_settings()
-        return epe.build(values, numbers, self.signer, self.transport, version=VERSION)
 
     def fill(self):
         with self.lock:
@@ -103,7 +112,7 @@ class App:
             if self.job or not self.docs or not model:
                 return
             self.job, self.result, self.error, self.cancel = {'stage': 'Запускаю ИИ', 'part': 0, 'started': time.time()}, None, '', False
-            self.issued = 0
+            self.issued, self.place = 0, {}
             docs = [(x['name'], x['text']) for x in self.docs]
         threading.Thread(target=self._fill, args=(model, docs), daemon=True).start()
 
@@ -213,6 +222,18 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 if r['xml']:
                     app.issued = time.time()
                 return self.reply({**r, 'xml': r['xml'] and r['xml'].decode()})
+            elif path == '/api/draft':
+                r = app.draft(app.place, data['values'], data['containers'], data['signer'], data['transport'])
+                app.issued = time.time()
+                return self.reply(r)
+            elif path == '/api/kontur/on':
+                app.kontur.connect(data.get('client', ''), data.get('secret', ''))
+            elif path == '/api/kontur/orgs':
+                app.kontur.load()
+            elif path == '/api/kontur/org':
+                app.kontur.choose(data['box'])
+            elif path == '/api/kontur/off':
+                app.kontur.disconnect()
             elif path == '/api/download':
                 app.download.start(next(m for m in llm.MODELS if m['id'] == data['id']))
             elif path == '/api/download-stop':
@@ -249,7 +270,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.reply({})
         except reader.ReadError as e:
             self.reply({'error': str(e)}, status=422)
-        except (spisok.ListError, bot.BotError) as e:
+        except (spisok.ListError, bot.BotError, kontur.KonturError) as e:
             self.reply({'error': str(e)}, status=409)
         except (KeyError, ValueError, TypeError, StopIteration):
             self.reply({'error': 'неверный запрос'}, status=400)

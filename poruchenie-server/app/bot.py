@@ -21,6 +21,7 @@ import certifi
 
 import check
 import dogovor
+import kontur
 import llm
 import output
 import reader
@@ -35,7 +36,7 @@ FORGET_SECONDS = 60 * 60
 FILL, LIST, GET, RESET = 'Заполнить поручение', 'Добавить в список договоров', 'Получить список договоров', 'Начать заново'
 KEYS = {'keyboard': [[{'text': FILL}], [{'text': LIST}], [{'text': GET}], [{'text': RESET}]], 'resize_keyboard': True, 'is_persistent': True}
 HELLO = (f'Пришлите документы: PDF, Word, Excel, скан или фото. Потом нажмите кнопку внизу.\n\n«{FILL}»: по заявке, договору и выгрузке из 1С '
-         f'пришлю черновик поручения экспедитору в Excel, а потом сделаю из него файл для Контура.\n\n«{LIST}»: прочитаю договор или лист согласования из 1С и предложу строку.\n\n«{GET}»: пришлю текущий файл.\n\n'
+         f'пришлю поручение экспедитору в Excel, а потом сделаю из него черновик для Контура.\n\n«{LIST}»: прочитаю договор или лист согласования из 1С и предложу строку.\n\n«{GET}»: пришлю текущий файл.\n\n'
          'Документы читает ИИ на компьютере компании. После ответа я их забываю, поля поручения через час, в этом чате всё остаётся. Договоры и листы согласования сохраняются вместе со списком.')
 # как сотрудник может назвать столбец, когда исправляет строку
 COLUMN = (('in_do', '^наличие|1сдо'), ('added', '^добавлениев|^добавленв'), ('founding', 'учредительн'), ('sheet', '^лист|листасогл'), ('sent', '^направл'), ('notes', '^примечани'),
@@ -43,6 +44,8 @@ COLUMN = (('in_do', '^наличие|1сдо'), ('added', '^добавление
 
 # как сотрудник может назвать поле поручения: так же, как в Excel, можно без «кг» и «руб.»
 FIELD = {squash(x): k for k, name in NAMES.items() for x in (name, name.split(',')[0])} | {'подписывает': 'signer', 'ктоподписывает': 'signer'}
+DRAFT, XML, EXCEL = 'Черновик в Контуре', 'XML для Контура', 'Excel с исправлениями'
+CODE = {DRAFT: 'k', XML: 'x', EXCEL: 'e'}
 FIX = 'Исправить поле: пришлите его название, двоеточие и значение, например «Вес нетто, кг: 78000». Можно несколько, каждое с новой строки.'
 
 
@@ -164,7 +167,7 @@ class Chat:
                     self.press(update['callback_query'])
                 else:
                     self.message(update['message'])
-            except (reader.ReadError, spisok.ListError, llm.AIError, BotError) as e:
+            except (reader.ReadError, spisok.ListError, llm.AIError, kontur.KonturError, BotError) as e:
                 self.sorry(str(e)[:1].upper() + str(e)[1:])
             except TelegramError as e:
                 self.sorry(f'Telegram не дал мне это сделать, ошибка {e.code}. Попробуйте ещё раз.')
@@ -258,7 +261,7 @@ class Chat:
             answer = self.app.engine.extract(model, docs, self.app.company, lambda *a: None, lambda: False)
         r, seconds = check.order(answer, docs), time.time() - start
         values = {k: f['value'] for k, f in r['fields'].items()}
-        self.order = {'id': uuid.uuid4().hex[:8], 'values': values, 'containers': r['containers'], 'signer': '', 'asked': False}
+        self.order = {'id': uuid.uuid4().hex[:8], 'values': values, 'containers': r['containers'], 'signer': '', 'asked': ''}  # asked: что из него уже просили сделать
         full = sum(bool(v) for v in values.values())
         self.send_excel(r['remarks'], f'Черновик поручения. Заполнено {full} полей из {len(values)} за {max(1, round(seconds / 60))} мин.')
         name = NAMES.get
@@ -267,27 +270,39 @@ class Chat:
         self.docs = []
         self.say('\n\n'.join(x for x in ('Проверьте:\n' + '\n'.join(doubts) if doubts else '', 'Не нашёл, впишите сами: ' + ', '.join(missing) + '.' if missing else '',
                                           'Замечания:\n' + '\n'.join('• ' + x for x in r['remarks']) if r['remarks'] else '',
-                                          FIX + ' Документы я забыл, поля поручения помню ещё час.') if x), reply_markup=self.next('XML для Контура'))
+                                          FIX + ' Документы я забыл, поля поручения помню ещё час.') if x), reply_markup=self.next(DRAFT if self.app.kontur.on else XML))
+        if self.app.kontur.on:
+            self.issue('k')
 
     def next(self, *titles):
         """Кнопки под сообщением: что сделать с последним поручением."""
-        return {'inline_keyboard': [[{'text': t, 'callback_data': f'{"x" if "XML" in t else "e"}:{self.order["id"]}'}] for t in titles]}
+        return {'inline_keyboard': [[{'text': t, 'callback_data': f'{CODE[t]}:{self.order["id"]}'}] for t in titles]}
 
     def send_excel(self, remarks, caption):
         number = re.sub(r'[^\w-]+', '_', self.order['values']['number'])
         self.send(f'Поручение {number}'.strip() + '.xlsx', output.excel(self.order['values'], self.order['containers'], remarks), caption)
 
-    def send_xml(self):
-        """Файл для Контура или список того, чего для него не хватает."""
+    def issue(self, what):
+        """Черновик в Контуре или файл для него."""
         o = self.order
-        o['asked'] = True
-        r = self.app.xml(o['values'], o['containers'], o['signer'] or self.app.signer, self.app.transport)
-        if r['stop']:
-            return self.say('Для файла в Контур не хватает:\n' + '\n'.join('• ' + x for x in r['stop']) + '\n\nПришлите одним сообщением, каждое с новой строки, например:\n'
-                            f'Номер поручения: 35\nДата поручения: {time.strftime("%d.%m.%Y")}\nПодписывает: Иванов Иван Иванович')
-        self.send(r['name'] + '.xml', r['xml'], f'Поручение для Контура, подписывает {self.app.signer}.')
-        self.say('Проверьте в файле:\n' + '\n'.join('• ' + x for x in r['notes']) + '\n\nПодписывает другой человек? Пришлите «Подписывает: Фамилия Имя Отчество», сделаю новый файл.\n\n'
-                 'В Контур.Логистике откройте «Новый документ», «Поручение экспедитору», «За свою организацию» и нажмите «Загрузить XML». Проверьте все поля и только потом подписывайте.')
+        o['asked'] = what
+        r = (self.app.xml if what == 'x' else lambda *a: self.app.draft(o, *a))(o['values'], o['containers'], o['signer'] or self.app.signer, self.app.transport)
+        points = lambda x: '\n'.join('• ' + y for y in x)
+        example = [x for x, sign in (('Номер поручения: 35', NAMES['number']), ('Подписывает: Иванов Иван Иванович', 'Кто подписывает')) if any(y.startswith(sign) for y in r['stop'])]
+        lack = r['stop'] and 'Не хватает:\n' + points(r['stop']) + '\n\n' + ('Пришлите одним сообщением, например:\n' + '\n'.join(example) if example else FIX)
+        other = 'Подписывает другой человек? Пришлите «Подписывает: Фамилия Имя Отчество».'
+        if what == 'x' and lack:
+            self.say(lack)
+        elif what == 'x':
+            self.send(r['name'] + '.xml', r['xml'], f'Поручение для Контура, подписывает {self.app.signer}.')
+            self.say('Проверьте в файле:\n' + points(r['notes']) + f'\n\n{other}\n\nВ Контур.Логистике откройте «Новый документ», «Поручение экспедитору», '
+                     '«За свою организацию» и нажмите «Загрузить XML». Проверьте все поля и только потом подписывайте.')
+        else:
+            number = o['values']['number'] and ' № ' + o['values']['number']
+            self.say('\n\n'.join(x for x in (
+                f'Черновик поручения{number} в Контуре обновлён.' if r['again'] else f'Черновик поручения{number} создан в Контуре, организация {r["org"]}.',
+                lack and lack + '\n\nЯ обновлю черновик. Можно дописать и прямо в Контуре.', '' if r['again'] else 'Проверьте:\n' + points(r['notes']),
+                f'Проверить и подписать: {kontur.WEB}, раздел «Черновики».', '' if lack or r['again'] else other) if x))
 
     def fix(self, text):
         """«Вес нетто, кг: 78000» исправляет последнее поручение. Возвращает False, если текст не об этом."""
@@ -304,9 +319,9 @@ class Chat:
         o['signer'] = found.pop('signer', o['signer'])
         o['values'].update(found)
         if o['asked']:
-            self.send_xml()
+            self.issue(o['asked'])
         else:
-            self.say('Исправил. ' + FIX, reply_markup=self.next('XML для Контура', 'Excel с исправлениями'))
+            self.say('Исправил. ' + FIX, reply_markup=self.next(DRAFT if self.app.kontur.on else XML, EXCEL))
         return True
 
     def send_list(self):
@@ -409,11 +424,13 @@ class Chat:
 
     def press(self, q):
         what, id, *more = q['data'].split(':')
-        if what in ('x', 'e'):
+        if what in CODE.values():
             known = self.order and self.order['id'] == id
             self.tg.call('answerCallbackQuery', callback_query_id=q['id'], **({} if known else {'text': 'Это поручение я уже забыл. Пришлите документы ещё раз.', 'show_alert': True}))
             if known:
-                self.send_xml() if what == 'x' else self.send_excel(check.remarks(self.order['values'], self.order['containers']), 'Черновик поручения с вашими исправлениями.')
+                if what != 'e':
+                    return self.issue(what)
+                self.send_excel(check.remarks(self.order['values'], self.order['containers']), 'Черновик поручения с вашими исправлениями.')
             return
         x = next((x for x in self.rows.items if x['id'] == int(id)), None)
         shown = self.shown.get(int(id))
