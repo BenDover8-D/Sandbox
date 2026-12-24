@@ -84,12 +84,6 @@ def test_whole_path(yandex):
     assert 'НЕ НАЙДЕНО' in got['Адрес пункта назначения']
 
 
-def test_demo_needs_no_access():
-    tg = FakeTelegram()
-    bot.Bot(tg, set()).handle(msg(user=99, text=bot.DEMO))
-    assert 'Поручение.xlsx' in tg.sent
-
-
 def test_stranger_is_refused(yandex):
     tg = FakeTelegram(FILES)
     b = bot.Bot(tg, {1})

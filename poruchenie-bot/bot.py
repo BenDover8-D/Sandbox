@@ -11,15 +11,13 @@ import ai
 import order
 import reader
 
-HERE = os.path.dirname(os.path.abspath(__file__))
-FILL, RESET, DEMO = 'Заполнить поручение', 'Начать заново', 'Показать пример'
-KEYBOARD = {'keyboard': [[{'text': FILL}], [{'text': DEMO}, {'text': RESET}]], 'resize_keyboard': True}
+FILL, RESET = 'Заполнить поручение', 'Начать заново'
+KEYBOARD = {'keyboard': [[{'text': FILL}], [{'text': RESET}]], 'resize_keyboard': True}
 MAX_FILE = 20 * 1024 * 1024  # больше Telegram ботам не отдаёт
 MAX_DOCS = 20
 KEEP_SECONDS = 2 * 60 * 60
 HELLO = ('Я заполняю поручение экспедитору по документам.\n\n'
-         f'Пришлите заявку, договор и данные из 1С (PDF, Word, Excel или фото), затем нажмите «{FILL}».\n\n'
-         f'Чтобы увидеть, как это работает, нажмите «{DEMO}»: документы в примере вымышленные.')
+         f'Пришлите заявку, договор и данные из 1С (PDF, Word, Excel или фото), затем нажмите «{FILL}».')
 
 
 def log(text):
@@ -74,17 +72,15 @@ class Bot:
             if user not in self.allowed:
                 hello += f'\n\nСвои документы пока присылать нельзя: вас нет в списке сотрудников. Ваш номер для списка: {user}'
             elif not ai.connected():
-                hello += '\n\nИИ ещё не подключён, пока работает только пример.'
+                hello += '\n\nИИ ещё не подключён, документы пока не присылайте.'
             return self.say(chat, hello)
-        if text in (DEMO, '/primer'):
-            return self.demo(chat)
         if user not in self.allowed:
             return self.say(chat, f'Вас нет в списке сотрудников. Ваш номер для списка: {user}')
         if text in (RESET, '/zanovo'):
             self.chats.pop(chat, None)
             return self.say(chat, 'Документы удалил из своей памяти. Можно присылать новые. В самой переписке файлы остаются.')
         if not ai.connected():
-            return self.say(chat, f'ИИ ещё не подключён. Пока можно посмотреть «{DEMO}».')
+            return self.say(chat, 'ИИ ещё не подключён, документы пока не присылайте.')
         state = self.chats.setdefault(chat, {'docs': [], 'used': 0})
         state['used'] = time.time()
         if text in (FILL, '/zapolnit'):
@@ -131,21 +127,6 @@ class Bot:
         self.send_file(chat, 'Поручение.pdf', pdf)
         self.send_file(chat, 'Поручение.xlsx', xlsx)
         self.say(chat, text)
-
-    def demo(self, chat):
-        folder, docs = os.path.join(HERE, 'primer'), []
-        self.say(chat, 'Пример на вымышленных документах. Вот что «прислал сотрудник»:')
-        for name in sorted(os.listdir(folder)):
-            if name.endswith('.json'):
-                continue
-            with open(os.path.join(folder, name), 'rb') as f:
-                data = f.read()
-            docs.append((name, reader.read(name, data)))
-            self.send_file(chat, name, data)
-        with open(os.path.join(folder, 'otvet.json'), encoding='utf-8') as f:
-            answer = ai.parse(f.read())
-        self.say(chat, 'А вот что возвращает бот. В примере ответ ИИ подготовлен заранее, а проверки и файл настоящие.')
-        self.result(chat, answer, docs)
 
     def run(self, seconds):
         stop, offset, fails = time.time() + seconds, None, 0

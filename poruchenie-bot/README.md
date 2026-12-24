@@ -9,7 +9,7 @@
 
 | Секрет | Что это |
 |---|---|
-| `TELEGRAM_BOT_TOKEN` | токен от @BotFather; этого хватает для кнопки «Показать пример» |
+| `TELEGRAM_BOT_TOKEN` | токен от @BotFather |
 | `ALLOWED_USERS` | номера сотрудников в Telegram через запятую; номер бот называет сам по команде /start |
 | `YANDEX_API_KEY`, `YANDEX_FOLDER_ID` | доступ к Yandex AI Studio |
 | `OUR_COMPANY` | название нашей компании, чтобы ИИ не путал клиента и экспедитора |
