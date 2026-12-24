@@ -1,0 +1,15 @@
+name: Проверка бота поручений
+on:
+  push:
+    paths: ['poruchenie-bot/**', '.github/workflows/poruchenie-bot-*.yml', '!poruchenie-bot/zapusk.txt']
+permissions:
+  contents: read
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - run: sudo apt-get update -q && sudo apt-get install -yq --no-install-recommends libreoffice-calc libreoffice-writer poppler-utils fonts-liberation python3-venv
+      - run: python3 -m venv ~/venv && ~/venv/bin/pip install -q -r poruchenie-bot/requirements.txt pytest
+      - run: ~/venv/bin/python -m pytest -q poruchenie-bot/tests

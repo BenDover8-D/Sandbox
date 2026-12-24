@@ -1,0 +1,27 @@
+name: Пробный запуск бота поручений
+# Только для коротких проверок: правила GitHub не разрешают держать здесь постоянно работающего бота.
+on:
+  push:
+    paths: ['poruchenie-bot/zapusk.txt']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: poruchenie-bot
+  cancel-in-progress: true
+jobs:
+  bot:
+    runs-on: ubuntu-latest
+    timeout-minutes: 140
+    steps:
+      - uses: actions/checkout@v5
+      - run: sudo apt-get update -q && sudo apt-get install -yq --no-install-recommends libreoffice-calc libreoffice-writer poppler-utils fonts-liberation python3-venv
+      - run: python3 -m venv ~/venv && ~/venv/bin/pip install -q -r poruchenie-bot/requirements.txt
+      - run: ~/venv/bin/python poruchenie-bot/bot.py
+        env:
+          RUN_MINUTES: '120'
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          ALLOWED_USERS: ${{ secrets.ALLOWED_USERS }}
+          OUR_COMPANY: ${{ secrets.OUR_COMPANY }}
+          YANDEX_API_KEY: ${{ secrets.YANDEX_API_KEY }}
+          YANDEX_FOLDER_ID: ${{ secrets.YANDEX_FOLDER_ID }}
