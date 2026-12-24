@@ -1,0 +1,31 @@
+name: Проверка Telegram Serverless
+on:
+  push:
+    paths: ['ptctransbot/proba.txt']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  proba:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: ptctransbot
+    env:
+      TGCLOUD_TOKEN: ${{ secrets.TGCLOUD_TOKEN }}
+    steps:
+      - uses: actions/checkout@v5
+      - name: Есть ли токен
+        run: test -n "$TGCLOUD_TOKEN" || { echo "Секрет TGCLOUD_TOKEN не задан"; exit 1; }
+      - run: npm ci
+        env:
+          TGCLOUD_TOKEN: ''
+      - name: Связь
+        run: npx tgcloud run tasks/proba '{ net: true }'
+      - name: Мощность
+        if: always()
+        run: |
+          for a in '{ cpuMs: 1000 }' '{ cpuMs: 5000 }' '{ cpuMs: 20000 }' '{ memMb: 30 }' '{ memMb: 100 }'; do
+            echo "== $a"; npx tgcloud run tasks/proba "$a" || echo "не выдержал"
+          done
