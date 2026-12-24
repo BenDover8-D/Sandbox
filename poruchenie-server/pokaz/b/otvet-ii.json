@@ -1,0 +1,254 @@
+{
+ "model": "Qwen3.6 35B",
+ "fields": {
+  "number": {
+   "value": "",
+   "status": "missing",
+   "file": "",
+   "line": "",
+   "note": ""
+  },
+  "date": {
+   "value": "",
+   "status": "missing",
+   "file": "",
+   "line": "",
+   "note": ""
+  },
+  "client": {
+   "value": "ООО «Наша Логистика Тест», ИНН 0000001011, КПП 000000011, адрес: 000001, г. Москва, ул. Примерная, д. 10, офис 5",
+   "status": "ok",
+   "file": "2-dogovor-s-zakazchikom.pdf",
+   "line": "дальнейшем «Клиент», и ООО «Наша Логистика Тест», ИНН 0000001011, КПП",
+   "note": ""
+  },
+  "forwarder_name": {
+   "value": "АО «Магистраль-Тест»",
+   "status": "ok",
+   "file": "3-dogovor-s-ekspeditorom.pdf",
+   "line": "АО «Магистраль-Тест», ИНН 0000002022, КПП 000000022, ОГРН 0000000000022,",
+   "note": ""
+  },
+  "forwarder_details": {
+   "value": "АО «Магистраль-Тест», ИНН 0000002022, КПП 000000022, ОГРН 0000000000022, адрес: 000002, г. Санкт-Петербург, пр. Учебный, д. 7",
+   "status": "ok",
+   "file": "3-dogovor-s-ekspeditorom.pdf",
+   "line": "АО «Магистраль-Тест», ИНН 0000002022, КПП 000000022, ОГРН 0000000000022,",
+   "note": ""
+  },
+  "forwarder_inn": {
+   "value": "0000002022",
+   "status": "ok",
+   "file": "3-dogovor-s-ekspeditorom.pdf",
+   "line": "АО «Магистраль-Тест», ИНН 0000002022, КПП 000000022, ОГРН 0000000000022,",
+   "note": ""
+  },
+  "contract": {
+   "value": "Договор транспортной экспедиции № МТ-204 от 18.05.2026",
+   "status": "ok",
+   "file": "3-dogovor-s-ekspeditorom.pdf",
+   "line": "Договор транспортной экспедиции № МТ-204 от 18.05.2026",
+   "note": ""
+  },
+  "registry_number": {
+   "value": "GL-0001-00001-01/00000001",
+   "status": "ok",
+   "file": "3-dogovor-s-ekspeditorom.pdf",
+   "line": "транспортно-экспедиционной деятельности: GL-0001-00001-01/00000001.",
+   "note": ""
+  },
+  "sender_name": {
+   "value": "ООО «Северный Картон Тест», ИНН 0000003033, КПП 000000033",
+   "status": "ok",
+   "file": "1-zayavka-zakazchika.docx",
+   "line": "Заказчик: ООО «Северный Картон Тест», ИНН 0000003033, КПП 000000033. Экспедитор: ООО «Наша Логистика Тест».",
+   "note": ""
+  },
+  "sender_inn": {
+   "value": "0000003033",
+   "status": "ok",
+   "file": "1-zayavka-zakazchika.docx",
+   "line": "Заказчик: ООО «Северный Картон Тест», ИНН 0000003033, КПП 000000033. Экспедитор: ООО «Наша Логистика Тест».",
+   "note": ""
+  },
+  "sender_country": {
+   "value": "Россия",
+   "status": "check",
+   "file": "1-zayavka-zakazchika.docx",
+   "line": "Страна происхождения | Российская Федерация",
+   "note": "похожее место есть, сверьте"
+  },
+  "sender_address": {
+   "value": "000003, Архангельская обл., г. Новодвинск, ул. Фабричная, д. 1",
+   "status": "ok",
+   "file": "1-zayavka-zakazchika.docx",
+   "line": "Адрес погрузки | 000003, Архангельская обл., г. Новодвинск, ул. Фабричная, д. 1",
+   "note": ""
+  },
+  "receiver_name": {
+   "value": "Demo Paper Import Co., Ltd",
+   "status": "ok",
+   "file": "1-zayavka-zakazchika.docx",
+   "line": "Грузополучатель | Demo Paper Import Co., Ltd",
+   "note": ""
+  },
+  "receiver_country": {
+   "value": "Китай",
+   "status": "ok",
+   "file": "1-zayavka-zakazchika.docx",
+   "line": "Адрес получателя | Китай, No. 88 Demo Street, Xi'an, Shaanxi",
+   "note": ""
+  },
+  "receiver_address": {
+   "value": "No. 88 Demo Street, Xi'an, Shaanxi",
+   "status": "ok",
+   "file": "1-zayavka-zakazchika.docx",
+   "line": "Адрес получателя | Китай, No. 88 Demo Street, Xi'an, Shaanxi",
+   "note": ""
+  },
+  "route": {
+   "value": "Новодвинск-Тестовая - Достык (эксп.) - Сиань",
+   "status": "ok",
+   "file": "4-prilozhenie-stavka-skan.jpg",
+   "line": "Маршрут: Новодвинск-Тестовая - Достык (эксп.) - Сиань",
+   "note": ""
+  },
+  "destination": {
+   "value": "",
+   "status": "missing",
+   "file": "",
+   "line": "",
+   "note": ""
+  },
+  "ready_from": {
+   "value": "25.01.2027",
+   "status": "ok",
+   "file": "1-zayavka-zakazchika.docx",
+   "line": "Дата готовности груза | с 25 января 2027 г. по 27 января 2027 г.",
+   "note": ""
+  },
+  "ready_to": {
+   "value": "27.01.2027",
+   "status": "ok",
+   "file": "1-zayavka-zakazchika.docx",
+   "line": "Дата готовности груза | с 25 января 2027 г. по 27 января 2027 г.",
+   "note": ""
+  },
+  "delivery_from": {
+   "value": "15.02.2027",
+   "status": "ok",
+   "file": "1-zayavka-zakazchika.docx",
+   "line": "Срок доставки | 15.02.2027 - 20.02.2027",
+   "note": ""
+  },
+  "delivery_to": {
+   "value": "20.02.2027",
+   "status": "ok",
+   "file": "1-zayavka-zakazchika.docx",
+   "line": "Срок доставки | 15.02.2027 - 20.02.2027",
+   "note": ""
+  },
+  "cargo": {
+   "value": "Целлюлоза сульфатная беленая, ГНГ 47032100, ЕТСНГ 000001",
+   "status": "ok",
+   "file": "1-zayavka-zakazchika.docx",
+   "line": "Наименование груза | Целлюлоза сульфатная беленая, ГНГ 47032100, ЕТСНГ 000001",
+   "note": ""
+  },
+  "gng": {
+   "value": "47032100",
+   "status": "ok",
+   "file": "1-zayavka-zakazchika.docx",
+   "line": "Наименование груза | Целлюлоза сульфатная беленая, ГНГ 47032100, ЕТСНГ 000001",
+   "note": ""
+  },
+  "tnved": {
+   "value": "4703210000",
+   "status": "ok",
+   "file": "1-zayavka-zakazchika.docx",
+   "line": "ТН ВЭД | 4703210000",
+   "note": ""
+  },
+  "origin": {
+   "value": "Россия",
+   "status": "ok",
+   "file": "1-zayavka-zakazchika.docx",
+   "line": "Страна происхождения | Российская Федерация",
+   "note": ""
+  },
+  "empty": {
+   "value": "Нет",
+   "status": "ok",
+   "file": "1-zayavka-zakazchika.docx",
+   "line": "слова «порожние» в документах нет",
+   "note": ""
+  },
+  "places": {
+   "value": "312",
+   "status": "ok",
+   "file": "1-zayavka-zakazchika.docx",
+   "line": "Количество мест | 312 кип",
+   "note": ""
+  },
+  "net_kg": {
+   "value": "78000",
+   "status": "ok",
+   "file": "1-zayavka-zakazchika.docx",
+   "line": "Вес нетто | 78 000 кг",
+   "note": ""
+  },
+  "gross_kg": {
+   "value": "79560",
+   "status": "ok",
+   "file": "1-zayavka-zakazchika.docx",
+   "line": "Вес брутто | 79 560 кг",
+   "note": ""
+  },
+  "containers": {
+   "value": "3",
+   "status": "ok",
+   "file": "1-zayavka-zakazchika.docx",
+   "line": "Количество контейнеров | 3 x 40HC",
+   "note": ""
+  },
+  "tare_kg": {
+   "value": "3800",
+   "status": "check",
+   "file": "5-vygruzka-1c.xlsx",
+   "line": "TSTU1234505 | 26000 | 3800",
+   "note": "похожее место есть, сверьте"
+  },
+  "rate": {
+   "value": "71500",
+   "status": "check",
+   "file": "4-prilozhenie-stavka-skan.jpg",
+   "line": "Ставка Экспедитора составляет 71 500 рублей за 1 (один) контейнер 40",
+   "note": "в документах есть и другие ставки, сверьте"
+  },
+  "service": {
+   "value": "Ставка Экспедитора составляет 71 500 рублей за 1 (один) контейнер 40 футов, НДС 0%. В ставку включено: предоставление контейнера; предоставление фитинговой платформы; железнодорожный тариф до станции назначения.",
+   "status": "ok",
+   "file": "4-prilozhenie-stavka-skan.jpg",
+   "line": "Ставка Экспедитора составляет 71 500 рублей за 1 (один) контейнер 40",
+   "note": ""
+  }
+ },
+ "containers": [
+  {
+   "number": "TSTU1234505",
+   "cargo_kg": ""
+  },
+  {
+   "number": "TSTU1234510",
+   "cargo_kg": ""
+  },
+  {
+   "number": "TSTU1234526",
+   "cargo_kg": ""
+  }
+ ],
+ "seconds": 349,
+ "remarks": [
+  "Ставка: в документах есть и другие суммы: 95 000 руб. (1-zayavka-zakazchika.docx), 95 000 руб. (2-dogovor-s-zakazchikom.pdf). Проверьте, что взята ставка экспедитора"
+ ]
+}
