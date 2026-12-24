@@ -67,4 +67,4 @@ jobs:
         with: {name: Poruchenie-Setup, path: poruchenie-server/build}
       - run: |
           Start-Service docker
-          docker run --rm --isolation=hyperv --cpu-count 4 -m 10g -e PYTHONUTF8=1 -e PYTHONUNBUFFERED=1 -e MODEL=4b -v "${pwd}\poruchenie-server:C:\s" mcr.microsoft.com/windows/servercore:ltsc2019 cmd /c C:\s\tools\server2019.bat
+          docker run --rm --isolation=hyperv --cpu-count 4 -m 10g -e PYTHONUTF8=1 -e PYTHONUNBUFFERED=1 -e MODEL=4b -e CONTAINER=1 -v "${pwd}\poruchenie-server:C:\s" mcr.microsoft.com/windows/servercore:ltsc2019 cmd /c C:\s\tools\server2019.bat

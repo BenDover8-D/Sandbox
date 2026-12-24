@@ -217,35 +217,38 @@ class Engine:
         raise AIError('ИИ слишком долго запускается.')
 
     def extract(self, model, docs, company, progress, cancelled):
-        """docs: [(имя, текст)]; progress(этап, доля 0..1)"""
+        """Поля поручения. docs: [(имя, текст)]; progress(этап, доля 0..1)"""
+        system = PROMPT.format(company=f' ({company})' if company else '',
+                               fields='\n'.join(f'- {k}: {n}. {h}' for k, (_, n, h) in FIELDS.items()))
+        user = '\n\n'.join(f'<документ имя="{n}">\n{t}\n</документ>' for n, t in docs)
+        return self.ask(model, system, user, {k: {'type': 'string'} for k in FIELDS}, progress, cancelled)
+
+    def ask(self, model, system, user, fields, progress, cancelled):
+        """Ответ ИИ: {код поля: текст}. fields: {код: схема JSON}"""
         with self.lock:
             try:
-                return self._extract(model, docs, company, progress, cancelled)
+                return self._ask(model, system, user, fields, progress, cancelled)
             except (OSError, http.client.HTTPException) as e:
                 self.stop()
                 raise AIError('Связь с ИИ прервалась. Попробуйте ещё раз.') from e
             finally:
                 self.used = time.time()
 
-    def _extract(self, model, docs, company, progress, cancelled):
+    def _ask(self, model, system, user, fields, progress, cancelled):
         progress('Запускаю ИИ', 0)
         self.start(model, cancelled)
-        system = PROMPT.format(company=f' ({company})' if company else '',
-                               fields='\n'.join(f'- {k}: {n}. {h}' for k, (_, n, h) in FIELDS.items()))
-        user = '\n\n'.join(f'<документ имя="{n}">\n{t}\n</документ>' for n, t in docs)
         c, r = self._http('POST', '/tokenize', {'content': system + user})
         size = len(json.loads(r.read())['tokens'])
         c.close()
         if size > CONTEXT - ANSWER - 200:
             raise AIError(f'Документы слишком длинные, примерно в {size / (CONTEXT - ANSWER - 200):.1f} раза больше, чем помещается. '
                           'Уберите лишние файлы или оставьте только нужные страницы договора.')
-        schema = {'type': 'object', 'additionalProperties': False, 'required': list(FIELDS),
-                  'properties': {k: {'type': 'string'} for k in FIELDS}}
+        schema = {'type': 'object', 'additionalProperties': False, 'required': list(fields), 'properties': fields}
         c, r = self._http('POST', '/v1/chat/completions', {
             'temperature': 0, 'max_tokens': ANSWER, 'stream': True, 'return_progress': True, 'cache_prompt': True,
             'chat_template_kwargs': {'enable_thinking': False},
             'messages': [{'role': 'system', 'content': system}, {'role': 'user', 'content': user}],
-            'response_format': {'type': 'json_schema', 'json_schema': {'name': 'poruchenie', 'strict': True, 'schema': schema}}})
+            'response_format': {'type': 'json_schema', 'json_schema': {'name': 'otvet', 'strict': True, 'schema': schema}}})
         try:
             if r.status != 200:
                 raise AIError(f'ИИ вернул ошибку {r.status}.')
@@ -263,7 +266,7 @@ class Engine:
                     text += choice['delta'].get('content') or ''
                     finish = choice.get('finish_reason') or finish
                 if text:
-                    progress('ИИ заполняет поля', sum(f'"{k}"' in text for k in FIELDS) / len(FIELDS))
+                    progress('ИИ заполняет поля', sum(f'"{k}"' in text for k in fields) / len(fields))
         finally:
             c.close()
         if finish == 'length':
@@ -271,6 +274,6 @@ class Engine:
         try:
             text = text.rpartition('</think>')[2]
             answer = json.loads(text[text.index('{'):text.rindex('}') + 1])
-            return {k: str(answer.get(k) or '') for k in FIELDS}
+            return {k: str(answer.get(k) or '') for k in fields}
         except (ValueError, AttributeError) as e:
             raise AIError('ИИ ответил непонятно. Попробуйте ещё раз.') from e

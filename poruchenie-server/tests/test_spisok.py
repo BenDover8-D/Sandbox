@@ -1,0 +1,158 @@
+import io
+import json
+import os
+import shutil
+import time
+import urllib.parse
+import zipfile
+
+import openpyxl
+import pytest
+
+from test_app import ROOT, llm, main, reader, server  # noqa: F401
+import dogovor
+import spisok
+
+P = os.path.join(ROOT, 'primer', 'spisok')
+WANT = json.load(open(os.path.join(P, 'otvet.json'), encoding='utf-8'))
+raw = lambda n: open(os.path.join(P, n), 'rb').read()
+LIST = 'Список договоров.xlsx'
+NEW = {'partner': 'АО «Магистраль-Тест»', 'number': 'МТ-118/26', 'date': '14.12.2026', 'title': 'Договор транспортной экспедиции',
+       'term': '31.12.2027 с автопролонгацией на год', 'founding': 'да', 'in_do': '+', 'added': '+', 'status': 'согласован', 'sent': '', 'sheet': '', 'notes': ''}
+
+
+def cells(data):
+    ws = openpyxl.load_workbook(io.BytesIO(data)).active
+    return {c.coordinate: c.value for row in ws.iter_rows() for c in row if c.value is not None}
+
+
+def test_new_row_changes_nothing_else():
+    old = raw(LIST)
+    new, row = spisok.edit(old, 0, NEW)
+    a, b = zipfile.ZipFile(io.BytesIO(old)), zipfile.ZipFile(io.BytesIO(new))
+    assert [n for n in a.namelist() if a.read(n) != b.read(n)] == ['xl/worksheets/sheet1.xml'] and a.namelist() == b.namelist()
+    was, now = cells(old), cells(new)
+    added = {k: v for k, v in now.items() if k not in was}
+    assert row == 8 and {k: now[k] for k in was} == was
+    assert added.pop('D8').strftime('%d.%m.%Y') == '14.12.2026' and added.pop('A8') == 6
+    assert added == {'B8': NEW['partner'], 'C8': NEW['number'], 'E8': NEW['title'], 'F8': NEW['term'], 'G8': 'да', 'H8': '+', 'I8': '+', 'J8': 'согласован'}
+    ws = openpyxl.load_workbook(io.BytesIO(new)).active
+    for c in 'ABCDEFGHIJKLM':
+        assert ws[f'{c}8']._style == ws[f'{c}7']._style, c
+    assert ws.row_dimensions[8].height >= 45
+    again, row = spisok.edit(new, 0, {**NEW, 'number': '2'})
+    assert row == 9 and cells(again)['A9'] == 7
+
+
+def test_update_touches_only_given_cells():
+    old = raw(LIST)
+    new, _ = spisok.edit(old, 6, {**spisok.Table(old).rows[6], 'status': 'не согласован', 'notes': WANT['refusal']})
+    was, now = cells(old), cells(new)
+    assert {k: v for k, v in now.items() if was.get(k) != v} == {'J6': 'не согласован', 'M6': WANT['refusal']}
+
+
+def test_text_from_document_never_becomes_formula():
+    new, _ = spisok.edit(raw(LIST), 0, {**NEW, 'partner': '=HYPERLINK("http://x")', 'notes': '+1\x07'})
+    ws = openpyxl.load_workbook(io.BytesIO(new)).active
+    assert ws['B8'].data_type == ws['M8'].data_type == 's' and ws['M8'].value == '+1'
+
+
+@pytest.mark.parametrize('partner,number,date,row', [
+    ('АО Контейнер-Пр', 'КП-77/26', '09.09.2026', 6), ('Контейнер-Проба', 'KП 77/26', '', 6), ('Склад Условный', 'б/н', '-', 0),
+    ('АО «Контейнер-Проба»', 'КП-78/26', '09.09.2026', 0), ('ООО «Другая»', 'КП-77/26', '01.01.2026', 0)])
+def test_which_row(partner, number, date, row):
+    got, hint = spisok.match(spisok.Table(raw(LIST)), {'partner': partner, 'number': number, 'date': date})
+    assert got == row and (row or hint)
+
+
+@pytest.mark.parametrize('name', WANT['sheets'])
+def test_approval_sheet(name):
+    text, _ = reader.read(name, raw(name))
+    assert dogovor.is_sheet(text)
+    found, people = dogovor.sheet(name, raw(name), text)
+    v = {k: x['value'] for k, x in found.items()}
+    assert v['status'] == WANT['sheets'][name] and v['added'] == '+' and found['in_do']['status'] == 'check'
+    assert not {'founding', 'sent', 'sheet', 'term'} & set(v), 'этого в листе нет'
+    lawyer = next(p for p in people if p['post'] == 'Юрисконсульт')
+    if name[0] == '1':
+        assert (v['number'], v['date'], len(people), lawyer['comment']) == ('МТ-118/26', '14.12.2026', 3, 'Замечаний нет') and 'notes' not in v
+    elif name[0] == '2':
+        assert found['partner']['status'] == 'check' and 'обрезано' in found['partner']['note'] and 'notes' not in v
+        assert lawyer['cut'] and len(lawyer['comment']) > 600 and WANT['lawyer'].startswith(lawyer['comment'][:600])
+        assert people[2]['comment'].endswith('китайские юани') and not people[3]['comment']
+    else:
+        assert v['notes'] == WANT['refusal'] and len(people) == 3
+
+
+def test_last_decision_counts():
+    row = lambda who, what, when: ['Юрист', '', who, what, when, 'причина']
+    data = io.BytesIO()
+    wb = openpyxl.Workbook()
+    for x in [['Лист согласования'], ['Договор №5 от 01.02.2026 ООО Проба'], ['Должность', 'Подразделение', 'ФИО', 'Результат', 'Дата', 'Комментарий'],
+              row('Иванов', 'Не согласовано', '02.02.2026 9:05'), row('Петров', 'Согласовано', '02.02.2026 10:00'), row('Иванов', 'Согласовано', '02.02.2026 10:05')]:
+        wb.active.append(x)
+    wb.save(data)
+    text, _ = reader.read('l.xlsx', data.getvalue())
+    found, people = dogovor.sheet('l.xlsx', data.getvalue(), text)
+    assert found['status']['value'] == 'согласован' and found['status']['status'] == 'check' and 'notes' not in found and len(people) == 3
+
+
+@pytest.mark.parametrize('name', WANT['contracts'])
+def test_right_contract_answer_is_confirmed(name):
+    text, _ = reader.read(name, raw(name))
+    part, w = dogovor.excerpt(text), WANT['contracts'][name]
+    assert len(part) < 11500 and ('31.12.2027' in part or '31 декабря 2027' in part or 'исполнения' in part)
+    f = dogovor.checked({**w, 'kind': 'договор'}, text, WANT['company'])
+    assert {k: x['value'] for k, x in f.items()} == w
+    # на что программа просит взглянуть: в договоре в две колонки название перемешано с английским, в скане нет номера
+    assert {k for k, x in f.items() if x['status'] != 'ok'} == {'1': set(), '2': {'title'}, '4': {'number'}}[name[0]], f
+
+
+def test_invented_contract_values_are_flagged():
+    text, _ = reader.read('1-dogovor.docx', raw('1-dogovor.docx'))
+    f = dogovor.checked({'kind': 'договор', 'partner': WANT['company'], 'number': '77', 'date': '11.01.2026', 'title': 'Договор аренды', 'term': 'до 31.12.2028'},
+                        text, WANT['company'])
+    assert {k: x['status'] for k, x in f.items()} == dict.fromkeys(('partner', 'number', 'date', 'title', 'term'), 'check'), f
+
+
+def test_whole_path(server, monkeypatch, tmp_path):  # noqa: F811
+    app, call = server
+    path = tmp_path / LIST
+    shutil.copyfile(os.path.join(P, LIST), path)
+    state = lambda: json.loads(call('GET', '/api/state')[1])['list']
+    add = lambda n: call('POST', '/api/list/add', raw(n), {'X-Name': urllib.parse.quote(n)})
+    monkeypatch.setattr(app.engine, 'ask', lambda model, system, user, fields, progress, cancelled: {**WANT['contracts'][
+        next(n for n in WANT['contracts'] if n in user)], 'kind': 'договор'})
+    app.set_company(WANT['company'])
+    assert call('GET', '/api/list/file')[0] == 409
+    assert call('POST', '/api/list/path', {'path': str(tmp_path / 'нет.xlsx')})[0] == 409
+    assert call('POST', '/api/list/path', {'path': f'"{path}"'})[0] == 200
+    assert add('1-dogovor.docx')[0] == 200
+    while state()['now']:
+        time.sleep(0.05)
+    assert add('1-list-soglasovaniya.pdf')[0] == 200 and add('3-list-ne-soglasovan.pdf')[0] == 200
+    one, two = state()['items']  # договор и его лист согласования сошлись в одну строку
+    assert one['files'] == ['1-dogovor.docx', '1-list-soglasovaniya.pdf'] and one['row'] == 0 and two['row'] == 6
+    v = {k: x['value'] for k, x in one['found'].items()}
+    assert v == {**WANT['contracts']['1-dogovor.docx'], 'added': '+', 'in_do': '+', 'status': 'согласован'}
+    write = lambda x, values, **kw: call('POST', '/api/list/write', {'id': x['id'], 'row': x['row'], 'values': values, 'seen': state()['rows'].get(str(x['row'])),
+                                                                    'force': False, **kw})
+    status, body = write(two, {}, seen={'no': '4'})
+    assert status == 409 and 'кто-то изменил' in body.decode()
+    lock = tmp_path / f'~${LIST}'  # список открыт в Excel у другого сотрудника
+    lock.write_bytes(b'\x0c' + 'Иванов Пётр'.encode('cp1251').ljust(53) + (11).to_bytes(2, 'little') + 'Иванов Пётр'.encode('utf-16-le').ljust(110, b'\0'))
+    before = path.read_bytes()
+    status, body = write(one, v)
+    assert status == 409 and 'Иванов Пётр' in body.decode() and path.read_bytes() == before and len(state()['items']) == 2
+    lock.unlink()
+    assert write(one, v)[0] == 200 and write(two, {'status': 'не согласован', 'notes': two['found']['notes']['value']})[0] == 200
+    s = state()
+    assert not s['items'] and s['rows']['8']['partner'] == 'АО «Магистраль-Тест»' and s['rows']['6']['notes'] == WANT['refusal'] and s['next_no'] == 7
+    assert call('GET', '/api/list/file')[1] == path.read_bytes()
+    assert open(s['last']['copy'], 'rb').read() != before and before in [open(tmp_path / 'kopii' / n, 'rb').read() for n in os.listdir(tmp_path / 'kopii')]
+    add('1-list-soglasovaniya.pdf')  # тот же лист ещё раз: предлагается уже записанная строка, а не вторая такая же
+    x = state()['items'][0]
+    assert x['row'] == 8 and write({**x, 'row': 0}, v)[0] == 409
+    call('POST', '/api/list/skip', {'id': x['id']})
+    assert not state()['items'] and add(LIST)[0] == 422
+    assert main.App().contracts.path == str(path)  # путь к списку запоминается

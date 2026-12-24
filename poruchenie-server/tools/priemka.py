@@ -1,10 +1,13 @@
-"""Приёмка установленной программы на Windows и Mac: запуск, скачивание модели, заполнение поручения, закрытие. Документы вымышленные."""
+"""Приёмка установленной программы на Windows и Mac: запуск, скачивание модели, поручение, список договоров, закрытие. Документы вымышленные."""
+import ctypes
 import glob
 import http.client
 import json
 import os
+import shutil
 import subprocess
 import sys
+import threading
 import time
 import urllib.parse
 
@@ -105,6 +108,76 @@ assert r['fields']['rate']['value'] == '71500', 'ставка не та'
 status, x = call('POST', '/api/excel', {'values': {k: f['value'] for k, f in r['fields'].items()}, 'containers': r['containers'], 'remarks': r['remarks']})
 assert status == 200 and x[:2] == b'PK'
 open(os.path.join(ROOT, 'build', 'proba.xlsx'), 'wb').write(x)
+
+# список договоров: договор читает ИИ, лист согласования добавляет статус, строка записывается в файл
+P = os.path.join(ROOT, 'primer', 'spisok')
+LIST = os.path.join(ROOT, 'build', 'Список договоров.xlsx')
+shutil.copyfile(os.path.join(P, 'Список договоров.xlsx'), LIST)
+
+
+def dialog():
+    """Нажимает за человека в обычном окне выбора файла Windows."""
+    u, stop = ctypes.windll.user32, time.time() + 30
+    for f in (u.FindWindowW, u.FindWindowExW):
+        f.restype = ctypes.c_void_p
+    while not (window := u.FindWindowW(None, 'Выберите файл «Список договоров»')):
+        assert time.time() < stop, 'окно выбора файла не открылось'
+        time.sleep(0.2)
+    time.sleep(2)
+    h = window
+    for kind in ('ComboBoxEx32', 'ComboBox', 'Edit'):
+        h = u.FindWindowExW(ctypes.c_void_p(h), None, kind, None)
+        assert h, kind
+    u.SendMessageW(ctypes.c_void_p(h), 0xC, 0, ctypes.c_wchar_p(LIST))
+    u.PostMessageW(ctypes.c_void_p(window), 0x111, 1, 0)
+
+
+if MAC or os.environ.get('CONTAINER'):
+    assert call('POST', '/api/list/path', {'path': LIST})[0] == 200
+else:
+    t = threading.Thread(target=dialog)
+    t.start()
+    status, body = call('POST', '/api/list/choose')
+    t.join()
+    assert status == 200, body.decode()
+    print('файл выбран в окне Windows')
+lst = lambda: state()['list']
+assert lst()['path'] == LIST and len(lst()['rows']) == 5
+t = time.time()
+for n in ('1-dogovor.docx', '1-list-soglasovaniya.pdf', '3-list-ne-soglasovan.pdf'):
+    status, body = call('POST', '/api/list/add', open(os.path.join(P, n), 'rb').read(), n)
+    assert status == 200, body.decode()
+while lst()['now']:
+    time.sleep(1)
+assert not lst()['failed'], lst()['failed']
+want = json.load(open(os.path.join(P, 'otvet.json'), encoding='utf-8'))['contracts']['1-dogovor.docx']
+new = next(x for x in lst()['items'] if '1-dogovor.docx' in x['files'])
+bad = {k: (v, new['found'][k]['value'], new['found'][k]['status']) for k, v in want.items() if new['found'][k]['value'] != v}
+print(f'договор прочитан за {time.time() - t:.0f} с, отличий {len(bad)}: {json.dumps(bad, ensure_ascii=False)}')
+assert not {'number', 'date'} & set(bad) and new['found']['status']['value'] == 'согласован' and len(new['files']) == 2 and new['row'] == 0
+
+
+def write(x):
+    return call('POST', '/api/list/write', {'id': x['id'], 'row': x['row'], 'values': {k: f['value'] for k, f in x['found'].items()},
+                                            'seen': lst()['rows'].get(str(x['row'])), 'force': False})
+
+
+if not MAC:  # Excel держит открытый файл так же: другим можно только читать
+    k = ctypes.windll.kernel32
+    k.CreateFileW.restype = ctypes.c_void_p
+    h = k.CreateFileW(LIST, 0xC0000000, 1, None, 3, 0x80, None)
+    status, body = write(new)
+    assert status == 409 and 'открыт' in body.decode(), body.decode()
+    k.CloseHandle(ctypes.c_void_p(h))
+    print('пока список открыт в другой программе:', json.loads(body)['error'])
+for x in lst()['items']:
+    status, body = write(x)
+    assert status == 200, body.decode()
+rows = lst()['rows']
+assert rows['8']['number'] == want['number'] and rows['8']['status'] == 'согласован' and rows['6']['status'] == 'не согласован' and rows['6']['notes']
+assert call('GET', '/api/list/file')[1] == open(LIST, 'rb').read()
+print('в список записано:', json.dumps(rows['8'], ensure_ascii=False))
+
 for _ in range(3):  # повторные нажатия на значок не должны оставить вторую копию
     launch()
 t = time.time()
