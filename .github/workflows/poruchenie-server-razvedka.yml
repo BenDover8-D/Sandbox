@@ -1,0 +1,30 @@
+name: Программа на сервер, разведка
+on:
+  push:
+    paths: ['.github/workflows/poruchenie-server-razvedka.yml']
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: windows-2022
+    timeout-minutes: 15
+    defaults: {run: {shell: bash}}
+    steps:
+      - run: |
+          systeminfo | grep -Ei 'os name|processor|total physical' ; nproc
+          for a in Qwen unsloth bartowski ggml-org; do for s in Qwen3.5 Qwen3.6 Qwen3.7 Qwen4; do
+            curl -s "https://huggingface.co/api/models?author=$a&search=$s&limit=60&sort=createdAt" | python -c "import sys,json;[print(m['id'],m['createdAt'][:10],m.get('downloads')) for m in json.load(sys.stdin) if 'GGUF' in m['id']]"
+          done; done
+      - run: |
+          for r in unsloth/Qwen3.5-4B-GGUF unsloth/Qwen3.5-9B-GGUF unsloth/Qwen3.5-2B-GGUF; do echo "== $r"; curl -s "https://huggingface.co/api/models/$r/tree/main" | python -c "import sys,json;[print(f['path'],f['size'],f.get('lfs',{}).get('oid')) for f in json.load(sys.stdin) if 'Q4_K_M' in f['path'] or 'mmproj' in f['path']]"; done
+      - run: |
+          ls "/c/Program Files (x86)" | grep -i inno; choco search innosetup tesseract --limit-output | head; choco search tesseract --limit-output | head
+          find "/c/Program Files/Microsoft Visual Studio" -path '*x64/Microsoft.VC*.CRT*' -name 'msvcp140.dll' | head
+      - run: |
+          curl -s https://api.github.com/repos/ggml-org/llama.cpp/releases?per_page=2 | python -c "
+          import sys,json
+          for r in json.load(sys.stdin):
+              print(r['tag_name'],r['published_at'])
+              for a in r['assets']:
+                  if 'win' in a['name']: print('  ',a['name'],a['size'],a.get('digest'))"
+          curl -sI https://www.python.org/ftp/python/3.12.10/python-3.12.10-embed-amd64.zip | head -5
