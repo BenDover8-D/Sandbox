@@ -128,6 +128,22 @@ def test_invented_contract_values_are_flagged():
     assert {k: x['status'] for k, x in f.items()} == dict.fromkeys(('partner', 'number', 'date', 'title', 'term'), 'check'), f
 
 
+def test_contract_folder(tmp_path):
+    root, v = str(tmp_path / 'Договоры'), {'partner': 'АО «Магистраль-Тест»', 'number': 'МТ-118/26', 'date': '14.12.2026'}
+    one = spisok.keep(root, v, [('Договор: МТ/118.docx', b'1')])
+    assert os.path.relpath(one, root) == 'АО Магистраль-Тест, МТ-118-26 от 14.12.2026' and os.listdir(one) == ['Договор- МТ-118.docx']
+    # лист согласования пришёл позже, компания и номер в нём записаны иначе: папка та же
+    assert spisok.keep(root, {'partner': 'МАГИСТРАЛЬ-ТЕСТ АО', 'number': 'MT 118/26', 'date': ''}, [('лист.pdf', b'2')]) == one
+    spisok.keep(root, v, [('лист.pdf', b'2'), ('лист.pdf', b'3')])  # такой же файл не повторяется, другой не затирает прежний
+    assert {n: open(os.path.join(one, n), 'rb').read() for n in os.listdir(one)} == {'Договор- МТ-118.docx': b'1', 'лист.pdf': b'2', 'лист (2).pdf': b'3'}
+    ip = {'partner': 'ИП Образцова', 'number': 'б/н', 'date': '20.12.2026'}
+    two = [spisok.keep(root, x, [('д.pdf', b'1')]) for x in ({**v, 'number': 'МТ-119/26'}, ip, {**ip, 'date': '21.12.2026'}, {**ip, 'partner': 'О' * 300})]
+    assert len({one, *two}) == 5 and os.path.basename(two[1]) == 'ИП Образцова, без номера от 20.12.2026' and len(os.path.basename(two[3])) < 120
+    (tmp_path / 'файл').write_bytes(b'')
+    with pytest.raises(spisok.ListError, match='не записана'):
+        spisok.keep(str(tmp_path / 'файл'), v, [('д.pdf', b'1')])
+
+
 def test_whole_path(server, monkeypatch, tmp_path):  # noqa: F811
     app, call = server
     path = tmp_path / LIST
@@ -147,7 +163,7 @@ def test_whole_path(server, monkeypatch, tmp_path):  # noqa: F811
     one, two = state()['items']  # договор и его лист согласования сошлись в одну строку
     assert one['files'] == ['1-dogovor.docx', '1-list-soglasovaniya.pdf'] and one['row'] == 0 and two['row'] == 6
     v = {k: x['value'] for k, x in one['found'].items()}
-    assert v == {**WANT['contracts']['1-dogovor.docx'], 'added': '+', 'in_do': '+', 'status': 'согласован'}
+    assert v == {**WANT['contracts']['1-dogovor.docx'], 'added': '+', 'in_do': '+', 'status': 'согласован', 'sheet': '+'}
     write = lambda x, values, **kw: call('POST', '/api/list/write', {'id': x['id'], 'row': x['row'], 'values': values, 'seen': state()['rows'].get(str(x['row'])),
                                                                     'force': False, **kw})
     status, body = write(two, {}, seen={'no': '4'})
@@ -158,8 +174,16 @@ def test_whole_path(server, monkeypatch, tmp_path):  # noqa: F811
     status, body = write(one, v)
     assert status == 409 and 'Иванов Пётр' in body.decode() and path.read_bytes() == before and len(state()['items']) == 2
     lock.unlink()
-    assert write(one, v)[0] == 200 and write(two, {'status': 'не согласован', 'notes': two['found']['notes']['value']})[0] == 200
+    assert not (tmp_path / 'Договоры').exists()  # пока строка не записана, файлы не сохраняются
+    assert write(one, v)[0] == 200
+    folder = tmp_path / 'Договоры' / 'АО Магистраль-Тест, МТ-118-26 от 14.12.2026'
+    assert state()['last']['folder'] == str(folder) and {n: (folder / n).read_bytes() for n in os.listdir(folder)} == {n: raw(n) for n in one['files']}
+    (tmp_path / 'Другая').mkdir()
+    assert call('POST', '/api/list/folder', {'path': str(tmp_path / 'нет')})[0] == 409
+    assert call('POST', '/api/list/folder', {'path': str(tmp_path / 'Другая')})[0] == 200
+    assert write(two, {'status': 'не согласован', 'notes': two['found']['notes']['value'], 'number': ''})[0] == 200
     s = state()
+    assert os.path.dirname(s['last']['folder']) == str(tmp_path / 'Другая') and os.listdir(s['last']['folder']) == ['3-list-ne-soglasovan.pdf']
     assert not s['items'] and s['rows']['8']['partner'] == 'АО «Магистраль-Тест»' and s['rows']['6']['notes'] == WANT['refusal'] and s['next_no'] == 7
     assert call('GET', '/api/list/file')[1] == path.read_bytes()
     assert open(s['last']['copy'], 'rb').read() != before and before in [open(tmp_path / 'kopii' / n, 'rb').read() for n in os.listdir(tmp_path / 'kopii')]
@@ -168,4 +192,6 @@ def test_whole_path(server, monkeypatch, tmp_path):  # noqa: F811
     assert x['row'] == 8 and write({**x, 'row': 0}, v)[0] == 409
     call('POST', '/api/list/skip', {'id': x['id']})
     assert not state()['items'] and add(LIST)[0] == 422
-    assert main.App().contracts.path == str(path)  # путь к списку запоминается
+    assert not app.contracts.raw  # что не записано, забывается
+    again = main.App().contracts
+    assert again.path == str(path) and again.folder == str(tmp_path / 'Другая')  # пути запоминаются

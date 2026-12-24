@@ -149,6 +149,8 @@ def fields(answer, docs):
             out[key] = {'value': value, 'status': 'ok' if sure else 'check', 'file': file, 'line': line.strip()[:300], 'note': '' if sure else note}
         else:
             out[key] = {'value': value, 'status': 'check', 'file': '', 'line': '', 'note': 'в документах такого нет, сверьте обязательно'}
+    if not out['sender_country']['value'] and out['sender_inn']['status'] == 'ok' and len(out['sender_inn']['value']) == 10:
+        out['sender_country'] = {**out['sender_inn'], 'value': 'Россия', 'status': 'check', 'note': 'в документах страна не названа, определена по ИНН из 10 цифр'}
     return out
 
 

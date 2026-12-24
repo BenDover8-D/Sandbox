@@ -37,6 +37,7 @@ try:
             sys.exit(state['error'])
         page.wait_for_timeout(1500)
         page.locator('#resultCard').screenshot(path=f'{out}/2-poruchenie.png')
+        page.pdf(path=f'{out}/pechat.pdf', format='A4', prefer_css_page_size=True)
         with page.expect_download() as d:
             page.click('#xlsx')
         d.value.save_as(f'{out}/Poruchenie.xlsx')

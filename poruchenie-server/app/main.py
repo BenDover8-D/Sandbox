@@ -26,7 +26,7 @@ import reader  # noqa: E402
 import spisok  # noqa: E402
 from fields import FIELDS, LONG  # noqa: E402
 
-VERSION = '0.3'
+VERSION = '0.4'
 MAX_FILE, MAX_DOCS = 50 * 1024 * 1024, 20
 QUIT_SECONDS = 10 * 60  # страницу закрыли, программа завершается сама
 FORGET_SECONDS = 10 * 60  # поручение выдано, документы и ответ забываются
@@ -46,7 +46,7 @@ class App:
         self.company = str(saved.get('company', ''))
         self.cancel = False
         self.reset()
-        self.contracts = Contracts(self, str(saved.get('list', '')))
+        self.contracts = Contracts(self, str(saved.get('list', '')), str(saved.get('folder', '')))
 
     def reset(self):
         self.docs, self.job, self.result, self.error, self.issued = [], None, None, '', 0
@@ -86,7 +86,7 @@ class App:
 
     def save_settings(self):
         with open(self.settings_path, 'w', encoding='utf-8') as f:
-            json.dump({'company': self.company, 'list': self.contracts.path}, f, ensure_ascii=False)
+            json.dump({'company': self.company, 'list': self.contracts.path, 'folder': self.contracts.chosen}, f, ensure_ascii=False)
 
     def fill(self):
         with self.lock:
@@ -119,19 +119,32 @@ class App:
 
 
 class Contracts:
-    """Вкладка «Список договоров». Каждый документ превращается в строку, которую человек проверяет до записи в файл."""
+    """Вкладка «Список договоров». Каждый документ превращается в строку, которую человек проверяет до записи в файл.
+    Сам документ до этого только в памяти, а вместе со строкой сохраняется в папку договора."""
 
-    def __init__(self, app, path):
-        self.app, self.path, self.table, self.problem = app, path, None, ''
+    def __init__(self, app, path, chosen):
+        self.app, self.path, self.chosen, self.table, self.problem = app, path, chosen, None, ''
         self.jobs, self.now, self.failed, self.items, self.last, self.count = [], None, [], [], None, 0
+        self.raw = {}  # {номер строки на странице: [(имя, содержимое файла)]}
         self.cancel = False
         if path:
             threading.Thread(target=self.reload, daemon=True).start()  # сетевая папка может отвечать долго
 
+    @property
+    def folder(self):
+        return self.chosen or self.path and os.path.join(os.path.dirname(self.path), 'Договоры')
+
+    def set_folder(self, path):
+        path = os.path.abspath(os.path.expanduser(path.strip().strip('"')))
+        if not os.path.isdir(path):
+            raise spisok.ListError(f'Такой папки нет: {path}')
+        self.chosen = path
+        self.app.save_settings()
+
     def state(self):
         t = self.table
-        return {'path': self.path, 'problem': self.problem, 'titles': t and t.titles, 'rows': t.rows if t else {}, 'next_no': t and t.next_no,
-                'waiting': [x['name'] for x in self.jobs], 'now': self.now, 'failed': self.failed, 'items': self.items, 'last': self.last,
+        return {'path': self.path, 'folder': self.folder, 'problem': self.problem, 'titles': t and t.titles, 'rows': t.rows if t else {},
+                'next_no': t and t.next_no, 'waiting': [x['name'] for x in self.jobs], 'now': self.now, 'failed': self.failed, 'items': self.items, 'last': self.last,
                 'statuses': list(dogovor.STATUS.values())}
 
     def reload(self):
@@ -158,7 +171,9 @@ class Contracts:
         name = file_name(name)
         text, _ = reader.read(name, data)
         if dogovor.is_sheet(text):
-            return self._propose(name, *dogovor.sheet(name, data, text), '', True)
+            found, people = dogovor.sheet(name, data, text)
+            found['sheet'] = {'value': '+', 'status': 'ok', 'note': 'программа положит лист в папку договора', 'line': ''}
+            return self._propose(name, data, found, people, '', True)
         if name.lower().endswith(('.xlsx', '.xlsm')):
             try:
                 spisok.Table(data)
@@ -169,7 +184,7 @@ class Contracts:
         if not llm.find_model():
             raise reader.ReadError('договор читает ИИ, а его файл ещё не скачан.')
         with self.app.lock:
-            self.jobs.append({'name': name, 'text': text})
+            self.jobs.append({'name': name, 'text': text, 'data': data})
             if not self.now:
                 self.now = {'name': name, 'stage': 'Запускаю ИИ', 'part': 0, 'started': time.time()}
                 threading.Thread(target=self._work, daemon=True).start()
@@ -185,13 +200,13 @@ class Contracts:
             try:
                 found, hint = dogovor.contract(self.app.engine, llm.find_model(), job['name'], job['text'], self.app.company,
                                                lambda stage, part: self.now.update(stage=stage, part=round(part, 3)), lambda: self.cancel)
-                self._propose(job['name'], found, [], hint, False)
+                self._propose(job['name'], job['data'], found, [], hint, False)
             except llm.AIError as e:
                 self.failed.append({'name': job['name'], 'error': str(e)})
             except Exception as e:
                 self.failed.append({'name': job['name'], 'error': f'внутренняя ошибка {type(e).__name__}, попробуйте ещё раз.'})
 
-    def _propose(self, name, found, people, hint, is_sheet):
+    def _propose(self, name, data, found, people, hint, is_sheet):
         """Договор и его лист согласования сводятся в одну строку."""
         values = {k: found[k]['value'] for k in ('partner', 'number', 'date')}
         with self.app.lock:
@@ -208,26 +223,32 @@ class Contracts:
                 self.count += 1
                 x = {'id': self.count, 'files': [name], 'found': found, 'people': people, 'hint': hint}
                 self.items.append(x)
+            self.raw.setdefault(x['id'], []).append((name, data))
             self._match(x)
 
     def write(self, id, row, values, seen, force):
-        x = next(x for x in self.items if x['id'] == id)
+        x, saved = next(x for x in self.items if x['id'] == id), []
 
         def fresh(table):
             if row and table.rows.get(row) != seen:
                 raise spisok.ListError('Пока вы проверяли, эту строку в списке кто-то изменил. Показаны свежие данные, проверьте ещё раз.')
             if not row and not force and (hit := spisok.match(table, values)[0]):
                 raise spisok.ListError(f'Пока вы проверяли, этот договор уже появился в списке, строка {hit}. Проверьте ещё раз.')
+            saved.append(spisok.keep(self.folder, {**table.rows.get(row, {}), **{k: v for k, v in values.items() if v}}, self.raw[id]))
         try:
             target, copy = spisok.save(self.path, row, values, fresh)
         finally:
             self.reload()
         with self.app.lock:
             self.items.remove(x)
-            self.last = {'row': target, 'new': not row, 'partner': values.get('partner', ''), 'number': values.get('number', ''), 'copy': copy}
+            del self.raw[id]
+            self.last = {'row': target, 'new': not row, 'partner': values.get('partner', ''), 'number': values.get('number', ''), 'copy': copy,
+                         'folder': saved[0]}
 
     def skip(self, id):
-        self.items = [x for x in self.items if x['id'] != id]
+        with self.app.lock:
+            self.items = [x for x in self.items if x['id'] != id]
+            self.raw.pop(id, None)
 
 
 def file_name(name):
@@ -323,8 +344,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
             elif path == '/api/download-stop':
                 app.download.stop()
             elif path == '/api/list/choose':
-                if chosen := choose_file():
+                if chosen := choose('Выберите файл «Список договоров»'):
                     app.contracts.set_path(chosen)
+            elif path == '/api/list/choose-folder':
+                if chosen := choose('Выберите папку, где хранить договоры', folder=True):
+                    app.contracts.set_folder(chosen)
+            elif path == '/api/list/folder':
+                app.contracts.set_folder(data['path'])
             elif path == '/api/list/path':
                 app.contracts.set_path(data['path'])
             elif path == '/api/list/write':
@@ -356,35 +382,45 @@ def message(text):
         print(text, flush=True)
 
 
-def choose_file():
-    """Обычное окно выбора файла. Пустая строка: человек передумал."""
-    title = 'Выберите файл «Список договоров»'
+def choose(title, folder=False):
+    """Обычное окно выбора файла Excel или папки. Пустая строка: человек передумал."""
     if sys.platform == 'darwin':
-        return subprocess.run(['osascript', '-e', 'activate', '-e', f'POSIX path of (choose file with prompt "{title}" of type '
-                               '{"org.openxmlformats.spreadsheetml.sheet", "org.openxmlformats.spreadsheetml.sheet.macroenabled"})'],
-                              capture_output=True, text=True).stdout.strip()
+        what = f'folder with prompt "{title}"' if folder else (f'file with prompt "{title}" of type {{"org.openxmlformats.spreadsheetml.sheet", '
+                                                               '"org.openxmlformats.spreadsheetml.sheet.macroenabled"}')
+        return subprocess.run(['osascript', '-e', 'activate', '-e', f'POSIX path of (choose {what})'], capture_output=True, text=True).stdout.strip()
     if os.name != 'nt':
         return ''
-    P, D = ctypes.c_void_p, ctypes.c_uint32
+    P, D, W = ctypes.c_void_p, ctypes.c_uint32, ctypes.c_wchar_p
 
     class OpenFileName(ctypes.Structure):
         _fields_ = [('size', D), ('owner', P), ('instance', P), ('filter', P), ('custom', P), ('max_custom', D), ('filter_index', D), ('file', P),
-                    ('max_file', D), ('file_title', P), ('max_title', D), ('folder', P), ('title', ctypes.c_wchar_p), ('flags', D),
+                    ('max_file', D), ('file_title', P), ('max_title', D), ('folder', P), ('title', W), ('flags', D),
                     ('offset', ctypes.c_uint16), ('extension', ctypes.c_uint16), ('default', P), ('data', P), ('hook', P), ('template', P),
                     ('reserved', P), ('reserved2', D), ('flags_ex', D)]
-    u = ctypes.windll.user32
-    u.CreateWindowExW.restype = P
+
+    class BrowseInfo(ctypes.Structure):
+        _fields_ = [('owner', P), ('root', P), ('name', P), ('title', W), ('flags', D), ('callback', P), ('data', P), ('image', ctypes.c_int)]
+    u, shell, ole = ctypes.windll.user32, ctypes.windll.shell32, ctypes.windll.ole32
+    u.CreateWindowExW.restype = shell.SHBrowseForFolderW.restype = P
     # невидимое окно поверх остальных: иначе окно выбора может открыться позади браузера
     owner = u.CreateWindowExW(0x88, 'Static', '', 0x80000000, u.GetSystemMetrics(0) // 4, u.GetSystemMetrics(1) // 5, 0, 0, None, None, None, None)
     u.SetForegroundWindow(P(owner))
-    kinds, path = ctypes.create_unicode_buffer('Excel\0*.xlsx;*.xlsm\0\0'), ctypes.create_unicode_buffer(4096)
-    o = OpenFileName(size=ctypes.sizeof(OpenFileName), owner=owner, filter=ctypes.cast(kinds, P), file=ctypes.cast(path, P), max_file=4096,
-                     title=title, flags=0x81808 | 0x4)  # файл должен существовать, рабочую папку не менять
-    ctypes.windll.ole32.CoInitialize(None)
+    path = ctypes.create_unicode_buffer(4096)
+    ole.OleInitialize(None)
     try:
+        if folder:
+            item = shell.SHBrowseForFolderW(ctypes.byref(BrowseInfo(owner=owner, name=ctypes.cast(path, P), title=title, flags=0x51)))
+            path.value = ''
+            if item:
+                shell.SHGetPathFromIDListW(P(item), path)
+                ole.CoTaskMemFree(P(item))
+            return path.value
+        kinds = ctypes.create_unicode_buffer('Excel\0*.xlsx;*.xlsm\0\0')
+        o = OpenFileName(size=ctypes.sizeof(OpenFileName), owner=owner, filter=ctypes.cast(kinds, P), file=ctypes.cast(path, P), max_file=4096,
+                         title=title, flags=0x81808 | 0x4)  # файл должен существовать, рабочую папку не менять
         return path.value if ctypes.windll.comdlg32.GetOpenFileNameW(ctypes.byref(o)) else ''
     finally:
-        ctypes.windll.ole32.CoUninitialize()
+        ole.OleUninitialize()
         u.DestroyWindow(P(owner))
 
 

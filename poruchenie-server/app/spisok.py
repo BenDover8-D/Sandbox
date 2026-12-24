@@ -1,4 +1,5 @@
-"""Список договоров: читает таблицу Excel, ищет строку договора, добавляет или дополняет её. В файле меняются только нужные ячейки."""
+"""Список договоров: читает таблицу Excel, ищет строку договора, добавляет или дополняет её и раскладывает файлы по папкам договоров.
+В таблице меняются только нужные ячейки."""
 import datetime
 import io
 import os
@@ -118,6 +119,45 @@ def match(table, found):
         return 0, f'Договор с таким номером уже есть в строке {near[0]}, но контрагент другой.'
     near = [r for r, x in table.rows.items() if similar(x['partner'], found['partner'])]
     return 0, f'В списке уже есть договор с этим контрагентом, строка {near[0]}. Если это он, выберите эту строку.' if near else ''
+
+
+def folder(root, values):
+    """Папка договора: та, что уже есть, или путь для новой."""
+    clean = lambda s: ' '.join(re.sub(r'[\\/:*?<>|]', '-', re.sub('["«»“”]', '', UNPRINTABLE.sub('', s))).split())
+    number, day = values.get('number', ''), to_date(values.get('date', ''))
+    name = clean(values.get('partner') or 'Контрагент не указан')[:80].strip(' .') + ', ' + (clean(number)[:50] if number_key(number) else 'без номера')
+    name = (name + (f' от {day:%d.%m.%Y}' if day else '')).strip(' .')
+    if not os.path.isdir(os.path.join(root, name)) and os.path.isdir(root):
+        for old in sorted(os.listdir(root)):  # название могли потом уточнить, а папка уже есть
+            m = re.fullmatch(r'(.+), (.+?)(?: от (\d\d\.\d\d\.\d{4}))?', old)
+            if m and os.path.isdir(os.path.join(root, old)) and same_contract(
+                    {'partner': m[1], 'number': m[2], 'date': m[3] or ''}, {'date': '', 'number': '', 'partner': '', **values}):
+                return os.path.join(root, old)
+    return os.path.join(root, name)
+
+
+def keep(root, values, files):
+    """Кладёт файлы в папку договора. Ничего не перезаписывает: такой же файл пропускает, другой с тем же именем получает номер."""
+    try:
+        to = folder(root, {k: v for k, v in values.items() if v})
+        os.makedirs(to, exist_ok=True)
+        for name, data in files:
+            base, ext = os.path.splitext(re.sub(r'[\\/:*?"<>|]', '-', UNPRINTABLE.sub('', name)).strip(' .') or 'документ')
+            for n in range(1, 1000):
+                path = os.path.join(to, base[:90].strip() + (f' ({n})' if n > 1 else '') + ext)
+                if not os.path.exists(path):
+                    with open(path + '.part', 'wb') as f:  # недописанный файл не должен выглядеть готовым
+                        f.write(data)
+                    os.replace(path + '.part', path)
+                    break
+                with open(path, 'rb') as f:
+                    if f.read() == data:
+                        break
+    except OSError as e:
+        raise ListError(f'Не удалось сохранить файлы в папку «{root}». Строка в список не записана. ' + (
+            PRIVACY if isinstance(e, PermissionError) and sys.platform == 'darwin' else
+            'Проверьте, что папка доступна и на диске есть место, или выберите другую.')) from e
+    return to
 
 
 def _parts(z, sheet):

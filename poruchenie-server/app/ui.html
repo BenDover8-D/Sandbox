@@ -31,7 +31,9 @@ select{font:inherit;width:100%;padding:7px 9px;border:1px solid var(--line);bord
 .done{border-color:#9ccfb0;background:#f0f9f3}table{border-collapse:collapse;width:100%;font-size:13px;margin-top:8px}th,td{border:1px solid var(--line);padding:5px 8px;text-align:left;vertical-align:top}
 summary{cursor:pointer}
 @media(max-width:760px){.f{grid-template-columns:1fr}.f .src{grid-column:1}}
-@media print{.noprint{display:none!important}body{background:#fff}.card{border:0;padding:0}.f{break-inside:avoid;grid-template-columns:200px 1fr}.src,.tag{display:none}input[type=text],textarea{border:0!important;background:none!important;padding:0}}
+#paper{display:none}@page{margin:14mm}@media print{.noprint{display:none!important}body{background:#fff}body.paper main>*{display:none!important}body.paper #paper{display:block!important;color:#000;font-size:11pt}
+#paper h1{font-size:16pt;margin:0 0 10pt}#paper h3{font-size:11pt;margin:12pt 0 4pt;break-after:avoid}#paper table{width:100%;border-collapse:collapse}#paper tr{break-inside:avoid}
+#paper td{border:.5pt solid #777;padding:4pt 6pt;vertical-align:top;white-space:pre-wrap;overflow-wrap:anywhere}#paper td:first-child{width:33%}#paper ol{columns:3;margin:0;padding-left:20pt}}
 </style></head><body><main>
 <h1>Поручение экспедитору</h1>
 <div class="soft noprint">Программа читает документы на этом компьютере и никуда их не отправляет. Она готовит черновик, проверяет и подписывает человек.</div>
@@ -66,21 +68,24 @@ summary{cursor:pointer}
 <div id="p2" role="tabpanel" aria-labelledby="t2" class="noprint" hidden>
 <section class="card"><h2>Файл Excel со списком</h2><p id="lInfo"></p>
 <div class="row"><button id="lPick">Выбрать файл</button><button id="lGet">Получить список договоров</button></div>
+<div id="lStore" hidden><p style="margin-bottom:8px">Договоры и листы согласования сохраняются в папку <code id="lFolder"></code>, на каждый договор отдельная папка.</p>
+<button id="lPickF">Выбрать другую папку</button></div>
 <details class="small soft" style="margin-top:12px"><summary>Указать путь вручную</summary>
-<div class="row" style="flex-wrap:nowrap"><input type="text" id="lPath" aria-label="Путь к файлу" placeholder="\\сервер\папка\Список договоров.xlsx"><button id="lSet">Открыть</button></div></details>
+<div class="row" style="flex-wrap:nowrap"><input type="text" id="lPath" aria-label="Путь к файлу списка" placeholder="\\сервер\папка\Список договоров.xlsx"><button id="lSet" style="white-space:nowrap">Открыть список</button></div>
+<div class="row" style="flex-wrap:nowrap"><input type="text" id="lPathF" aria-label="Путь к папке для договоров" placeholder="\\сервер\папка\Договоры"><button id="lSetF" style="white-space:nowrap">Хранить здесь</button></div></details>
 <div id="lErr" class="err" role="alert" hidden></div></section>
 <section class="card" id="lDocs"><h2>Договоры и листы согласования</h2>
 <div id="lDrop" class="drop"><p style="margin:0 0 10px">Перетащите сюда договор или лист согласования из 1С</p><button id="lAdd">Выбрать файлы</button>
-<div class="small soft" style="margin-top:8px">Лист согласования читается сразу, договор ИИ читает около минуты. В файл ничего не записывается, пока вы не подтвердите строку.</div></div>
+<div class="small soft" style="margin-top:8px">Лист согласования читается сразу, договор ИИ читает около минуты. Пока вы не подтвердите строку, ничего не записывается и не сохраняется.</div></div>
 <div style="margin-top:14px"><label for="company2">Наша компания (чтобы ИИ не принял нас за контрагента, несколько через точку с запятой)</label><input type="text" id="company2"></div>
 <div id="lJob" hidden><div class="bar"><i></i></div><span id="lJobText"></span> <button class="link" id="lCancel">Остановить</button></div>
 <div id="lBad" class="err" role="alert" hidden></div></section>
 <section class="card done" id="lDone" role="status" hidden></section><div id="lItems"></div></div>
 
-<p class="small soft noprint">Загруженные документы программа держит только в памяти: забывает их через 10 минут после выдачи поручения, сразу после записи договора в список и при закрытии. На диске остаются лишь список договоров, его прежние копии и настройки.</p>
+<p class="small soft noprint">Заявки, выгрузки и поручения программа держит только в памяти и забывает через 10 минут после выдачи поручения или при закрытии. На диск она сохраняет список договоров, его прежние копии, сами договоры с листами согласования и свои настройки.</p>
 <p class="small soft noprint">Версия <span id="ver"></span>. ИИ: <span id="mname"></span>. Служебная папка: <code id="ddir"></code>
 <button class="link small" id="quit">Закрыть программу</button></p>
-</main><script>
+<div id="paper"></div></main><script>
 const $=i=>document.getElementById(i),H={'X-Poruchenie':'1'};let S={},shown='',busy=0,timer;
 const el=(t,p={},...c)=>{const e=Object.assign(document.createElement(t),p);e.append(...c);return e};
 const post=(u,b)=>fetch(u,{method:'POST',headers:H,body:JSON.stringify(b||{})});
@@ -121,6 +126,10 @@ for(const t of['dragover','dragleave','drop'])document.addEventListener(t,e=>{e.
 for(const i of['company','company2'])$(i).onchange=()=>post('/api/company',{company:$(i).value});
 $('fill').onclick=async()=>{await post('/api/company',{company:$('company').value});await post('/api/fill');tick()};
 $('reset').onclick=()=>post('/api/reset').then(tick);$('cancel').onclick=()=>post('/api/cancel').then(tick);$('dlStop').onclick=()=>post('/api/download-stop').then(tick);
+onbeforeprint=()=>{const on=tab===1&&S.result;document.body.classList.toggle('paper',!!on);if(!on)return;const v=values(),c=conts(),p=$('paper');let sec='',t;
+p.replaceChildren(el('h1',{textContent:['Поручение экспедитору',v.number&&'№ '+v.number,v.date&&'от '+v.date].filter(Boolean).join(' ')}));
+for(const f of S.fields){if(f.section!==sec)p.append(el('h3',{textContent:sec=f.section}),t=el('table'));t.append(el('tr',{},el('td',{textContent:f.name}),el('td',{textContent:v[f.key]})))}
+if(c.length)p.append(el('h3',{textContent:'Контейнеры: '+c.length}),el('ol',{},...c.map(x=>el('li',{textContent:x.number+(x.cargo_kg?', '+x.cargo_kg+' кг':'')}))))};
 $('print').onclick=()=>print();$('quit').onclick=async()=>{await post('/api/quit');clearTimeout(timer);document.body.innerHTML='<main><h1>Программа закрыта</h1><p>Эту вкладку можно закрыть.</p></main>'};
 $('xlsx').onclick=async()=>{const r=await post('/api/excel',{values:values(),containers:conts(),remarks:R});const a=el('a',{href:URL.createObjectURL(await r.blob()),download:'Поручение'+($('f_number').value?' '+$('f_number').value.replace(/[^\wа-яё-]+/gi,'_'):'')+'.xlsx'});a.click();setTimeout(()=>URL.revokeObjectURL(a.href),9e3);tick()};
 let tab=1;const go=n=>{tab=n;for(const i of[1,2]){show('p'+i,i===n);$('t'+i).setAttribute('aria-selected',i===n)}};$('t1').onclick=()=>go(1);$('t2').onclick=()=>go(2);
@@ -130,10 +139,10 @@ const MARKS={founding:['','да','нет'],in_do:['','+'],added:['','+'],sent:['
 const ask=async(u,b,err)=>{const r=await post(u,b);const t=r.ok?'':(await r.json()).error;$(err).textContent=t;show(err,t);await tick();return r.ok};
 function drawList(){const l=S.list,j=l.now||reading&&{name:reading,stage:'открываю файл, скан читается дольше',part:0};
 $('lInfo').textContent=!l.path?'Укажите файл «Список договоров», чтобы программа знала, куда добавлять строки.':l.titles?`${l.path}. Договоров в списке: ${Object.keys(l.rows).length}.`:l.problem||'Открываю '+l.path;
-$('lGet').disabled=!l.titles;show('lDocs',l.titles);
+$('lGet').disabled=!l.titles;show('lDocs',l.titles);show('lStore',l.titles);$('lFolder').textContent=l.folder;
 show('lJob',j);show('lCancel',l.now);if(j){$('lJob').querySelector('i').style.width=100*j.part+'%';$('lJobText').textContent=j.name+': '+j.stage+(j.part?' '+Math.round(100*j.part)+'%':'')+(l.waiting.length?', ждут очереди: '+l.waiting.length:'')}
 show('lBad',l.failed.length||bad.length);$('lBad').replaceChildren(...[...bad,...l.failed].map(x=>el('div',{textContent:x.name+': '+x.error})));
-const d=l.last;show('lDone',d);if(d)$('lDone').replaceChildren(el('b',{textContent:(d.new?'Добавлена строка ':'Обновлена строка ')+d.row+': '}),[d.partner,d.number].filter(Boolean).join(', '),el('div',{className:'small soft',textContent:'Копия файла до изменения: '+d.copy}));
+const d=l.last;show('lDone',d);if(d)$('lDone').replaceChildren(el('b',{textContent:(d.new?'Добавлена строка ':'Обновлена строка ')+d.row+': '}),[d.partner,d.number].filter(Boolean).join(', '),el('div',{className:'small soft',textContent:'Файлы сохранены в папку: '+d.folder}),el('div',{className:'small soft',textContent:'Копия списка до изменения: '+d.copy}));
 const now=JSON.stringify([l.items,l.rows]);if(now!==drawn){drawn=now;$('lItems').replaceChildren(...(l.titles?l.items.map(card):[]))}}
 function card(x){const l=S.list,e=E[x.id]||(E[x.id]={v:{}}),row=e.row??x.row,old=l.rows[row],val=k=>x.found[k]?.value||'';
 const box=el('section',{className:'card'},el('h2',{textContent:'Проверьте строку: '+[val('partner'),val('number')].filter(Boolean).join(', ')}),el('p',{className:'soft small',textContent:'Прочитано из: '+x.files.join(', ')}));
@@ -161,6 +170,7 @@ if(r.ok){delete E[x.id];await tick();$('lDone').scrollIntoView({behavior:'smooth
 box.append(el('div',{className:'row'},ok,el('button',{textContent:'Не записывать',onclick:()=>post('/api/list/skip',{id:x.id}).then(tick)})),err);return box}
 let bad=[],reading='';async function sendList(files){bad=[];for(const f of files){reading=f.name;drawList();try{const r=await fetch('/api/list/add',{method:'POST',headers:{...H,'X-Name':encodeURIComponent(f.name)},body:f});if(!r.ok)bad.push({name:f.name,error:(await r.json()).error})}catch(e){bad.push({name:f.name,error:'не удалось прочитать'})}reading='';await tick()}}
 $('lPick').onclick=async()=>{$('lPick').disabled=true;await ask('/api/list/choose',{},'lErr');$('lPick').disabled=false};$('lSet').onclick=()=>ask('/api/list/path',{path:$('lPath').value},'lErr');
+$('lPickF').onclick=async()=>{$('lPickF').disabled=true;await ask('/api/list/choose-folder',{},'lErr');$('lPickF').disabled=false};$('lSetF').onclick=()=>ask('/api/list/folder',{path:$('lPathF').value},'lErr');
 $('lAdd').onclick=()=>$('file').click();$('lCancel').onclick=()=>post('/api/list/cancel').then(tick);
 $('lGet').onclick=async()=>{const r=await fetch('/api/list/file');if(!r.ok){$('lErr').textContent=(await r.json()).error;return show('lErr',1)}
 const a=el('a',{href:URL.createObjectURL(await r.blob()),download:S.list.path.split(/[\\/]/).pop()});a.click();setTimeout(()=>URL.revokeObjectURL(a.href),9e3)};

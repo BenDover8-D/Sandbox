@@ -66,6 +66,10 @@ try:
             page.wait_for_function(f'S.list.items.length == {left - 1}', timeout=20_000)
         page.wait_for_timeout(1000)
         page.screenshot(path=f'{out}/2-zapisano.png')
+        for folder, _, files in sorted(os.walk(os.path.join(out, 'Договоры'))):
+            for n in sorted(files):
+                print('сохранён:', os.path.relpath(os.path.join(folder, n), out))
+                assert open(os.path.join(folder, n), 'rb').read() == open(os.path.join(src, n), 'rb').read(), n
         with page.expect_download() as d:
             page.click('#lGet')
         d.value.save_as(path)
