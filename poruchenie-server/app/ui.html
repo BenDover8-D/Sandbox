@@ -1,0 +1,105 @@
+<!DOCTYPE html>
+<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Поручение экспедитору</title>
+<style>
+:root{--ink:#1c2733;--soft:#5b6b7b;--line:#d5dde5;--blue:#0b5cab;--ok:#1b7a43;--warn:#9a5b00;--bad:#b3261e;--bg:#f4f6f8}
+*{box-sizing:border-box}body{margin:0;font:15px/1.45 "Segoe UI",Arial,sans-serif;color:var(--ink);background:var(--bg)}
+main{max-width:1080px;margin:0 auto;padding:24px 20px 60px}h1{font-size:24px;margin:0 0 4px}h2{font-size:17px;margin:0 0 12px}
+.card{background:#fff;border:1px solid var(--line);border-radius:8px;padding:18px 20px;margin-top:16px}
+.soft{color:var(--soft)}.small{font-size:13px}[hidden]{display:none!important}
+button{font:inherit;padding:8px 16px;border:1px solid var(--line);border-radius:6px;background:#fff;color:var(--ink);cursor:pointer}
+button.main{background:var(--blue);border-color:var(--blue);color:#fff;font-weight:600}button:disabled{opacity:.5;cursor:default}
+button.link{border:0;background:none;color:var(--blue);padding:2px 6px}
+:focus-visible{outline:3px solid #8fc1f3;outline-offset:1px}
+#drop{border:2px dashed #aebccb;border-radius:8px;padding:22px;text-align:center}#drop.over{border-color:var(--blue);background:#eef5fc}
+#docs{list-style:none;padding:0;margin:12px 0 0}#docs li{display:flex;justify-content:space-between;align-items:center;border-top:1px solid var(--line);padding:6px 0}
+input[type=text],textarea{font:inherit;width:100%;padding:7px 9px;border:1px solid var(--line);border-radius:6px;background:#fff;color:inherit}
+textarea{resize:vertical;min-height:38px}
+.row{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-top:14px}
+.bar{height:8px;background:#e3e9ef;border-radius:4px;overflow:hidden;margin:10px 0}.bar i{display:block;height:100%;background:var(--blue);width:0;transition:width .4s}
+.f{display:grid;grid-template-columns:220px 1fr 130px;gap:6px 14px;padding:9px 0;border-top:1px solid var(--line);align-items:start}
+.f label{padding-top:7px}.f .src{grid-column:2/4;font-size:13px;color:var(--soft);overflow-wrap:anywhere}
+.tag{font-size:13px;padding-top:8px;font-weight:600}.ok{color:var(--ok)}.check{color:var(--warn)}.missing{color:var(--bad)}.edited{color:var(--blue)}
+.f.check input,.f.check textarea{background:#fff8e6;border-color:#e2c27a}.f.missing input,.f.missing textarea{background:#fdf0ef;border-color:#e3aaa6}
+h3{font-size:15px;margin:22px 0 6px}.err{color:var(--bad);margin-top:12px}
+.notes{background:#fff8e6;border:1px solid #e2c27a;border-radius:6px;padding:10px 14px}.notes ul{margin:4px 0;padding-left:20px}
+code{background:#eef1f4;padding:1px 5px;border-radius:4px;overflow-wrap:anywhere}
+@media(max-width:760px){.f{grid-template-columns:1fr}.f .src{grid-column:1}}
+@media print{.noprint{display:none!important}body{background:#fff}.card{border:0;padding:0}.f{break-inside:avoid;grid-template-columns:200px 1fr}.src,.tag{display:none}input[type=text],textarea{border:0!important;background:none!important;padding:0}}
+</style></head><body><main>
+<h1>Поручение экспедитору</h1>
+<div class="soft noprint">Программа читает документы на этом сервере и никуда их не отправляет. Она готовит черновик, проверяет и подписывает человек.</div>
+<div id="old" class="card" hidden>Этот браузер слишком старый. Скопируйте адрес страницы и откройте его в Edge или Chrome.</div>
+<script>if(!window.fetch)document.getElementById('old').hidden=false</script>
+
+<section class="card noprint" id="modelCard" hidden><h2>Нужен файл с ИИ</h2>
+<div id="modelList"></div><div id="dl" hidden><div class="bar"><i></i></div><span id="dlText"></span> <button class="link" id="dlStop">Остановить</button></div>
+<div class="err" id="dlErr" hidden></div>
+<details class="small soft" style="margin-top:12px"><summary>На сервере нет интернета</summary>
+<p>Скачайте файл на другом компьютере и положите его в папку, не меняя имени. Страница заметит его сама.</p>
+<p>Папка: <code id="mdir"></code></p><ul id="mlinks"></ul></details></section>
+
+<section class="card noprint" id="docsCard"><h2>1. Документы</h2>
+<div id="drop"><p style="margin:0 0 10px">Перетащите сюда заявку, договор с экспедитором и выгрузку из 1С</p>
+<button id="pick">Выбрать файлы</button><input type="file" id="file" multiple hidden accept=".pdf,.docx,.xlsx,.xlsm,.xls,.txt,.csv,.jpg,.jpeg,.png,.tif,.tiff,.bmp">
+<div class="small soft" style="margin-top:8px">PDF, Word, Excel, фото или скан</div></div>
+<ul id="docs"></ul><div id="fileErr" class="err" hidden></div>
+<div style="margin-top:14px"><label for="company">Наша компания (чтобы ИИ не путал нас с экспедитором)</label>
+<input type="text" id="company" placeholder="Например: ООО «Название»"></div>
+<div class="row"><button class="main" id="fill">Заполнить поручение</button><button id="reset">Начать заново</button></div>
+<div id="job" hidden><div class="bar"><i></i></div><span id="jobText"></span> <button class="link" id="cancel">Остановить</button></div>
+<div id="err" class="err" role="alert" hidden></div></section>
+
+<section class="card" id="resultCard" hidden><h2>2. Поручение</h2>
+<p id="summary" class="noprint"></p><div id="notes" class="notes noprint" hidden></div><div id="form"></div>
+<h3>Контейнеры <span class="soft" id="ccount"></span></h3>
+<div class="soft small noprint">По одному в строке: номер и, если известен, вес груза в кг.</div><textarea id="cont" rows="6" aria-label="Контейнеры"></textarea>
+<div class="row noprint"><button class="main" id="xlsx">Скачать Excel</button><button id="print">Печать или PDF</button></div></section>
+
+<p class="small soft noprint">Версия <span id="ver"></span>. ИИ: <span id="mname"></span>. Служебная папка: <code id="ddir"></code>
+<button class="link small" id="quit">Закрыть программу</button></p>
+</main><script>
+const $=i=>document.getElementById(i),H={'X-Poruchenie':'1'};let S={},shown='',busy=0,timer;
+const el=(t,p={},...c)=>{const e=Object.assign(document.createElement(t),p);e.append(...c);return e};
+const post=(u,b)=>fetch(u,{method:'POST',headers:H,body:JSON.stringify(b||{})});
+const show=(i,v)=>{$(i).hidden=!v};const gb=n=>(n/1e9).toFixed(1).replace('.',',')+' ГБ';
+async function tick(){clearTimeout(timer);try{S=await(await fetch('/api/state')).json();draw()}catch(e){$('err').textContent='Программа закрыта. Откройте её снова значком на рабочем столе.';show('err',1)}
+timer=setTimeout(tick,S.job||S.download&&S.download.active?1000:3000)}
+function draw(){$('ver').textContent=S.version;$('ddir').textContent=S.data;$('mdir').textContent=S.models_dir;$('mname').textContent=S.model||'не установлен';
+if(document.activeElement!==$('company'))$('company').value=S.company;
+show('modelCard',!S.model||S.download.active);
+if(!$('modelList').children.length)for(const m of S.models){
+ $('modelList').append(el('div',{className:'row'},el('button',{className:$('modelList').children.length?'':'main',textContent:'Скачать '+gb(m.size),onclick:()=>post('/api/download',{id:m.id}).then(tick)}),el('span',{},m.title+'. '+m.about)));
+ $('mlinks').append(el('li',{},el('a',{href:m.url,textContent:m.file,rel:'noreferrer'}),' '+gb(m.size)))}
+const d=S.download;show('modelList',!d.active);show('dl',d.active);show('dlErr',d.error);$('dlErr').textContent=d.error;
+$('dl').querySelector('i').style.width=100*d.done/(d.total||1)+'%';$('dlText').textContent=(d.stage||'начинаю')+': '+gb(d.done)+' из '+gb(d.total)+'. Свободно на диске '+S.free_gb+' ГБ.';
+$('docs').replaceChildren(...S.docs.map(x=>el('li',{},el('span',{},x.name,el('span',{className:'soft small',textContent:x.scan?'  скан, возможны ошибки чтения':''})),el('button',{className:'link',textContent:'Убрать',disabled:!!S.job,onclick:()=>post('/api/remove',{name:x.name}).then(tick)}))));
+$('fill').disabled=!S.docs.length||!S.model||!!S.job||busy>0;$('reset').disabled=!!S.job;
+show('job',S.job||busy);if(S.job){const s=Math.round(Date.now()/1000-S.job.started);$('job').querySelector('i').style.width=100*S.job.part+'%';
+$('jobText').textContent=S.job.stage+(S.job.part?' '+Math.round(100*S.job.part)+'%':'')+', прошло '+Math.floor(s/60)+' мин '+s%60+' с'}else if(busy)$('jobText').textContent='Читаю файлы, сканы читаются дольше';show('cancel',S.job);
+show('err',S.error);$('err').textContent=S.error;
+const id=S.result?JSON.stringify(S.result):'';if(id!==shown){shown=id;S.result?result(S.result):show('resultCard',0)}}
+function result(r){show('resultCard',1);$('form').replaceChildren();let sec='',n={ok:0,check:0,missing:0};
+const T={ok:'есть в документе',check:'проверить',missing:'не найдено'};
+for(const f of S.fields){const v=r.fields[f.key];n[v.status]++;if(f.section!==sec)$('form').append(el('h3',{textContent:sec=f.section}));
+const i=f.long?el('textarea',{rows:Math.min(8,1+Math.floor(v.value.length/75))}):el('input',{type:'text'});i.value=v.value;i.id='f_'+f.key;
+const tag=el('div',{className:'tag '+v.status,textContent:T[v.status]});const box=el('div',{className:'f '+v.status},el('label',{htmlFor:i.id,textContent:f.name}),i,tag);
+const src=[v.note,v.file&&v.file+': '+v.line].filter(Boolean).join('. ');if(src)box.append(el('div',{className:'src',textContent:src}));
+i.oninput=()=>{box.className='f';tag.className='tag edited';tag.textContent='исправлено вами';later()};$('form').append(box)}
+$('summary').textContent=`Заполнено ${n.ok+n.check} полей из ${S.fields.length} за ${Math.floor(r.seconds/60)} мин ${r.seconds%60} с. Проверить: ${n.check}, не найдено: ${n.missing}. Даже поля с пометкой «есть в документе» просмотрите: значение могло относиться к другому полю.`;
+$('cont').value=r.containers.map(c=>c.number+(c.cargo_kg?' '+c.cargo_kg:'')).join('\n');notes(r.remarks);$('resultCard').scrollIntoView({behavior:'smooth'})}
+const values=()=>Object.fromEntries(S.fields.map(f=>[f.key,$('f_'+f.key).value]));
+const conts=()=>$('cont').value.split('\n').map(s=>s.trim()).filter(Boolean).map(s=>{const m=s.match(/^([A-Za-z]{4}[ -]?\d{6}[ -]?\d)\s*(.*)$/);return m?{number:m[1].replace(/[ -]/g,'').toUpperCase(),cargo_kg:m[2]}:{number:s,cargo_kg:''}});
+let R=[];function notes(x){R=[...S.result.fixed_remarks,...x];$('ccount').textContent=conts().length||'не найдены';show('notes',R.length);$('notes').replaceChildren(el('b',{textContent:'Что проверить'}),el('ul',{},...R.map(t=>el('li',{textContent:t}))))}
+let lt;const later=()=>{clearTimeout(lt);lt=setTimeout(async()=>notes(await(await post('/api/remarks',{values:values(),containers:conts()})).json()),500)};
+$('cont').oninput=later;
+async function send(files){show('fileErr',0);$('fileErr').textContent='';for(const f of files){busy++;draw();try{const r=await fetch('/api/file',{method:'POST',headers:{...H,'X-Name':encodeURIComponent(f.name)},body:f});if(!r.ok){$('fileErr').append(el('div',{textContent:f.name+': '+(await r.json()).error}));show('fileErr',1)}}catch(e){$('fileErr').append(el('div',{textContent:f.name+': не удалось прочитать'}));show('fileErr',1)}busy--;await tick()}}
+$('pick').onclick=()=>$('file').click();$('file').onchange=e=>{send([...e.target.files]);e.target.value=''};
+for(const t of['dragover','dragleave','drop'])document.addEventListener(t,e=>{e.preventDefault();$('drop').classList.toggle('over',t==='dragover');if(t==='drop'&&!S.job)send([...e.dataTransfer.files])});
+$('company').onchange=()=>post('/api/company',{company:$('company').value});
+$('fill').onclick=async()=>{await post('/api/company',{company:$('company').value});await post('/api/fill');tick()};
+$('reset').onclick=()=>post('/api/reset').then(tick);$('cancel').onclick=()=>post('/api/cancel').then(tick);$('dlStop').onclick=()=>post('/api/download-stop').then(tick);
+$('print').onclick=()=>print();$('quit').onclick=async()=>{await post('/api/quit');clearTimeout(timer);document.body.innerHTML='<main><h1>Программа закрыта</h1><p>Эту вкладку можно закрыть.</p></main>'};
+$('xlsx').onclick=async()=>{const r=await post('/api/excel',{values:values(),containers:conts(),remarks:R});const a=el('a',{href:URL.createObjectURL(await r.blob()),download:'Поручение'+($('f_number').value?' '+$('f_number').value.replace(/[^\wа-яё-]+/gi,'_'):'')+'.xlsx'});a.click();setTimeout(()=>URL.revokeObjectURL(a.href),9e3)};
+tick();
+</script></body></html>

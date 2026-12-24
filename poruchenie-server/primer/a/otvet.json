@@ -1,0 +1,209 @@
+{
+ "fields": [
+  {
+   "field": "client",
+   "value": "ООО «Образец-Транс», ИНН: 0000000018, КПП: 000000001, адрес: г. Москва, ул. Учебная, д. 2",
+   "quote": "Клиент: ООО «Образец-Транс», ИНН: 0000000018",
+   "file": "2-dogovor.pdf"
+  },
+  {
+   "field": "forwarder_name",
+   "value": "Пример-Экспресс",
+   "quote": "Экспедитор: АО «Пример-Экспресс»",
+   "file": "2-dogovor.pdf"
+  },
+  {
+   "field": "forwarder_details",
+   "value": "АО «Пример-Экспресс», ИНН: 0000000032, КПП: 000000002, адрес: г. Санкт-Петербург, ул. Тестовая, д. 3",
+   "quote": "Экспедитор: АО «Пример-Экспресс», ИНН: 0000000032",
+   "file": "2-dogovor.pdf"
+  },
+  {
+   "field": "forwarder_inn",
+   "value": "0000000032",
+   "quote": "АО «Пример-Экспресс», ИНН: 0000000032",
+   "file": "2-dogovor.pdf"
+  },
+  {
+   "field": "contract",
+   "value": "Договор транспортной экспедиции № ТЭ-01/27 от 10.01.2027",
+   "quote": "Договор транспортной экспедиции № ТЭ-01/27 от 10.01.2027",
+   "file": "2-dogovor.pdf"
+  },
+  {
+   "field": "registry_number",
+   "value": "GL-0000-00000-00/00000000",
+   "quote": "GL-0000-00000-00/00000000",
+   "file": "2-dogovor.pdf"
+  },
+  {
+   "field": "sender_name",
+   "value": "ООО «Учебный комбинат», ИНН: 0000000025",
+   "quote": "ООО «Учебный комбинат», ИНН: 0000000025",
+   "file": "1-zayavka.docx"
+  },
+  {
+   "field": "sender_inn",
+   "value": "0000000025",
+   "quote": "ИНН: 0000000025",
+   "file": "1-zayavka.docx"
+  },
+  {
+   "field": "sender_country",
+   "value": "Россия",
+   "quote": "Страна отправителя | Россия",
+   "file": "1-zayavka.docx"
+  },
+  {
+   "field": "sender_address",
+   "value": "000000, г. Москва, ул. Вымышленная, д. 1",
+   "quote": "000000, г. Москва, ул. Вымышленная, д. 1",
+   "file": "1-zayavka.docx"
+  },
+  {
+   "field": "receiver_name",
+   "value": "Sample Trading Co., Ltd",
+   "quote": "Sample Trading Co., Ltd",
+   "file": "1-zayavka.docx"
+  },
+  {
+   "field": "receiver_country",
+   "value": "Казахстан",
+   "quote": "Страна получателя | Казахстан",
+   "file": "1-zayavka.docx"
+  },
+  {
+   "field": "receiver_address",
+   "value": "No. 1 Example Road, Shanghai, China",
+   "quote": "No. 1 Example Road, Shanghai, China",
+   "file": "1-zayavka.docx"
+  },
+  {
+   "field": "ready_from",
+   "value": "18.01.2027",
+   "quote": "18.01.2027 - 19.01.2027",
+   "file": "1-zayavka.docx"
+  },
+  {
+   "field": "ready_to",
+   "value": "19.01.2027",
+   "quote": "18.01.2027 - 19.01.2027",
+   "file": "1-zayavka.docx"
+  },
+  {
+   "field": "delivery_from",
+   "value": "01.02.2027",
+   "quote": "01.02.2027 - 05.02.2027",
+   "file": "1-zayavka.docx"
+  },
+  {
+   "field": "delivery_to",
+   "value": "05.02.2027",
+   "quote": "01.02.2027 - 05.02.2027",
+   "file": "1-zayavka.docx"
+  },
+  {
+   "field": "route",
+   "value": "Восстание-Алтынколь(эксп)",
+   "quote": "Восстание-Алтынколь(эксп)",
+   "file": "1-zayavka.docx"
+  },
+  {
+   "field": "cargo",
+   "value": "Картон ГНГ 48051100 ЕТСНГ 000000",
+   "quote": "Картон ГНГ 48051100 ЕТСНГ 000000",
+   "file": "1-zayavka.docx"
+  },
+  {
+   "field": "gng",
+   "value": "48051100",
+   "quote": "ГНГ 48051100",
+   "file": "1-zayavka.docx"
+  },
+  {
+   "field": "tnved",
+   "value": "4805190000",
+   "quote": "Код ТН ВЭД | 4805190000",
+   "file": "1-zayavka.docx"
+  },
+  {
+   "field": "origin",
+   "value": "Россия",
+   "quote": "происхождение: Россия",
+   "file": "1-zayavka.docx"
+  },
+  {
+   "field": "empty",
+   "value": "Нет",
+   "quote": "Картон ГНГ 48051100",
+   "file": "1-zayavka.docx"
+  },
+  {
+   "field": "places",
+   "value": "5",
+   "quote": "5 контейнеров, 5 грузовых мест",
+   "file": "1-zayavka.docx"
+  },
+  {
+   "field": "net_kg",
+   "value": "100000",
+   "quote": "100 000 кг / 102 500 кг",
+   "file": "1-zayavka.docx"
+  },
+  {
+   "field": "gross_kg",
+   "value": "102500",
+   "quote": "100 000 кг / 102 500 кг",
+   "file": "1-zayavka.docx"
+  },
+  {
+   "field": "containers",
+   "value": "5",
+   "quote": "5 контейнеров, 5 грузовых мест",
+   "file": "1-zayavka.docx"
+  },
+  {
+   "field": "tare_kg",
+   "value": "3700",
+   "quote": "Тара контейнера, кг | 3700",
+   "file": "3-vygruzka-1c.xlsx"
+  },
+  {
+   "field": "service",
+   "value": "Стоимость услуг составляет 20 000 рублей за 1 (один) 40-футовый контейнер с учетом НДС 0%. В ставку Экспедитора включено: предоставление вагона; предоставление контейнера; железнодорожный тариф по территории Российской Федерации.",
+   "quote": "Стоимость услуг составляет 20 000 рублей",
+   "file": "2-dogovor.pdf"
+  },
+  {
+   "field": "rate",
+   "value": "20000",
+   "quote": "Стоимость услуг составляет 20 000 рублей",
+   "file": "2-dogovor.pdf"
+  }
+ ],
+ "container_numbers": [
+  {
+   "number": "TSTU0000014",
+   "cargo_kg": "20000"
+  },
+  {
+   "number": "TSTU0000020",
+   "cargo_kg": "20000"
+  },
+  {
+   "number": "TSTU0000035",
+   "cargo_kg": "20000"
+  },
+  {
+   "number": "TSTU0000040",
+   "cargo_kg": "20000"
+  },
+  {
+   "number": "TSTU0000057",
+   "cargo_kg": "20000"
+  }
+ ],
+ "conflicts": [
+  "Ставка за контейнер: в договоре 20 000 руб., в выгрузке из 1С 21 000 руб. Взята ставка из договора."
+ ]
+}

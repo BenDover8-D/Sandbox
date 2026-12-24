@@ -1,0 +1,77 @@
+"""Собирает файл Excel с готовым поручением."""
+import io
+
+import openpyxl
+from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
+
+from check import COUNTRIES, to_number
+from fields import COUNTRY, FIELDS, NUMBERS
+
+HEAD, WARN = PatternFill('solid', fgColor='DCE6F1'), PatternFill('solid', fgColor='FFF2CC')
+LINE = Border(*[Side(style='thin', color='BFBFBF')] * 4)
+FIXED = [('Опасный груз', 'в составе груза отсутствует опасный груз'),
+         ('Изъятые из оборота предметы', 'отсутствуют'),
+         ('Груз, подлежащий учёту в госсистеме', 'отсутствует'),
+         ('Уведомления сторон', 'о прибытии груза не уведомлять (согласовано с заказчиком)'),
+         ('Упаковка и маркировка', 'отсутствует'),
+         ('Контейнеры предоставляет', 'экспедитор')]
+
+
+def _put(ws, row, col, v, fill=None, bold=False):
+    c = ws.cell(row, col)
+    c.value = v
+    if isinstance(v, str):
+        c.data_type = 's'  # текст из документа не должен стать формулой
+    c.alignment, c.border, c.font = Alignment(wrap_text=True, vertical='top'), LINE, Font(name='Arial', size=10, bold=bold)
+    if fill:
+        c.fill = fill
+    return c
+
+
+def excel(values, numbers, remarks):
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = 'Поручение'
+    ws.column_dimensions['A'].width, ws.column_dimensions['B'].width = 36, 90
+    ws['A1'] = 'Поручение экспедитору (черновик, проверить перед подписанием)'
+    ws['A1'].font = Font(name='Arial', size=13, bold=True)
+    row, section = 3, None
+    for key, (sec, name, _) in FIELDS.items():
+        if sec != section:
+            section = sec
+            _put(ws, row, 1, sec, HEAD, True)
+            _put(ws, row, 2, None, HEAD)
+            row += 1
+        v = str(values.get(key) or '').strip()
+        if v and key in COUNTRY and v.lower() in COUNTRIES:
+            v = f'{v} ({COUNTRIES[v.lower()]})'
+        number = to_number(v) if key in NUMBERS and v else None
+        _put(ws, row, 1, name)
+        c = _put(ws, row, 2, number if number is not None else v or 'НЕ ЗАПОЛНЕНО', None if v else WARN)
+        if number is not None:
+            c.number_format, c.alignment = '#,##0.##' if isinstance(number, float) else '#,##0', Alignment(horizontal='left', vertical='top')
+        row += 1
+    _put(ws, row, 1, 'Подставлено по образцу, проверьте', HEAD, True)
+    _put(ws, row, 2, None, HEAD)
+    for name, v in FIXED:
+        row += 1
+        _put(ws, row, 1, name)
+        _put(ws, row, 2, v)
+    ws.page_setup.fitToWidth, ws.page_setup.fitToHeight, ws.sheet_properties.pageSetUpPr.fitToPage = 1, 0, True
+
+    ws = wb.create_sheet('Контейнеры')
+    for col, (t, w) in enumerate((('№', 6), ('Номер контейнера', 24), ('Вес груза, кг', 18)), 1):
+        _put(ws, 1, col, t, HEAD, True)
+        ws.column_dimensions['ABC'[col - 1]].width = w
+    for i, c in enumerate(numbers, 1):
+        kg = to_number(c.get('cargo_kg') or '')
+        for col, v in enumerate((i, c['number'], kg), 1):
+            _put(ws, i + 1, col, v)
+
+    ws = wb.create_sheet('Что проверить')
+    ws.column_dimensions['A'].width = 120
+    for i, r in enumerate(remarks or ['Замечаний у программы нет. Поручение всё равно должен проверить человек.'], 1):
+        _put(ws, i, 1, r)
+    out = io.BytesIO()
+    wb.save(out)
+    return out.getvalue()

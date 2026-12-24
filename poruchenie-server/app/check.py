@@ -1,0 +1,226 @@
+"""Сверяет ответ ИИ с документами. Место в документе ищет программа, а не ИИ, поэтому оно не бывает выдуманным."""
+import re
+from datetime import date
+
+from fields import COUNTRY, DATES, DIGITS, FIELDS, NAMES, NUMBERS
+
+MONTHS = ['январ', 'феврал', 'март', 'апрел', 'ма', 'июн', 'июл', 'август', 'сентябр', 'октябр', 'ноябр', 'декабр']
+COUNTRIES = {'россия': '643', 'российская федерация': '643', 'рф': '643', 'китай': '156', 'кнр': '156',
+             'китайская народная республика': '156', 'казахстан': '398', 'республика казахстан': '398',
+             'беларусь': '112', 'республика беларусь': '112', 'узбекистан': '860', 'кыргызстан': '417', 'киргизия': '417',
+             'монголия': '496', 'таджикистан': '762', 'туркменистан': '795', 'азербайджан': '031'}
+IN_ADDRESS = {'156': r'china|кита|кнр|shanghai|xiamen|beijing', '398': r'kazakhstan|казахстан|алматы|астана',
+              '643': r'russia|росси|г\. ?москва|петербург', '112': r'belarus|беларус|минск'}
+# слова, рядом с которыми число действительно означает это поле
+NEAR = {'places': r'мест', 'net_kg': r'нетто', 'gross_kg': r'брутто', 'containers': r'контейнер|количество|кол-во',
+        'tare_kg': r'тар[аы]', 'rate': r'ставк|стоимост|руб|цена'}
+
+
+def squash(s):
+    return re.sub(r'[\W_]+', '', s.lower().replace('ё', 'е'))
+
+
+def to_date(s):
+    m = re.fullmatch(r'(\d{1,2})[./-](\d{1,2})[./-](\d{4})', s.strip())
+    try:
+        return date(int(m[3]), int(m[2]), int(m[1])) if m else date.fromisoformat(s.strip())
+    except ValueError:
+        return None
+
+
+def to_number(s):
+    s = re.sub(r'(?i)\s*(кг|руб(лей|\.)?|шт\.?|₽)\s*$', '', str(s).strip())
+    s = re.sub(r'[\s\u00a0\u202f]', '', s)
+    if re.fullmatch(r'\d{1,3}(,\d{3})+(\.\d+)?', s) and not re.fullmatch(r'\d+,\d{3}', s):
+        s = s.replace(',', '')
+    s = s.replace(',', '.')
+    if not re.fullmatch(r'\d+(\.\d+)?', s):
+        return None
+    v = float(s)
+    return int(v) if v.is_integer() else v
+
+
+def numbers_in(text):
+    found = set()
+    for m in re.finditer(r'(?<![\d.,])(?:\d{1,3}(?:[ \u00a0\u202f]\d{3})+|\d+)(?:[.,]\d+)?(?!\d)', text):
+        n = to_number(m[0])
+        if n is not None:
+            found.add(float(n))
+        for part in re.split(r'[ \u00a0\u202f]', m[0]):  # «5 100 000»: 5 мест и 100 000 кг
+            if part.isdigit():
+                found.add(float(part))
+    return found
+
+
+def date_in(d, text):
+    t = text.lower()
+    for m in re.finditer(r'(\d{1,2})[./-](\d{1,2})(?:[./-](\d{2,4}))?', t):
+        if (int(m[1]), int(m[2])) == (d.day, d.month) and (not m[3] or int(m[3]) % 100 == d.year % 100):
+            return True
+    return d.isoformat() in t or bool(re.search(rf'(?<!\d)0?{d.day}(?!\d)', t) and MONTHS[d.month - 1] in t)
+
+
+def locate(key, value, docs):
+    """(файл, строка, уверенно ли) или None. docs: [(имя, текст)]"""
+    if key == 'empty':
+        for n, t in docs:
+            for line in t.split('\n'):
+                if re.search(r'порожн', line, re.I):
+                    return n, line, value == 'Да'
+        return None if value == 'Да' else (docs[0][0], 'слова «порожние» в документах нет', True)
+    if key in COUNTRY:
+        stem = squash(value)[:6]
+        hits = [(n, line) for n, t in docs for line in t.split('\n') if stem and stem in squash(line)]
+        return (*hits[0], True) if hits else None
+    weak = None
+    for n, t in docs:
+        for line in t.split('\n'):
+            if key in DATES:
+                ok = date_in(to_date(value), line)
+            elif key in NUMBERS:
+                ok = float(to_number(value)) in numbers_in(line)
+                if ok and not re.search(NEAR[key], line, re.I):
+                    weak, ok = weak or (n, line, False), False
+            elif key in DIGITS:
+                ok = value in re.sub(r'(?<=\d)[ \u00a0](?=\d)', '', line)
+            else:
+                ok = squash(value) in squash(line)
+            if ok:
+                return n, line, True
+    if weak or key in DATES + NUMBERS + DIGITS:
+        return weak
+    words = [squash(w) for w in value.split() if squash(w)]
+    for n, t in docs:  # длинное значение могло быть разбито на строки или собрано из нескольких мест одного файла
+        whole = squash(t)
+        if squash(value) in whole or words and all(w in whole for w in words):
+            line = max(t.split('\n'), key=lambda x: sum(w in squash(x) for w in words))
+            return n, line, squash(value) in whole
+    return None
+
+
+def normal(key, raw):
+    """Приводит значение к виду для поручения. None: записать нельзя."""
+    raw = ' '.join(str(raw).split())
+    if key in DATES:
+        d = to_date(raw)
+        return d.strftime('%d.%m.%Y') if d else None
+    if key in NUMBERS:
+        n = to_number(raw)
+        return None if n is None else str(n)
+    if key in DIGITS:
+        return re.sub(r'\D', '', raw) or None
+    if key == 'empty':
+        return 'Да' if raw.lower().startswith('да') else 'Нет'
+    return raw
+
+
+def fields(answer, docs):
+    """{код: {value, status, file, line, note}}; status: ok, check, missing"""
+    out = {}
+    for key in FIELDS:
+        raw = str(answer.get(key) or '').strip()
+        if not raw or squash(raw) in ('', 'нет', 'пусто', 'неуказано', 'ненайдено') and key != 'empty':
+            out[key] = {'value': '', 'status': 'missing', 'file': '', 'line': '', 'note': ''}
+            continue
+        value = normal(key, raw)
+        if value is None:
+            out[key] = {'value': '', 'status': 'missing', 'file': '', 'line': '', 'note': f'ИИ ответил «{raw[:80]}», это не подходит'}
+            continue
+        place = locate(key, value, docs)
+        if place:
+            file, line, sure = place
+            out[key] = {'value': value, 'status': 'ok' if sure else 'check', 'file': file, 'line': line.strip()[:300],
+                        'note': '' if sure else 'похожее место есть, сверьте'}
+        else:
+            out[key] = {'value': value, 'status': 'check', 'file': '', 'line': '', 'note': 'в документах такого нет, сверьте обязательно'}
+    return out
+
+
+def container_ok(s):
+    abc = '0123456789A?BCDEFGHIJK?LMNOPQRSTU?VWXYZ'
+    return bool(re.fullmatch(r'[A-Z]{4}\d{7}', s)) and sum(abc.index(c) * 2 ** i for i, c in enumerate(s[:10])) % 11 % 10 == int(s[10])
+
+
+LOOKALIKE = str.maketrans('АВСЕНКМОРТХУ', 'ABCEHKMOPTXY')
+
+
+def containers(docs):
+    """Номера ищет программа, без ИИ: 4 буквы и 7 цифр."""
+    out = {}
+    for _, text in docs:
+        for line in text.split('\n'):
+            found = list(re.finditer(r'(?<![A-ZА-Я])([A-ZАВСЕНКМОРТХУ]{3}[UJZ])[ -]?(\d{6})[ -]?(\d)(?!\d)', line))
+            for m in found:
+                number = m[1].translate(LOOKALIKE) + m[2] + m[3]
+                rest = line[m.end():]
+                kg = [n for n in (to_number(x) for x in re.findall(r'\d{1,3}(?:[ \u00a0]\d{3})+|\d+(?:[.,]\d+)?', rest))
+                      if n and 500 <= n <= 40000]
+                weight = str(kg[0]) if len(found) == 1 and len(kg) == 1 else ''
+                if not out.get(number):
+                    out[number] = weight
+    return [{'number': n, 'cargo_kg': w} for n, w in out.items()]
+
+
+def inn_ok(s):
+    def digit(k):
+        return sum(a * int(b) for a, b in zip(k, s)) % 11 % 10
+    if len(s) == 10:
+        return digit([2, 4, 10, 3, 5, 9, 4, 6, 8]) == int(s[9])
+    if len(s) == 12:
+        return digit([7, 2, 4, 10, 3, 5, 9, 4, 6, 8]) == int(s[10]) and digit([3, 7, 2, 4, 10, 3, 5, 9, 4, 6, 8]) == int(s[11])
+    return False
+
+
+def remarks(values, numbers):
+    """Логические проверки уже заполненного поручения. values: {код: строка}"""
+    out = []
+    v = {k: str(values.get(k) or '').strip() for k in FIELDS}
+    n = {k: to_number(v[k]) if v[k] else None for k in NUMBERS}
+    d = {k: to_date(v[k]) if v[k] else None for k in DATES}
+    out += [f'{NAMES[k]}: «{v[k]}» не похоже на число' for k in NUMBERS if v[k] and n[k] is None]
+    out += [f'{NAMES[k]}: «{v[k]}» не похоже на дату' for k in DATES if v[k] and d[k] is None]
+    for a, b, text in (('ready_from', 'ready_to', 'Готовность груза: первая дата позже второй'),
+                       ('delivery_from', 'delivery_to', 'Доставка: первая дата позже второй'),
+                       ('ready_to', 'delivery_from', 'Доставка начинается раньше, чем груз готов')):
+        if d[a] and d[b] and d[a] > d[b]:
+            out.append(text)
+    if n['net_kg'] and n['gross_kg'] and n['net_kg'] > n['gross_kg']:
+        out.append('Вес нетто больше веса брутто')
+    if v['gng'] and v['tnved'] and v['gng'][:6] != v['tnved'][:6]:
+        out.append(f'Коды ГНГ {v["gng"]} и ТН ВЭД {v["tnved"]} расходятся в первых 6 знаках')
+    for who, title in (('sender', 'Грузоотправитель'), ('receiver', 'Грузополучатель')):
+        code = COUNTRIES.get(v[f'{who}_country'].lower())
+        seen = {c for c, rx in IN_ADDRESS.items() if re.search(rx, v[f'{who}_address'].lower())}
+        if code and seen and code not in seen:
+            out.append(f'{title}: страна не совпадает с адресом')
+    if v['forwarder_inn'] and not inn_ok(v['forwarder_inn']):
+        out.append('ИНН экспедитора: контрольная цифра не сходится')
+    if v['sender_inn'] and COUNTRIES.get(v['sender_country'].lower()) == '643' and not inn_ok(v['sender_inn']):
+        out.append('ИНН грузоотправителя: контрольная цифра не сходится')
+    bad = [c['number'] for c in numbers if not container_ok(c['number'])]
+    if bad:
+        out.append('Номера контейнеров с ошибкой в контрольной цифре: ' + ', '.join(bad[:10]) + (f' и ещё {len(bad) - 10}' if len(bad) > 10 else ''))
+    if numbers and n['containers'] and len(numbers) != n['containers']:
+        out.append(f'Номеров контейнеров найдено {len(numbers)}, а в поручении указано {v["containers"]}')
+    kg = [to_number(c['cargo_kg']) for c in numbers if c.get('cargo_kg')]
+    if numbers and len(kg) == len(numbers) and all(kg) and (n['net_kg'] or n['gross_kg']):
+        if sum(kg) not in (n['net_kg'], n['gross_kg']):
+            out.append(f'Сумма весов по контейнерам {sum(kg):,.0f} кг не равна весу партии'.replace(',', ' '))
+    return out
+
+
+def other_rates(value, docs):
+    """Другие суммы рядом со словом «ставка» или «стоимость»: частая ошибка это ставка заказчика вместо ставки экспедитора."""
+    mine, found = to_number(value) if value else None, []
+    for name, text in docs:
+        for line in text.split('\n'):
+            if not re.search(r'ставк|стоимост', line, re.I) or not re.search(r'руб|₽', line, re.I):
+                continue
+            for x in re.findall(r'\d{1,3}(?:[ \u00a0]\d{3})+(?!\d)|(?<![\d./-])\d{4,7}(?![\d./-])', line):
+                n = to_number(x)
+                if n and n != mine and 1000 <= n < 10_000_000 and (n, name) not in found:
+                    found.append((n, name))
+    if mine is None or not found:
+        return []
+    return ['Ставка: в документах есть и другие суммы: ' + ', '.join(f'{n:,} руб. ({f})'.replace(',', ' ', 1) if n < 1e6 else f'{n} руб. ({f})'
+                                                                     for n, f in found[:4]) + '. Проверьте, что взята ставка экспедитора']

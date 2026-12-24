@@ -1,0 +1,232 @@
+"""Программа «Поручение экспедитору». Открывает страницу в браузере; страница доступна только на этом компьютере и только по ключу."""
+import http.server
+import json
+import os
+import secrets
+import shutil
+import subprocess
+import sys
+import threading
+import time
+import urllib.parse
+import urllib.request
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import check  # noqa: E402
+import llm  # noqa: E402
+import output  # noqa: E402
+import reader  # noqa: E402
+from fields import FIELDS, LONG  # noqa: E402
+
+VERSION = '0.1'
+MAX_FILE, MAX_DOCS = 50 * 1024 * 1024, 20
+QUIT_SECONDS = 10 * 60  # страницу закрыли, программа завершается сама
+HERE = os.path.dirname(os.path.abspath(__file__))
+
+
+class App:
+    def __init__(self):
+        self.token, self.seen, self.lock = secrets.token_urlsafe(24), time.time(), threading.RLock()
+        self.engine, self.download = llm.Engine(), llm.Download()
+        self.settings_path = os.path.join(llm.data_dir(), 'nastroiki.json')
+        try:
+            with open(self.settings_path, encoding='utf-8') as f:
+                self.company = str(json.load(f).get('company', ''))
+        except (OSError, ValueError):
+            self.company = ''
+        self.cancel = False
+        self.reset()
+
+    def reset(self):
+        self.docs, self.job, self.result, self.error = [], None, None, ''
+
+    def state(self):
+        model = llm.find_model()
+        d = self.download
+        return {'version': VERSION, 'docs': [{'name': x['name'], 'chars': len(x['text']), 'scan': x['scan']} for x in self.docs],
+                'company': self.company, 'job': self.job, 'error': self.error, 'result': self.result,
+                'model': model and model['title'], 'data': llm.data_dir(), 'models_dir': llm.models_dir(),
+                'free_gb': round(shutil.disk_usage(llm.data_dir()).free / 1e9),
+                'models': [{k: m[k] for k in ('id', 'title', 'about', 'size', 'url', 'file')} for m in llm.MODELS],
+                'download': {'active': d.active, 'done': d.done, 'total': d.total, 'error': d.error, 'stage': d.stage},
+                'fields': [{'key': k, 'section': s, 'name': n, 'long': k in LONG} for k, (s, n, _) in FIELDS.items()]}
+
+    def add(self, name, data):
+        name = ''.join(ch for ch in os.path.basename(name.replace('\\', '/')) if ch not in '<>"\r\n')[:150] or 'файл'
+        if len(self.docs) >= MAX_DOCS:
+            raise reader.ReadError(f'уже {MAX_DOCS} файлов, больше не поместится.')
+        text, scan = reader.read(name, data)
+        with self.lock:
+            while any(x['name'] == name for x in self.docs):
+                name = '(ещё один) ' + name
+            self.docs.append({'name': name, 'text': text, 'scan': scan})
+
+    def set_company(self, company):
+        self.company = ' '.join(company.split())[:200]
+        with open(self.settings_path, 'w', encoding='utf-8') as f:
+            json.dump({'company': self.company}, f, ensure_ascii=False)
+
+    def fill(self):
+        with self.lock:
+            model = llm.find_model()
+            if self.job or not self.docs or not model:
+                return
+            self.job, self.result, self.error, self.cancel = {'stage': 'Запускаю ИИ', 'part': 0, 'started': time.time()}, None, '', False
+            docs = [(x['name'], x['text']) for x in self.docs]
+        threading.Thread(target=self._fill, args=(model, docs), daemon=True).start()
+
+    def _fill(self, model, docs):
+        def progress(stage, part):
+            if self.job:
+                self.job.update(stage=stage, part=round(part, 3))
+        try:
+            answer = self.engine.extract(model, docs, self.company, progress, lambda: self.cancel)
+            fields, numbers = check.fields(answer, docs), check.containers(docs)
+            values = {k: f['value'] for k, f in fields.items()}
+            result = {'fields': fields, 'containers': numbers, 'seconds': round(time.time() - self.job['started']),
+                      'fixed_remarks': check.other_rates(values['rate'], docs), 'remarks': check.remarks(values, numbers)}
+            with self.lock:
+                self.result = result
+        except llm.AIError as e:
+            self.error = str(e)
+        except Exception as e:
+            self.error = f'Внутренняя ошибка: {type(e).__name__}. Попробуйте ещё раз.'
+        finally:
+            self.job = None
+
+
+class Handler(http.server.BaseHTTPRequestHandler):
+    server_version, sys_version = 'Poruchenie', ''
+    app = None
+
+    def log_message(self, *a):
+        pass
+
+    def reply(self, body, kind='application/json; charset=utf-8', status=200, headers=()):
+        if not isinstance(body, bytes):
+            body = json.dumps(body, ensure_ascii=False).encode()
+        self.send_response(status)
+        for k, v in (('Content-Type', kind), ('Content-Length', str(len(body))), ('Cache-Control', 'no-store'),
+                     ('X-Content-Type-Options', 'nosniff'), ('X-Frame-Options', 'DENY'), ('Referrer-Policy', 'no-referrer'), *headers):
+            self.send_header(k, v)
+        self.end_headers()
+        self.wfile.write(body)
+
+    def allowed(self):
+        """На общем сервере чужой сотрудник тоже может обратиться к этому порту, поэтому нужен ключ."""
+        if self.headers.get('Host') != f'127.0.0.1:{self.server.server_port}':
+            return False
+        cookies = dict(c.strip().partition('=')[::2] for c in (self.headers.get('Cookie') or '').split(';'))
+        return secrets.compare_digest(cookies.get(f'k{self.server.server_port}', '').encode(), self.app.token.encode())
+
+    def do_GET(self):
+        url = urllib.parse.urlsplit(self.path)
+        key = urllib.parse.parse_qs(url.query).get('k', [''])[0]
+        if url.path == '/' and secrets.compare_digest(key.encode(), self.app.token.encode()):
+            return self.reply(b'', status=303, headers=[('Location', '/'), (
+                'Set-Cookie', f'k{self.server.server_port}={self.app.token}; HttpOnly; SameSite=Strict; Path=/')])
+        if not self.allowed():
+            return self.reply('Откройте программу значком «Поручение экспедитору».'.encode(), 'text/plain; charset=utf-8', 403)
+        self.app.seen = time.time()
+        if url.path == '/':
+            with open(os.path.join(HERE, 'ui.html'), 'rb') as f:
+                return self.reply(f.read(), 'text/html; charset=utf-8', headers=[(
+                    'Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; img-src data:; form-action 'none'")])
+        if url.path == '/api/state':
+            return self.reply(self.app.state())
+        self.reply({'error': 'нет такой страницы'}, status=404)
+
+    def do_POST(self):
+        size = int(self.headers.get('Content-Length') or 0)
+        # X-Poruchenie браузер не даст отправить с чужого сайта
+        if not self.allowed() or not self.headers.get('X-Poruchenie'):
+            return self.reply({'error': 'нет доступа'}, status=403)
+        if size > MAX_FILE:
+            self.close_connection = True
+            return self.reply({'error': 'файл больше 50 МБ'}, status=413)
+        app, body = self.app, self.rfile.read(size)
+        app.seen = time.time()
+        path = self.path
+        try:
+            if path == '/api/file':
+                app.add(urllib.parse.unquote(self.headers.get('X-Name', '')), body)
+                return self.reply({})
+            data = json.loads(body or b'{}')
+            if path == '/api/remove':
+                app.docs = [x for x in app.docs if x['name'] != data['name']]
+            elif path == '/api/company':
+                app.set_company(data['company'])
+            elif path == '/api/fill':
+                app.fill()
+            elif path == '/api/cancel':
+                app.cancel = True
+            elif path == '/api/reset':
+                if not app.job:
+                    app.reset()
+            elif path == '/api/remarks':
+                return self.reply(check.remarks(data['values'], data['containers']))
+            elif path == '/api/excel':
+                return self.reply(output.excel(data['values'], data['containers'], data['remarks']),
+                                  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+            elif path == '/api/download':
+                app.download.start(next(m for m in llm.MODELS if m['id'] == data['id']))
+            elif path == '/api/download-stop':
+                app.download.stop()
+            elif path == '/api/quit':
+                self.reply({})
+                return threading.Thread(target=self.server.shutdown).start()
+            else:
+                return self.reply({'error': 'нет такой команды'}, status=404)
+            self.reply({})
+        except reader.ReadError as e:
+            self.reply({'error': str(e)}, status=422)
+        except (KeyError, ValueError, TypeError, StopIteration):
+            self.reply({'error': 'неверный запрос'}, status=400)
+
+
+def open_browser(url):
+    if os.name != 'nt':
+        return print(url, flush=True)
+    for base in ('ProgramFiles(x86)', 'ProgramFiles', 'LOCALAPPDATA'):
+        for exe in (r'Microsoft\Edge\Application\msedge.exe', r'Google\Chrome\Application\chrome.exe',
+                    r'Yandex\YandexBrowser\Application\browser.exe', r'Mozilla Firefox\firefox.exe'):
+            p = os.path.join(os.environ.get(base, ''), exe)
+            if os.path.exists(p):
+                return subprocess.Popen([p, url])
+    os.startfile(url)
+
+
+def main():
+    run_file = os.path.join(llm.data_dir(), 'zapushcheno.json')
+    try:  # уже запущена: просто открыть страницу
+        with open(run_file, encoding='utf-8') as f:
+            url = json.load(f)['url']
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), urllib.request.HTTPCookieProcessor())
+        with opener.open(url, timeout=3) as r:
+            if r.headers.get('Server', '').startswith('Poruchenie') and r.status == 200:
+                return open_browser(url)
+    except (OSError, ValueError, KeyError):
+        pass
+    app = Handler.app = App()
+    server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Handler)
+    server.daemon_threads = True
+    url = f'http://127.0.0.1:{server.server_port}/?k={app.token}'
+    with open(run_file, 'w', encoding='utf-8') as f:
+        json.dump({'url': url}, f)
+    if '--no-browser' not in sys.argv:
+        open_browser(url)
+
+    def watch():
+        while time.time() - app.seen < QUIT_SECONDS or app.job or app.download.active:
+            time.sleep(10)
+        server.shutdown()
+    threading.Thread(target=watch, daemon=True).start()
+    try:
+        server.serve_forever()
+    finally:
+        app.engine.stop()
+        os.remove(run_file)
+
+
+if __name__ == '__main__':
+    main()
