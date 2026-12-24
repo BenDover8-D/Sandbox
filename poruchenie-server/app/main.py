@@ -1,4 +1,5 @@
 """Программа «Поручение экспедитору». Открывает страницу в браузере; страница доступна только на этом компьютере и только по ключу."""
+import ctypes
 import http.server
 import json
 import os
@@ -11,6 +12,11 @@ import time
 import urllib.parse
 import urllib.request
 
+if os.name == 'nt':
+    import msvcrt
+else:
+    import fcntl
+
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import check  # noqa: E402
 import llm  # noqa: E402
@@ -18,7 +24,7 @@ import output  # noqa: E402
 import reader  # noqa: E402
 from fields import FIELDS, LONG  # noqa: E402
 
-VERSION = '0.1'
+VERSION = '0.2'
 MAX_FILE, MAX_DOCS = 50 * 1024 * 1024, 20
 QUIT_SECONDS = 10 * 60  # страницу закрыли, программа завершается сама
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -185,6 +191,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.reply({'error': 'неверный запрос'}, status=400)
 
 
+def message(text):
+    if os.name == 'nt':
+        ctypes.windll.user32.MessageBoxW(None, text, 'Поручение экспедитору', 0x40)
+    else:
+        print(text, flush=True)
+
+
 def open_browser(url):
     if '--no-browser' in sys.argv:
         return
@@ -196,23 +209,48 @@ def open_browser(url):
             p = os.path.join(os.environ.get(base, ''), exe)
             if os.path.exists(p):
                 return subprocess.Popen([p, url])
-    os.startfile(url)
+    try:
+        os.startfile(url)
+    except OSError:
+        message('Не нашёлся браузер. Нужен Edge, Chrome или Firefox.')
 
 
-def main():
-    if os.name == 'nt':  # по этой метке установщик понимает, что программа открыта
-        import ctypes
-        ctypes.windll.kernel32.CreateMutexW(None, False, 'PoruchenieEkspeditoru')
-    run_file = os.path.join(llm.data_dir(), 'zapushcheno.json')
-    try:  # уже запущена: просто открыть страницу
+def only_copy():
+    """Занимает файл, пока программа работает. None: копия уже запущена. Если программа упадёт, Windows освободит файл сама."""
+    f = open(os.path.join(llm.data_dir(), 'zapusk.lock'), 'a+b')
+    try:
+        if os.name == 'nt':
+            f.seek(0)
+            msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        return f
+    except OSError:
+        f.close()
+
+
+def working_url(run_file):
+    """Адрес уже открытой программы, если она отвечает."""
+    try:
         with open(run_file, encoding='utf-8') as f:
             url = json.load(f)['url']
         opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), urllib.request.HTTPCookieProcessor())
-        with opener.open(url, timeout=3) as r:
-            if r.headers.get('Server', '').startswith('Poruchenie') and r.status == 200:
-                return open_browser(url)
+        with opener.open(url, timeout=5) as r:
+            return url if r.headers.get('Server', '').startswith('Poruchenie') and r.status == 200 else None
     except (OSError, ValueError, KeyError):
-        pass
+        return None
+
+
+def main():
+    run_file, stop = os.path.join(llm.data_dir(), 'zapushcheno.json'), time.time() + 60
+    while not (lock := only_copy()):  # на значок нажали ещё раз, пока программа открыта, открывается или закрывается
+        if url := working_url(run_file):
+            return open_browser(url)
+        if time.time() > stop:
+            return message('Программа уже запущена, но не отвечает. Выйдите из Windows и войдите снова.')
+        time.sleep(0.5)
+    if os.name == 'nt':  # по этой метке установщик понимает, что программа открыта
+        ctypes.windll.kernel32.CreateMutexW(None, False, 'PoruchenieEkspeditoru')
     app = Handler.app = App()
     server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Handler)
     server.daemon_threads = True
@@ -231,6 +269,7 @@ def main():
     finally:
         app.engine.stop()
         os.remove(run_file)
+        lock.close()
 
 
 if __name__ == '__main__':

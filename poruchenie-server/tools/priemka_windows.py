@@ -24,7 +24,14 @@ def running(name):
 
 
 t = time.time()
-launch()
+if os.path.exists(RUN):  # осталось от аварийного закрытия
+    old = open(RUN).read()
+    launch()
+    while open(RUN).read() == old:
+        assert time.time() - t < 60, 'программа не запустилась после аварийного закрытия'
+        time.sleep(0.2)
+else:
+    launch()
 while not os.path.exists(RUN):
     assert time.time() - t < 60, 'программа не запустилась'
     time.sleep(0.2)
@@ -84,11 +91,14 @@ assert r['fields']['rate']['value'] == '71500', 'ставка не та'
 status, x = call('POST', '/api/excel', {'values': {k: f['value'] for k, f in r['fields'].items()}, 'containers': r['containers'], 'remarks': r['remarks']})
 assert status == 200 and x[:2] == b'PK'
 open(os.path.join(ROOT, 'build', 'proba.xlsx'), 'wb').write(x)
-before = running('pythonw.exe')
-launch()  # повторное нажатие на ярлык не должно открыть вторую копию
-time.sleep(4)
-print('процессов программы до и после второго запуска:', before, running('pythonw.exe'))
-assert running('pythonw.exe') == before
+for _ in range(3):  # повторные нажатия на значок не должны оставить вторую копию
+    launch()
+t = time.time()
+while (n := running('pythonw.exe')) != 1 or time.time() - t < 3:
+    assert time.time() - t < 60, f'лишние копии: {n}'
+    time.sleep(0.5)
+print(f'три лишних нажатия на значок: через {time.time() - t:.0f} с осталась одна копия')
+assert call('GET', '/api/state')[0] == 200
 for p in glob.glob(DATA + r'\**\*', recursive=True):  # тексты документов на диск попадать не должны
     if os.path.isfile(p) and not p.endswith('.gguf'):
         raw = open(p, 'rb').read()
@@ -97,6 +107,8 @@ if '--quit' in sys.argv:
     call('POST', '/api/quit')
 else:  # аварийное закрытие
     subprocess.run(['taskkill', '/F', '/IM', 'pythonw.exe'], capture_output=True)
-time.sleep(3)
-print('после закрытия: программа', running('pythonw.exe'), 'ИИ', running('llama-server.exe'))
-assert not running('llama-server.exe') and not running('pythonw.exe')
+t = time.time()
+while running('llama-server.exe') or running('pythonw.exe'):
+    assert time.time() - t < 30, f'не закрылось: программа {running("pythonw.exe")}, ИИ {running("llama-server.exe")}'
+    time.sleep(0.5)
+print(f'после закрытия всё остановилось за {time.time() - t:.0f} с')

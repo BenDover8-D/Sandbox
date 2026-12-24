@@ -1,0 +1,29 @@
+name: Программа на сервер, показ на вымышленных документах
+on:
+  push:
+    paths: ['.github/workflows/poruchenie-server-pokaz.yml']
+permissions:
+  contents: write
+jobs:
+  pokaz:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix: {set: [a, b, c]}
+    steps:
+      - uses: actions/checkout@v5
+      - run: |
+          (sudo apt-get update -q && sudo apt-get install -yq tesseract-ocr tesseract-ocr-rus fonts-liberation) >/dev/null &
+          (python3 -m venv ~/v && ~/v/bin/pip install -q -r poruchenie-server/requirements.txt playwright) &
+          curl -sL https://github.com/ggml-org/llama.cpp/releases/download/b13685/llama-b13685-bin-ubuntu-x64.tar.gz | tar xz -C ~ &
+          wait
+      - run: |
+          export LLAMA_SERVER=$(find ~ -name llama-server -type f | head -1) CHANNEL=chrome
+          ~/v/bin/python poruchenie-server/tools/pokaz.py poruchenie-server/primer/${{ matrix.set }} poruchenie-server/pokaz/${{ matrix.set }} | tee /tmp/itog.txt
+          test ${PIPESTATUS[0]} = 0 || { tail -40 ~/.local/share/Poruchenie/ii.log; exit 1; }
+          cp /tmp/itog.txt poruchenie-server/pokaz/${{ matrix.set }}/itog.txt
+      - run: |
+          git config user.name 'github-actions[bot]'; git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add poruchenie-server/pokaz; git commit -qm "Save the demo run on fictional documents (${{ matrix.set }})"
+          for i in 1 2 3 4 5 6; do git pull -q --rebase origin ${{ github.ref_name }} && git push -q origin HEAD:${{ github.ref_name }} && exit 0; sleep $((RANDOM % 8 + 2)); done; exit 1

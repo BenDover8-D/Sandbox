@@ -2,6 +2,7 @@ import http.client
 import io
 import json
 import os
+import subprocess
 import sys
 import threading
 import time
@@ -51,6 +52,8 @@ def test_order_number_is_not_taken_from_request():
     assert not f['number']['value'] and not f['date']['value'] and f['forwarder_name']['value'] == 'АО «Магистраль-Тест»'
     f = check.fields({'number': '35', 'date': '15.01.2027'}, docs + [('x', 'Поручение № 35 от 15.01.2027')])
     assert f['number']['status'] == f['date']['status'] == 'ok'
+    assert check.fields({'origin': 'Российская Федерация'}, docs)['origin'] == {
+        'value': 'Россия', 'status': 'ok', 'file': '1-zayavka-zakazchika.docx', 'note': '', 'line': 'Страна происхождения | Российская Федерация'}
 
 
 def test_customer_rate_warning():
@@ -116,6 +119,29 @@ def test_strangers_are_refused(server):
     assert call('GET', '/api/state', headers={'Host': 'evil.example'})[0] == 403
     assert call('POST', '/api/reset', {}, headers={'X-Poruchenie': ''})[0] == 403
     assert call('GET', f'/?k={app.token}', key=False)[0] == 303
+
+
+def test_second_click_does_not_open_second_copy(tmp_path):
+    env = {**os.environ, 'PORUCHENIE_DATA': str(tmp_path)}
+    run = lambda: subprocess.Popen([sys.executable, os.path.join(ROOT, 'app', 'main.py'), '--no-browser'], env=env)
+    copies, stop = [run() for _ in range(4)], time.time() + 30
+    try:
+        while sum(p.poll() is None for p in copies) > 1 and time.time() < stop:
+            time.sleep(0.1)
+        assert sorted(p.poll() is None for p in copies) == [False, False, False, True]
+        url = json.load(open(tmp_path / 'zapushcheno.json'))['url']
+        port, key = urllib.parse.urlsplit(url).port, url.rpartition('=')[2]
+        c = http.client.HTTPConnection('127.0.0.1', port)
+        c.request('POST', '/api/quit', b'{}', {'Cookie': f'k{port}={key}', 'X-Poruchenie': '1'})
+        copies.append(run())  # нажали на значок, пока программа закрывается: должна открыться заново
+        c.getresponse()
+        while time.time() < stop and not (sum(p.poll() is None for p in copies) == 1 and copies[-1].poll() is None
+                                          and main.working_url(str(tmp_path / 'zapushcheno.json'))):
+            time.sleep(0.1)
+        assert copies[-1].poll() is None and main.working_url(str(tmp_path / 'zapushcheno.json')) != url
+    finally:
+        for p in copies:
+            p.kill()
 
 
 def test_whole_path(server, monkeypatch):

@@ -11,6 +11,7 @@ COUNTRIES = {'россия': '643', 'российская федерация': '
              'монголия': '496', 'таджикистан': '762', 'туркменистан': '795', 'азербайджан': '031'}
 IN_ADDRESS = {'156': r'china|кита|кнр|shanghai|xiamen|beijing', '398': r'kazakhstan|казахстан|алматы|астана',
               '643': r'russia|росси|г\. ?москва|петербург', '112': r'belarus|беларус|минск'}
+TITLES = {'643': 'Россия', '156': 'Китай', '398': 'Казахстан', '112': 'Беларусь'}
 # слова, рядом с которыми число действительно означает это поле
 NEAR = {'places': r'мест', 'net_kg': r'нетто', 'gross_kg': r'брутто', 'containers': r'контейнер|количество|кол-во',
         'tare_kg': r'тар[аы]', 'rate': r'ставк|стоимост|руб|цена'}
@@ -114,6 +115,8 @@ def normal(key, raw):
         return re.sub(r'\D', '', raw) or None
     if key == 'empty':
         return 'Да' if raw.lower().startswith('да') else 'Нет'
+    if key in COUNTRY:
+        return TITLES.get(COUNTRIES.get(raw.lower()), raw)
     if raw.count('«') > raw.count('»'):  # ИИ иногда закрывает «кавычку другим знаком"
         raw = re.sub(r'(«[^»"]*)"', r'\1»', raw)
     return raw
