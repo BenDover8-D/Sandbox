@@ -107,7 +107,8 @@ def watch():
             pids = re.findall(r'(\d+) .*\.app/Contents/Resources/(?:python|llama|tesseract)/', text('ps', '-axo', 'pid=,comm='))
             pairs = [x.split()[8].split('->') for x in text('lsof', '-nP', '-i', '-a', '-p', ','.join(pids) or '0').split('\n')[1:] if len(x.split()) > 8]
         else:
-            pids = {m[1] for name in (PROGRAM, AI, 'tesseract.exe') for m in re.finditer(r'","(\d+)"', text('tasklist', '/FI', f'IMAGENAME eq {name}', '/FO', 'CSV', '/NH'))}
+            tasks = '\n'.join(text('tasklist', '/FI', f'IMAGENAME eq {name}', '/FO', 'CSV', '/NH') for name in (PROGRAM, AI, 'tesseract.exe'))
+            pids = set(re.findall(r'(?m)^"[^"]+","(\d+)"', tasks))  # второй столбец; дальше стоит номер сеанса, у планировщика он 0, а с номером 0 netstat показывает чужие закрытые соединения
             pairs = [x.split()[1:3] for x in text('netstat', '-ano').split('\n') if x.split() and x.split()[-1] in pids]
         net.update(tuple(a.rpartition(':')[0] for a in p) for p in pairs)
 

@@ -1,5 +1,6 @@
 """Собирает файл Excel с готовым поручением."""
 import io
+import re
 
 import openpyxl
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
@@ -9,6 +10,12 @@ from fields import COUNTRY, FIELDS, NUMBERS
 
 HEAD, WARN = PatternFill('solid', fgColor='DCE6F1'), PatternFill('solid', fgColor='FFF2CC')
 LINE = Border(*[Side(style='thin', color='BFBFBF')] * 4)
+
+
+def file_name(values, title=''):
+    """Имя файла без расширения. Если номера ещё нет, поручения пачки различаются по заявкам."""
+    number = re.sub(r'[^\w-]+', '_', values.get('number') or '')
+    return f'Поручение {number}' if number else re.sub(r'[<>:"/\\|?*\x00-\x1f]+', '_', f'Поручение, {title}').strip(' .')[:120] if title else 'Поручение'
 
 
 def fixed(empty):

@@ -1,6 +1,8 @@
 """Программа «Поручение экспедитору». Открывает страницу в браузере; страница доступна только на этом компьютере и только по ключу."""
 import ctypes
 import http.server
+import io
+import itertools
 import json
 import os
 import secrets
@@ -11,6 +13,7 @@ import threading
 import time
 import urllib.parse
 import urllib.request
+import zipfile
 
 if os.name == 'nt':
     import msvcrt
@@ -24,6 +27,7 @@ import komputer  # noqa: E402
 import kontur  # noqa: E402
 import llm  # noqa: E402
 import output  # noqa: E402
+import pachka  # noqa: E402
 import pamyat  # noqa: E402
 import perenos  # noqa: E402
 import proshlye  # noqa: E402
@@ -35,7 +39,7 @@ import stroki  # noqa: E402
 import um  # noqa: E402
 from fields import FIELDS, LONG  # noqa: E402
 
-VERSION = '0.8'
+VERSION = '0.9'
 MAX_BODY, MAX_DOCS = 200 * 1024 * 1024, 100  # архив может быть больше одного файла
 QUIT_SECONDS = 10 * 60  # страницу закрыли, программа завершается сама
 FORGET_SECONDS = 10 * 60  # поручение выдано, документы и ответ забываются
@@ -53,14 +57,14 @@ class App:
         except (OSError, ValueError):
             saved = {}
         self.company, self.signer, self.transport = (str(saved.get(k, d)) for k, d in (('company', ''), ('signer', ''), ('transport', '4')))
-        self.cancel, self.memory = False, pamyat.Memory()
+        self.cancel, self.memory, self.numbers = False, pamyat.Memory(), itertools.count()
         self.reset()
         self.contracts = stroki.Contracts(self, str(saved.get('list', '')), str(saved.get('folder', '')))
         self.kontur, self.bot, self.exam = kontur.Kontur(), bot.Bot(self), proverka.Exam(self.engine)
 
     def reset(self):
-        self.docs, self.job, self.result, self.error, self.issued, self.place = [], None, None, '', 0, {}  # place: черновик этого поручения в Контуре
-        self.order = ''  # номер этого поручения в памяти программы
+        self.docs, self.orders, self.job, self.error, self.issued = [], [], None, '', 0  # orders: поручения по этим документам
+        self.where, self.single, self.grouped = {}, False, (None, None)  # как человек велел разложить документы и как они разложены
 
     def forget(self):
         """Документы хранятся только в памяти, и то недолго: после выдачи поручения они больше не нужны."""
@@ -68,18 +72,22 @@ class App:
             if self.issued and not self.job and time.time() - self.issued > FORGET_SECONDS:
                 self.reset()
 
-    def state(self):
+    def state(self, id=''):
+        """Всё, что показывает страница. id: какое поручение на ней открыто."""
         model, spare = self.engine.model(), llm.find_model()
-        d = self.download
+        d, o = self.download, next((o for o in self.orders if o['id'] == id), None) or self.order()
+        if o:
+            o['seen'] = True
         return {'version': VERSION, 'docs': [{'name': x['name'], 'folder': x['folder'], 'scan': x['scan'], 'past': bool(x['past'])} for x in self.docs],
                 'forget': self.issued and max(1, round((self.issued + FORGET_SECONDS - time.time()) / 60)),
-                'company': self.company, 'signer': self.signer, 'transport': self.transport, 'transports': epe.TRANSPORT, 'job': self.job, 'error': self.error, 'result': self.result,
+                'company': self.company, 'signer': self.signer, 'transport': self.transport, 'transports': epe.TRANSPORT, 'job': self.job, 'error': self.error,
+                'plan': self.layout(), 'orders': [self.brief(x) for x in self.orders] if len(self.orders) > 1 else [], 'open': o['id'] if o else '', 'result': o and o['result'], 'edit': o and o['edit'],
                 'model': model and model['title'], 'spare': spare and spare['title'], 'ai': self.engine.remote.state(), 'data': llm.data_dir(), 'models_dir': llm.models_dir(),
                 'free_gb': round(shutil.disk_usage(llm.data_dir()).free / 1e9),
                 'models': [{k: m[k] for k in ('id', 'title', 'about', 'size', 'url', 'file')} for m in llm.MODELS],
                 'download': {'active': d.active, 'done': d.done, 'total': d.total, 'error': d.error, 'stage': d.stage},
                 'fields': [{'key': k, 'section': s, 'name': n, 'long': k in LONG} for k, (s, n, _) in FIELDS.items()],
-                'list': self.contracts.state(), 'bot': self.bot.state(), 'kontur': self.kontur.state(), 'draft': bool(self.place.get('draft')), 'memory': self.memory.state(), 'exam': self.exam.state()}
+                'list': self.contracts.state(), 'bot': self.bot.state(), 'kontur': self.kontur.state(), 'draft': bool(o and o['place'].get('draft')), 'memory': self.memory.state(), 'exam': self.exam.state()}
 
     def add(self, name, data, folder=''):
         if len(self.docs) >= MAX_DOCS:
@@ -88,7 +96,39 @@ class App:
         with self.lock:
             while any(x['name'] == name for x in self.docs):
                 name = '(ещё один) ' + name
-            self.docs.append({'name': name, 'folder': folder, **doc})
+            self.docs.append({'no': next(self.numbers), 'name': name, 'folder': folder, **doc})
+
+    def remove(self, name):
+        with self.lock:
+            self.docs = [x for x in self.docs if x['name'] != name]
+            self.where.pop(name, None)
+
+    def group(self):
+        """Какие документы к какой перевозке относятся. Считается заново, когда изменились документы или решения человека."""
+        with self.lock:
+            key = (self.company, self.single, [x['no'] for x in self.docs], dict(self.where))
+            if self.grouped[0] != key:
+                self.grouped = key, pachka.whole(self.docs) if self.single else pachka.split(self.docs, self.company, self.where)
+            return self.grouped[1]
+
+    def layout(self):
+        """Раскладка для страницы. where: {документ: номера перевозок по порядку}, todo: сколько поручений ещё не готово."""
+        plan = self.group()
+        return {'units': [{'key': u['key'], 'title': u['title']} for u in plan['units']], 'extra': plan['extra'], 'single': self.single, 'chosen': dict(self.where),
+                'where': {x['name']: [i for i, u in enumerate(plan['units']) if any(n == x['name'] for n, _ in u['docs'])] for x in self.docs if not x['past']},
+                'todo': sum(not any(o['state'] == 'ready' and o['docs'] == u['docs'] for o in self.orders) for u in plan['units'])}
+
+    def order(self, id=''):
+        """Готовое поручение по его номеру в программе, без номера первое готовое."""
+        return next((o for o in self.orders if o['state'] == 'ready' and (not id or o['id'] == id)), None)
+
+    def brief(self, o):
+        """Строка в списке поручений: что с ним и сколько полей проверить."""
+        out = {k: o[k] for k in ('id', 'title', 'state', 'error', 'issued')}
+        if o['state'] == 'ready':
+            fields, now = o['result']['fields'], current(o)['values']
+            out |= {'number': now.get('number', ''), 'missing': sum(not now.get(k) for k in fields), 'check': sum(f['status'] == 'check' and now.get(k) == f['value'] for k, f in fields.items())}
+        return out
 
     def read(self, name, data):
         """Текст документа. Готовое поручение из Контура не читается как заявка: программа его запоминает и берёт за основу."""
@@ -110,11 +150,10 @@ class App:
                 bad.append(f'{name}: {e}')
         return {'added': added, 'bad': bad}
 
-    def infer(self, model, docs, progress, cancelled):
-        """Поручение по документам из программы или бота: ИИ, выводы, память и сохранённые договоры."""
+    def infer(self, model, docs, progress, cancelled, samples=(), batch=()):
+        """Поручение по документам одной перевозки из программы или бота: ИИ, выводы, память и сохранённые договоры. samples: поручения за образец, batch: поля других поручений пачки."""
         self.engine.by.names = []
-        r = um.fill(self.engine, model, [(x['name'], x['text']) for x in docs if not x['past']], self.company, progress, cancelled, memory=self.memory,
-                    samples=[x['past'] for x in docs if x['past']], library=self.contracts.saved)
+        r = um.fill(self.engine, model, docs, self.company, progress, cancelled, memory=self.memory, samples=samples, library=self.contracts.saved, batch=batch)
         reserve = [n for n in self.engine.by.names if n != model['title']]
         return {**r, 'ai': ' и '.join(dict.fromkeys(self.engine.by.names)), 'reserve': reserve and f'{self.engine.remote.problem} Работала запасная модель {reserve[0]} на этом компьютере.' or ''}
 
@@ -136,40 +175,86 @@ class App:
         self.remember(signer, transport)
         return self.kontur.draft(place, values, numbers, self.signer, self.transport, VERSION)
 
-    def issue(self, data):
-        """Человек проверил поручение и забирает его: с этой минуты идёт отсчёт до забывания документов, а поля запоминаются для похожих перевозок."""
+    def issue(self, o, data):
+        """Человек проверил поручение и забирает его: поля запоминаются для похожих перевозок. Когда забраны все, идёт отсчёт до забывания документов."""
+        if o:
+            o.update(issued=True, edit={**(o['edit'] or {}), **{k: data[k] for k in ('values', 'containers', 'remarks') if k in data}})
+            self.memory.add(o['id'], data['values'], {k: f['value'] for k, f in o['result']['fields'].items()})
+        if all(x['issued'] for x in self.orders if x['state'] == 'ready'):
+            self.issued = time.time()
+
+    def remarks(self, id, values, numbers):
+        """Замечания после исправления. Исправленное держит программа, поэтому между поручениями пачки можно переходить."""
+        self.issued = self.issued and time.time()  # черновик ещё правят, отсчёт начинается заново
+        o = self.order(id)
+        out = um.remarks(o and o['result']['fields'], values, numbers, o['docs'] if o else [], self.company)
+        if o:
+            o['edit'] = {'values': values, 'containers': numbers, 'remarks': out}
+        return out
+
+    def bundle(self):
+        """Все готовые поручения одним архивом. Запоминаются только те, которые человек открывал."""
+        out, names = io.BytesIO(), set()
+        with zipfile.ZipFile(out, 'w', zipfile.ZIP_DEFLATED) as z:
+            for o in [o for o in self.orders if o['state'] == 'ready']:
+                now, name = current(o), output.file_name(current(o)['values'], o['title'])
+                name = next(x for x in itertools.chain([name], (f'{name} ({i})' for i in itertools.count(2))) if x not in names)
+                names.add(name)
+                z.writestr(name + '.xlsx', output.excel(now['values'], now['containers'], now['remarks'], o['result']['fields']))
+                if o['seen']:
+                    self.issue(o, now)
+                o['issued'] = True
         self.issued = time.time()
-        if self.result and self.order:
-            self.memory.add(self.order, data['values'], {k: f['value'] for k, f in self.result['fields'].items()})
+        return out.getvalue()
 
     def remember(self, signer, transport):
         self.signer, self.transport = ' '.join(signer.split())[:200], transport if transport in epe.TRANSPORT else '4'
         self.save_settings()
 
-    def fill(self):
+    def fill(self, again=''):
+        """Готовит поручения. В пачке готовые остаются, кроме того, которое просят прочитать заново."""
         with self.lock:
-            model = self.engine.model()
+            model, units = self.engine.model(), self.group()['units'] or [{'title': '', 'docs': []}]  # без документов: только прошлое поручение за образец
             if self.job or not self.docs or not model:
                 return
-            self.job, self.result, self.error, self.cancel = {'stage': 'Запускаю ИИ', 'part': 0, 'started': time.time()}, None, '', False
-            self.issued, self.place, self.order = 0, {}, secrets.token_hex(8)
-            docs = list(self.docs)
-        threading.Thread(target=self._fill, args=(model, docs), daemon=True).start()
+            orders = []
+            for u in units:
+                old = len(units) > 1 and next((o for o in self.orders if o['docs'] == u['docs']), None) or {}
+                fresh = {'id': old.get('id') or secrets.token_hex(8), 'title': u['title'], 'docs': u['docs'], 'state': 'wait', 'result': None, 'error': '', 'edit': None,
+                         'place': old.get('place') or {}, 'issued': False, 'seen': False}  # place: черновик этого поручения в Контуре
+                orders.append(old if old.get('state') == 'ready' and old['id'] != again else fresh)
+            self.orders, self.error, self.cancel, self.issued = orders, '', False, 0
+            self.job = {'stage': 'Запускаю ИИ', 'part': 0, 'started': time.time(), 'no': 1, 'of': 1}
+            samples = [x['past'] for x in self.docs if x['past']] if len(units) == 1 else []  # в пачке каждое поручение само ищет похожее в памяти
+        threading.Thread(target=self._fill, args=(model, orders, samples), daemon=True).start()
 
-    def _fill(self, model, docs):
+    def _fill(self, model, orders, samples):
         def progress(stage, part):
             if self.job:
                 self.job.update(stage=stage, part=round(part, 3))
-        try:
-            result = {**self.infer(model, docs, progress, lambda: self.cancel), 'seconds': round(time.time() - self.job['started'])}
-            with self.lock:
-                self.result = result
-        except llm.AIError as e:
-            self.error = str(e)
-        except Exception as e:
-            self.error = f'Внутренняя ошибка: {type(e).__name__}. Попробуйте ещё раз.'
-        finally:
-            self.job = None
+        todo, failed = [o for o in orders if o['state'] == 'wait'], 0
+        for i, o in enumerate(todo, 1):
+            start, o['state'] = time.time(), 'now'
+            self.job.update(stage='Запускаю ИИ', part=0, no=i, of=len(todo))
+            try:
+                batch = [current(x)['values'] for x in orders if x['state'] == 'ready']
+                result = {**self.infer(model, o['docs'], progress, lambda: self.cancel, samples, batch), 'seconds': round(time.time() - start)}
+                with self.lock:
+                    o['result'], o['state'], failed = result, 'ready', 0
+            except Exception as e:
+                text = str(e) if isinstance(e, llm.AIError) else f'Внутренняя ошибка: {type(e).__name__}. Попробуйте ещё раз.'
+                failed += 1
+                o['state'], o['error'] = ('wait', '') if self.cancel else ('error', text)
+                if len(orders) == 1 or self.cancel or failed > 1:  # два раза подряд: дело не в документах
+                    self.error = text
+                    break
+        self.job = None
+
+
+def current(o):
+    """Поля, контейнеры и замечания готового поручения вместе с исправлениями человека."""
+    r = o['result']
+    return {'values': {k: f['value'] for k, f in r['fields'].items()}, 'containers': r['containers'], 'remarks': r['remarks'], **(o['edit'] or {})}
 
 
 class Handler(http.server.BaseHTTPRequestHandler):
@@ -210,7 +295,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return self.reply(f.read(), 'text/html; charset=utf-8', headers=[(
                     'Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; img-src data:; form-action 'none'")])
         if url.path == '/api/state':
-            return self.reply(self.app.state())
+            return self.reply(self.app.state(urllib.parse.parse_qs(url.query).get('o', [''])[0]))
         if url.path == '/api/list/file':
             try:
                 return self.reply(spisok.load(self.app.contracts.path), 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
@@ -245,35 +330,42 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return self.reply({'bad': bad})  # что не прочиталось из архива
             data = json.loads(body or b'{}')
             if path == '/api/remove':
-                app.docs = [x for x in app.docs if x['name'] != data['name']]
+                app.remove(data['name'])
+            elif path == '/api/where':
+                app.where = {**{k: v for k, v in app.where.items() if k != data['name']}, **({data['name']: data['to']} if data['to'] else {})}
+            elif path == '/api/single':
+                app.single, app.where = bool(data['on']), {}
             elif path == '/api/company':
                 app.set_company(data['company'])
             elif path == '/api/fill':
-                app.fill()
+                app.fill(data.get('order', ''))
             elif path == '/api/cancel':
                 app.cancel = True
             elif path == '/api/reset':
                 if not app.job:
                     app.reset()
             elif path == '/api/remarks':
-                app.issued = app.issued and time.time()  # черновик ещё правят, отсчёт начинается заново
-                return self.reply(um.remarks(app.result and app.result['fields'], data['values'], data['containers'], [(x['name'], x['text']) for x in app.docs]))
+                return self.reply(app.remarks(data.get('order', ''), data['values'], data['containers']))
             elif path == '/api/issue':
-                app.issue(data)
+                app.issue(app.order(data.get('order', '')), data)
             elif path == '/api/memory/clear':
                 app.memory.clear()
             elif path == '/api/excel':
-                app.issue(data)
-                return self.reply(output.excel(data['values'], data['containers'], data['remarks'], app.result and app.result['fields']),
+                o = app.order(data.get('order', ''))
+                app.issue(o, data)
+                return self.reply(output.excel(data['values'], data['containers'], data['remarks'], o and o['result']['fields']),
                                   'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+            elif path == '/api/bundle':
+                return self.reply(app.bundle(), 'application/zip')
             elif path == '/api/xml':
                 r = app.xml(data['values'], data['containers'], data['signer'], data['transport'])
                 if r['xml']:
-                    app.issue(data)
+                    app.issue(app.order(data.get('order', '')), data)
                 return self.reply({**r, 'xml': r['xml'] and r['xml'].decode()})
             elif path == '/api/draft':
-                r = app.draft(app.place, data['values'], data['containers'], data['signer'], data['transport'])
-                app.issue(data)
+                o = app.order(data.get('order', ''))
+                r = app.draft(o['place'] if o else {}, data['values'], data['containers'], data['signer'], data['transport'])
+                app.issue(o, data)
                 return self.reply(r)
             elif path == '/api/kontur/on':
                 app.kontur.connect(data.get('client', ''), data.get('secret', ''))

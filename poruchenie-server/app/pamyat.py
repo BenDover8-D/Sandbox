@@ -152,8 +152,8 @@ def take(found, base):
         put(found, 'empty', p['empty'], note, PAST)
 
 
-def rest(found, base, past, today=None):
-    """Последнее: ставка, количество на контейнер и срок в пути как в прошлый раз, следующий номер и сегодняшняя дата."""
+def rest(found, base, past, today=None, batch=()):
+    """Последнее: ставка, количество на контейнер и срок в пути как в прошлый раз, следующий номер и сегодняшняя дата. batch: поручения этой же пачки, их номера уже заняты."""
     value = lambda k: found[k]['value']
     number = lambda k: to_number(value(k)) if value(k) else None
     if base:
@@ -178,9 +178,15 @@ def rest(found, base, past, today=None):
             put(found, 'delivery_from', f'{start + (a - first):%d.%m.%Y}', f'в прошлый раз груз шёл {(a - first).days} дней, {old}', PAST)
             put(found, 'delivery_to', f'{(end or start) + ((b or a) - (last or first)):%d.%m.%Y}', f'срок в пути как в прошлый раз, {old}', PAST)
     if not value('number') and value('forwarder_name'):
-        mine = [p for p in past if core(p.get('forwarder_name', '')) == core(value('forwarder_name')) and re.search(r'\d+$', p.get('number', ''))]
-        if mine:
+        theirs = lambda orders: [p for p in orders if core(p.get('forwarder_name', '')) == core(value('forwarder_name')) and re.search(r'\d+$', p.get('number', ''))]
+        after = lambda n: re.sub(r'\d+$', lambda m: str(int(m[0]) + 1).zfill(len(m[0])), n)
+        taken = {p['number'] for p in theirs(batch)}
+        if mine := theirs(past) or theirs(batch):
             p = max(mine, key=lambda p: (when(p), int(re.search(r'\d+$', p['number'])[0])))
-            put(found, 'number', re.sub(r'\d+$', lambda m: str(int(m[0]) + 1).zfill(len(m[0])), p['number']), f'следующий после последнего этому экспедитору, {title(p)}', PAST)
+            free = after(p['number'])
+            busy = free in taken
+            while free in taken:
+                free = after(free)
+            put(found, 'number', free, f'следующий после последнего этому экспедитору, {title(p)}' + (', и после номеров этой пачки' if busy else ''), PAST)
     if not value('date'):
         put(found, 'date', f'{today or date.today():%d.%m.%Y}', 'сегодняшняя дата', THOUGHT)

@@ -24,6 +24,7 @@ import dogovor
 import kontur
 import llm
 import output
+import pachka
 import reader
 import spisok
 from check import squash
@@ -36,7 +37,7 @@ FORGET_SECONDS = 60 * 60
 FILL, LIST, GET, RESET = 'Заполнить поручение', 'Добавить в список договоров', 'Получить список договоров', 'Начать заново'
 KEYS = {'keyboard': [[{'text': FILL}], [{'text': LIST}], [{'text': GET}], [{'text': RESET}]], 'resize_keyboard': True, 'is_persistent': True}
 HELLO = (f'Пришлите документы: PDF, Word, Excel, скан, фото или архив ZIP с ними. Потом нажмите кнопку внизу.\n\n«{FILL}»: по заявке, договору и выгрузке из 1С '
-         f'пришлю поручение экспедитору в Excel, а потом сделаю из него черновик для Контура.\n\n«{LIST}»: прочитаю договор или лист согласования из 1С и предложу строку.\n\n«{GET}»: пришлю текущий файл.\n\n'
+         f'пришлю поручение экспедитору в Excel, а потом сделаю из него черновик для Контура. Документы на несколько перевозок можно прислать сразу, я разложу их сам.\n\n«{LIST}»: прочитаю договор или лист согласования из 1С и предложу строку.\n\n«{GET}»: пришлю текущий файл.\n\n'
          'Документы читает ИИ внутри компании. После ответа я их забываю, в этом чате всё остаётся. Поля проверенных поручений программа помнит, чтобы заполнять похожие перевозки. Договоры и листы согласования сохраняются вместе со списком.')
 # как сотрудник может назвать столбец, когда исправляет строку
 COLUMN = (('in_do', '^наличие|1сдо'), ('added', '^добавлениев|^добавленв'), ('founding', 'учредительн'), ('sheet', '^лист|листасогл'), ('sent', '^направл'), ('notes', '^примечани'),
@@ -46,6 +47,8 @@ COLUMN = (('in_do', '^наличие|1сдо'), ('added', '^добавление
 FIELD = {squash(x): k for k, name in NAMES.items() for x in (name, name.split(',')[0])} | {'подписывает': 'signer', 'ктоподписывает': 'signer'}
 DRAFT, XML, EXCEL, RIGHT = 'Черновик в Контуре', 'XML для Контура', 'Excel с исправлениями', 'Всё верно, запомнить'
 CODE = {DRAFT: 'k', XML: 'x', EXCEL: 'e', RIGHT: 'm'}
+ONE, AGAIN = 'Это одна перевозка', 'Попробовать ещё раз'
+CHOICE = {'Отдельное поручение': pachka.NEW, 'Ко всем': pachka.ALL, 'Не нужен': pachka.NOBODY}  # куда ещё можно отнести документ, кроме перевозки по номеру
 FIX = 'Исправить поле: пришлите его название, двоеточие и значение, например «Вес нетто, кг: 78000». Можно несколько, каждое с новой строки.'
 
 
@@ -143,7 +146,12 @@ class Chat:
 
     def clear(self):
         self.docs, self.rows, self.shown = [], Rows(self.app, self.app.contracts), {}  # shown: {номер строки: что показано в чате}
-        self.group, self.note, self.order = None, None, None  # order: последнее поручение, из него делается файл для Контура
+        self.group, self.note = None, None
+        self.orders, self.alone, self.pack = {}, None, None  # orders: готовые поручения, alone: последнее, если оно было одно, pack: документы сразу на несколько перевозок
+
+    @property
+    def working(self):
+        return self.busy or bool(self.pack and self.pack['run'])
 
     def put(self, update):
         """Сообщения одного человека обрабатываются по порядку, разных людей одновременно."""
@@ -191,8 +199,8 @@ class Chat:
             text = text[cut:]
         return self.call('sendMessage', text=text, **{'reply_markup': KEYS, **more})['message_id']
 
-    def send(self, name, data, caption):
-        self.call('sendDocument', files={'document': (name, data)}, wait=180, caption=caption[:1000], reply_markup=KEYS)
+    def send(self, name, data, caption, **more):
+        return self.call('sendDocument', files={'document': (name, data)}, wait=180, caption=caption[:1000], **{'reply_markup': KEYS, **more})['message_id']
 
     def message(self, m):
         text = (m.get('text') or '').strip()
@@ -208,8 +216,12 @@ class Chat:
         elif text == LIST:
             self.to_list()
         elif text:
-            if (self.docs or not self.fix(text)) and not self.correct(text, m.get('reply_to_message', {}).get('message_id')):
-                if self.order and not self.docs and re.fullmatch(r'[^:\n]{1,60}:[^\n]*', text):
+            reply = m.get('reply_to_message', {}).get('message_id')
+            about = next((o for o in list(self.orders.values()) if reply in o['messages']), None)  # ответили на это поручение
+            if (p := self.waits()) and text.isdecimal() and 0 < int(text) <= len(p['plan']['units']):  # номер перевозки написали, а не нажали
+                return self.choose(p, text, len(p['where']))
+            if (self.docs and not about or not self.fix(text, about)) and not self.correct(text, reply):
+                if self.orders and not self.docs and re.fullmatch(r'[^:\n]{1,60}:[^\n]*', text):
                     raise BotError('Не понял, что исправить. ' + FIX)
                 if self.shown and not self.docs:
                     raise BotError('Не понял. Строка выше ждёт ответа: нажмите кнопку под ней или пришлите исправление, например «Номер: 15-А».')
@@ -220,7 +232,17 @@ class Chat:
                 self.remark(m['caption'])
             self.take(m)
 
+    def waits(self):
+        """Документы, о которых бот спросил, к какой они перевозке, и ещё не получил ответа."""
+        return self.pack if self.pack and self.pack['docs'] and not self.pack['run'] and not self.pack['done'] and not self.pack['left'] else None
+
+    def back(self):
+        """Вместо ответа прислали ещё документы: всё вместе раскладывается заново."""
+        if p := self.waits():
+            self.pack, self.docs = None, p['docs'] + self.docs
+
     def remark(self, text):
+        self.back()
         self.docs.append({'name': f'Уточнение сотрудника {len(self.docs) + 1}', 'data': None, 'text': text, 'scan': False, 'folder': '', 'past': None})
 
     def take(self, m):
@@ -231,6 +253,7 @@ class Chat:
         if f.get('file_size', 0) > MAX_FILE:
             raise BotError(f'{name}: файл больше 20 МБ, Telegram не даёт мне его скачать. '
                            + ('Разделите архив на части или' if name.lower().endswith('.zip') else 'Уменьшите его или') + ' загрузите прямо в программу на компьютере компании.')
+        self.back()
         try:
             files, bad = reader.unpack(name, self.tg.download(f['file_id']))
         except reader.ReadError as e:
@@ -262,85 +285,206 @@ class Chat:
             self.group, self.note = group, self.say(text)
 
     def wait_text(self, text):
-        return lambda ahead: self.say(f'Перед вами в очереди: {ahead}. Напишу, когда будет готово.' if ahead else text)
+        return lambda ahead: (ahead or text) and self.say(f'Перед вами в очереди: {ahead}. Напишу, когда будет готово.' if ahead else text)
 
     def fill(self):
+        if not self.docs and (p := self.waits()):  # кнопку нажали вместо ответа
+            p['message'] = None
+            return self.offer(p)
         if not self.docs:
             raise BotError('Сначала пришлите заявку, договор и выгрузку из 1С. Документы старше часа я забываю.')
-        if not (model := self.app.engine.model()):
+        if not self.app.engine.model():
             raise BotError('На компьютере компании ещё не подключён ИИ.')
+        plan = self.lay(self.docs, {})
+        if len(plan['units']) < 2:
+            return self.one()
+        if self.pack and self.pack['run']:
+            raise BotError(f'Я ещё готовлю прошлые поручения. Эти документы я сохранил, нажмите «{FILL}», когда закончу.')
+        self.pack, self.docs = {'id': uuid.uuid4().hex[:8], 'docs': self.docs, 'where': {}, 'plan': plan, 'message': None, 'run': False, 'left': [], 'done': []}, []
+        self.offer(self.pack)
+
+    def lay(self, docs, where):
+        """Какие документы к какой перевозке. Уточнение сотрудника, которое не подошло ни к одной, относится ко всем."""
+        plan = pachka.split(docs, self.app.company, where)
+        own = {x['name']: pachka.ALL for x in docs if x['data'] is None and x['name'] in plan['loose']}
+        return pachka.split(docs, self.app.company, {**own, **where}) if own else plan
+
+    def offer(self, p):
+        """Показывает, как документы разложились, и спрашивает о тех, для которых связи не видно. Когда вопросов нет, начинает заполнять."""
+        units, loose, extra = p['plan']['units'], p['plan']['loose'], p['plan']['extra']
+        short = lambda names: ', '.join(n if len(n) < 45 else n[:42] + '…' for n in names)
+        key = lambda text, what: {'text': text, 'callback_data': f'b:{p["id"]}:{what}:{len(p["where"])}'}
+        text = [f'Здесь документы на несколько перевозок, поручений будет {len(units)}:', '', *(f'{i}. {u["title"]}: {short(n for n, _ in u["docs"])}' for i, u in enumerate(units, 1))]
+        if extra:
+            text += ['', f'В выгрузке из 1С есть ещё заявки {", ".join(extra)}, других документов по ним нет.']
+        keys = []
+        if loose:
+            text += ['', f'Не вижу, к какой перевозке относится «{loose[0]}». Нажмите её номер.']
+            numbers = [key(str(i), i) for i in range(1, len(units) + 1)]
+            keys = [numbers[i:i + 8] for i in range(0, len(numbers), 8)] + [[key(x, c)] for c, x in zip('nas', CHOICE)]
+        else:
+            text += ['', 'Начинаю, пришлю каждое отдельно. Обычно это минута или две на поручение. Разложил неверно? Нажмите кнопку или «' + RESET + '».']
+        text, more = '\n'.join(text), {'reply_markup': {'inline_keyboard': [*keys, [key(ONE, 'o')]]}}
+        if len(text) > 4000:
+            text = text[:2000] + '\n…\n' + text[-1900:]
+        if p['message']:
+            self.call('editMessageText', message_id=p['message'], text=text, **more)
+        else:
+            p['message'] = self.say(text, **more)
+        if not loose:
+            self.start(p, units)
+
+    def choose(self, p, what, step):
+        """Человек нажал кнопку под раскладкой."""
+        if what == 'o':
+            self.pack, self.docs = None, p['docs'] + self.docs
+            return self.one()
+        if what == 'r':
+            return p['run'] or self.start(p, p['left'])
+        if p['run'] or p['done'] or int(step) != len(p['where']):  # нажали второй раз
+            return
+        units = p['plan']['units']
+        p['where'][p['plan']['loose'][0]] = dict(zip('nas', CHOICE.values())).get(what) or units[int(what) - 1]['key']
+        p['plan'] = self.lay(p['docs'], p['where'])
+        self.offer(p)
+
+    def start(self, p, units):
+        p['run'], self.alone = True, None
+        threading.Thread(target=self._run, args=(p, units), daemon=True).start()
+
+    def _run(self, p, units):
+        """Заполняет поручения пачки по одному. В своём потоке, поэтому сотрудник может сразу исправлять готовые."""
+        alive, start, total = lambda: self.pack is p and self.bot.chats.get(self.id) is self, time.time(), len(p['plan']['units'])
+        bad, failed, tell, p['left'] = [], 0, self.wait_text(None), list(units)
+        try:
+            for u in units:
+                if not alive() or failed > 1:  # два раза подряд: дело не в документах
+                    break
+                no = next(i for i, x in enumerate(p['plan']['units'], 1) if x is u)
+                try:
+                    o, r = self.make(u['docs'], batch=[x['values'] for x in p['done']], title=u['title'], tell=tell, cancelled=lambda: not alive())
+                    if not alive():  # пока ИИ дочитывал, человек начал заново
+                        self.orders.pop(o['id'], None)
+                        break
+                    p['done'].append(o)
+                    p['left'].remove(u)
+                    failed = 0
+                    o['messages'].append(self.send_excel(o, r['remarks'], self.brief(r, f'{no} из {total}. {u["title"]}'), reply_markup=self.next(o, DRAFT if self.app.kontur.on else XML, RIGHT)))
+                    if self.app.kontur.on:
+                        self.issue(o, 'k')
+                except (llm.AIError, kontur.KonturError, BotError) as e:
+                    bad.append(f'{no}. {u["title"]}: {e}')
+                    failed += 1
+                tell, self.used = lambda ahead: None, time.time()
+            if alive():
+                again = {'reply_markup': {'inline_keyboard': [[{'text': AGAIN, 'callback_data': f'b:{p["id"]}:r:0'}]]}} if p['left'] else {}
+                self.say('\n\n'.join(x for x in (
+                    f'Готово, поручений: {len(p["done"])} из {total}, за {max(1, round((time.time() - start) / 60))} мин. Посмотрите каждое.' if p['done'] else '',
+                    'Не получилось:\n' + '\n'.join(bad) if bad else '', f'Ещё не начинал: {len(p["left"]) - len(bad)}.' if len(p['left']) > len(bad) else '', 'Чтобы исправить поле, ответьте на файл нужного поручения, например «Вес нетто, кг: 78000».' if p['done'] else '',
+                    '' if p['left'] else 'Документы я забыл, поля поручений помню ещё час.') if x), **again)
+        except TelegramError as e:
+            self.sorry(f'Telegram не дал мне это сделать, ошибка {e.code}. Попробуйте ещё раз.')
+        except Exception as e:
+            self.sorry(f'Не получилось, внутренняя ошибка {type(e).__name__}. Попробуйте ещё раз.')
+        finally:
+            p['run'], self.used = False, time.time()
+            if not p['left']:
+                p['docs'] = []
+
+    def make(self, docs, samples=(), batch=(), title='', tell=lambda ahead: None, cancelled=lambda: False):
+        """Поручение по документам одной перевозки: ждёт своей очереди к ИИ и запоминает его, чтобы можно было исправить."""
+        with self.bot.line.place(tell):
+            if not (model := self.app.engine.model()):
+                raise BotError('На компьютере компании ещё не подключён ИИ.')
+            r = self.app.infer(model, docs, lambda *a: None, cancelled, samples, batch)
+        o = {'id': uuid.uuid4().hex[:8], 'title': title, 'values': {k: f['value'] for k, f in r['fields'].items()}, 'found': r['fields'], 'containers': r['containers'],
+             'signer': '', 'asked': '', 'messages': []}  # asked: что из него уже просили сделать
+        self.orders[o['id']] = o
+        return o, r
+
+    def one(self):
+        """Все документы об одной перевозке."""
         docs, start = list(self.docs), time.time()
-        with self.bot.line.place(self.wait_text('Заполняю поручение, обычно это минута или две.')):
-            r = self.app.infer(model, docs, lambda *a: None, lambda: False)
-        seconds, values = time.time() - start, {k: f['value'] for k, f in r['fields'].items()}
-        self.order = {'id': uuid.uuid4().hex[:8], 'values': values, 'found': r['fields'], 'containers': r['containers'], 'signer': '', 'asked': ''}  # asked: что из него уже просили сделать
-        full = sum(bool(v) for v in values.values())
-        self.send_excel(r['remarks'], f'Черновик поручения. Заполнено {full} полей из {len(values)} за {max(1, round(seconds / 60))} мин. ' + r['reserve'])
+        o, r = self.make([(x['name'], x['text']) for x in docs if not x['past']], [x['past'] for x in docs if x['past']], tell=self.wait_text('Заполняю поручение, обычно это минута или две.'))
+        self.docs, self.alone = [], o
+        full = sum(bool(v) for v in o['values'].values())
+        o['messages'].append(self.send_excel(o, r['remarks'], f'Черновик поручения. Заполнено {full} полей из {len(o["values"])} за {max(1, round((time.time() - start) / 60))} мин. ' + r['reserve']))
         name = NAMES.get
         points = lambda status: '\n'.join(f'• {name(k)}: {f["value"][:150]}\n   {f["note"]}' for k, f in r['fields'].items() if f['status'] == status)
         missing = [name(k).lower() for k, f in r['fields'].items() if f['status'] == 'missing']
-        self.docs = []
         past = f'Взял из прошлого раза, похожее {r["base"]}:' if r['base'] else 'Взял из прошлых поручений:'
-        self.say('\n\n'.join(x for x in (*(f'{title}\n{text}' for title, text in (('Проверьте:', points('check')), ('Додумал сам:', points('thought')), (past, points('past'))) if text),
-                                          'Не нашёл, впишите сами: ' + ', '.join(missing) + '.' if missing else '',
-                                          'Замечания:\n' + '\n'.join('• ' + x for x in r['remarks']) if r['remarks'] else '',
-                                          FIX + ' Документы я забыл, поля поручения помню ещё час.') if x), reply_markup=self.next(DRAFT if self.app.kontur.on else XML, RIGHT))
+        o['messages'].append(self.say('\n\n'.join(x for x in (
+            *(f'{title}\n{text}' for title, text in (('Проверьте:', points('check')), ('Додумал сам:', points('thought')), (past, points('past'))) if text),
+            'Не нашёл, впишите сами: ' + ', '.join(missing) + '.' if missing else '',
+            'Замечания:\n' + '\n'.join('• ' + x for x in r['remarks']) if r['remarks'] else '',
+            FIX + ' Документы я забыл, поля поручения помню ещё час.') if x), reply_markup=self.next(o, DRAFT if self.app.kontur.on else XML, RIGHT)))
         if self.app.kontur.on:
-            self.issue('k')
+            self.issue(o, 'k')
 
-    def next(self, *titles):
-        """Кнопки под сообщением: что сделать с последним поручением."""
-        return {'inline_keyboard': [[{'text': t, 'callback_data': f'{CODE[t]}:{self.order["id"]}'}] for t in titles]}
+    def brief(self, r, head):
+        """Подпись под поручением из пачки: что проверить и чего нет. Откуда взято каждое поле, написано в самом файле."""
+        of = lambda status: [(NAMES[k], f['value'], f['note']) for k, f in r['fields'].items() if f['status'] == status]
+        missing, check, guess = of('missing'), of('check'), len(of('thought')) + len(of('past'))
+        return '\n'.join(x for x in (
+            head, f'Заполнено {len(r["fields"]) - len(missing)} полей из {len(r["fields"])}' + (f', из них {guess} додумал или взял из прошлых поручений, в файле написано почему.' if guess else '.'), r['reserve'],
+            'Не нашёл: ' + ', '.join(n.lower() for n, *_ in missing) + '.' if missing else '',
+            'Проверьте:\n' + '\n'.join(f'• {n}: {v[:80]}' + (f' ({note[:90]})' if note else '') for n, v, note in check) if check else '',
+            'Замечания:\n' + '\n'.join('• ' + x for x in r['remarks']) if r['remarks'] else '') if x)
 
-    def send_excel(self, remarks, caption):
-        number = re.sub(r'[^\w-]+', '_', self.order['values']['number'])
-        self.send(f'Поручение {number}'.strip() + '.xlsx', output.excel(self.order['values'], self.order['containers'], remarks, self.order['found']), caption)
+    def next(self, o, *titles):
+        """Кнопки под сообщением: что сделать с этим поручением."""
+        return {'inline_keyboard': [[{'text': t, 'callback_data': f'{CODE[t]}:{o["id"]}'}] for t in titles]}
 
-    def keep(self):
+    def send_excel(self, o, remarks, caption, **more):
+        return self.send(output.file_name(o['values'], o['title']) + '.xlsx', output.excel(o['values'], o['containers'], remarks, o['found']), caption, **more)
+
+    def keep(self, o):
         """Человек посмотрел поручение: нажал под ним кнопку или исправил его. Поля запоминаются для похожих перевозок."""
-        self.app.memory.add(self.order['id'], self.order['values'], {k: f['value'] for k, f in self.order['found'].items()})
+        self.app.memory.add(o['id'], o['values'], {k: f['value'] for k, f in o['found'].items()})
 
-    def issue(self, what):
+    def issue(self, o, what):
         """Черновик в Контуре или файл для него."""
-        o = self.order
         o['asked'] = what
         r = (self.app.xml if what == 'x' else lambda *a: self.app.draft(o, *a))(o['values'], o['containers'], o['signer'] or self.app.signer, self.app.transport)
         points = lambda x: '\n'.join('• ' + y for y in x)
         example = [x for x, sign in (('Номер поручения: 35', NAMES['number']), ('Подписывает: Иванов Иван Иванович', 'Кто подписывает')) if any(y.startswith(sign) for y in r['stop'])]
         lack = r['stop'] and 'Не хватает:\n' + points(r['stop']) + '\n\n' + ('Пришлите одним сообщением, например:\n' + '\n'.join(example) if example else FIX)
         other = 'Подписывает другой человек? Пришлите «Подписывает: Фамилия Имя Отчество».'
+        say, about = lambda text: o['messages'].append(self.say(text)), o['title'] and f'{o["title"]}. '  # на любое из этих сообщений можно ответить исправлением
         if what == 'x' and lack:
-            self.say(lack)
+            say(about + lack)
         elif what == 'x':
-            self.send(r['name'] + '.xml', r['xml'], f'Поручение для Контура, подписывает {self.app.signer}.')
-            self.say('Проверьте в файле:\n' + points(r['notes']) + f'\n\n{other}\n\nВ Контур.Логистике откройте «Новый документ», «Поручение экспедитору», '
+            o['messages'].append(self.send(r['name'] + '.xml', r['xml'], f'{about}Поручение для Контура, подписывает {self.app.signer}.'))
+            say('Проверьте в файле:\n' + points(r['notes']) + f'\n\n{other}\n\nВ Контур.Логистике откройте «Новый документ», «Поручение экспедитору», '
                      '«За свою организацию» и нажмите «Загрузить XML». Проверьте все поля и только потом подписывайте.')
         else:
-            number = o['values']['number'] and ' № ' + o['values']['number']
-            self.say('\n\n'.join(x for x in (
+            number = o['values']['number'] and ' № ' + o['values']['number'] or o['title'] and f' ({o["title"]})'
+            say('\n\n'.join(x for x in (
                 f'Черновик поручения{number} в Контуре обновлён.' if r['again'] else f'Черновик поручения{number} создан в Контуре, организация {r["org"]}.',
                 lack and lack + '\n\nЯ обновлю черновик. Можно дописать и прямо в Контуре.', '' if r['again'] else 'Проверьте:\n' + points(r['notes']),
                 f'Проверить и подписать: {kontur.WEB}, раздел «Черновики».', '' if lack or r['again'] else other) if x))
 
-    def fix(self, text):
-        """«Вес нетто, кг: 78000» исправляет последнее поручение. Возвращает False, если текст не об этом."""
+    def fix(self, text, about=None):
+        """«Вес нетто, кг: 78000» исправляет поручение: то, на которое ответили, или последнее, если оно было одно. Возвращает False, если текст не об этом."""
         found = {}
         for line in filter(str.strip, text.split('\n')):
             head, colon, value = line.partition(':')
             key, value = colon and FIELD.get(squash(head)), value.strip()
-            if not key or not self.order:
+            if not key or not self.orders:
                 return False
             found[key] = value if key == 'signer' or not value else check.normal(key, value)
             if found[key] is None:
                 raise BotError(f'{NAMES[key]}: «{value[:80]}» не подходит, нужн{"а дата ДД.ММ.ГГГГ" if key in check.DATES else "о число"}.')
-        o = self.order
+        o = about or self.alone
+        if not o:
+            raise BotError('Поручений несколько. Ответьте этим текстом на файл того поручения, которое нужно исправить.')
         o['signer'] = found.pop('signer', o['signer'])
         o['values'].update(found)
-        self.keep()
+        self.keep(o)
         if o['asked']:
-            self.issue(o['asked'])
+            self.issue(o, o['asked'])
         else:
-            self.say('Исправил. ' + FIX, reply_markup=self.next(DRAFT if self.app.kontur.on else XML, EXCEL, RIGHT))
+            o['messages'].append(self.say(f'Исправил{", " + o["title"] if o["title"] else ""}. ' + FIX, reply_markup=self.next(o, DRAFT if self.app.kontur.on else XML, EXCEL, RIGHT)))
         return True
 
     def send_list(self):
@@ -444,16 +588,20 @@ class Chat:
     def press(self, q):
         what, id, *more = q['data'].split(':')
         if what in CODE.values():
-            known = self.order and self.order['id'] == id
-            self.tg.call('answerCallbackQuery', callback_query_id=q['id'], **({} if known else {'text': 'Это поручение я уже забыл. Пришлите документы ещё раз.', 'show_alert': True}))
-            if known:
-                self.keep()
+            o = self.orders.get(id)
+            self.tg.call('answerCallbackQuery', callback_query_id=q['id'], **({} if o else {'text': 'Это поручение я уже забыл. Пришлите документы ещё раз.', 'show_alert': True}))
+            if o:
+                self.keep(o)
                 if what == 'm':
-                    return self.say('Запомнил. В похожей перевозке подставлю стороны, договор, маршрут и коды сам.')
+                    return self.say(f'Запомнил{", " + o["title"] if o["title"] else ""}. В похожей перевозке подставлю стороны, договор, маршрут и коды сам.')
                 if what != 'e':
-                    return self.issue(what)
-                self.send_excel(check.remarks(self.order['values'], self.order['containers']), 'Черновик поручения с вашими исправлениями.')
+                    return self.issue(o, what)
+                o['messages'].append(self.send_excel(o, check.remarks(o['values'], o['containers']), 'Черновик поручения с вашими исправлениями.'))
             return
+        if what == 'b':
+            p = self.pack if self.pack and self.pack['id'] == id and self.pack['docs'] else None
+            self.tg.call('answerCallbackQuery', callback_query_id=q['id'], **({} if p else {'text': 'Эти документы я уже забыл. Пришлите их ещё раз.', 'show_alert': True}))
+            return p and self.choose(p, *more)
         x = next((x for x in self.rows.items if x['id'] == int(id)), None)
         shown = self.shown.get(int(id))
         if not x or not shown or shown['message'] != q['message']['message_id']:
@@ -498,7 +646,7 @@ class Bot:
             json.dump({'token': self.token, 'name': self.name, 'on': self.on, 'people': self.people}, f, ensure_ascii=False)
 
     def state(self):
-        return {'on': self.on, 'token': bool(self.token), 'name': self.name, 'problem': self.problem, 'busy': sum(c.busy for c in list(self.chats.values())),
+        return {'on': self.on, 'token': bool(self.token), 'name': self.name, 'problem': self.problem, 'busy': sum(c.working for c in list(self.chats.values())),
                 'people': [{'id': k, 'name': v} for k, v in self.people.items()], 'asks': [{'id': k, 'name': v} for k, v in list(self.asks.items())]}
 
     def turn_on(self, token):
@@ -614,9 +762,9 @@ class Bot:
 
     def _forget(self):
         for id, c in list(self.chats.items()):
-            if not c.busy and time.time() - c.used > FORGET_SECONDS:
+            if not c.working and time.time() - c.used > FORGET_SECONDS:
                 self.chats.pop(id, None)
-                if c.docs or c.rows.items:
+                if c.docs or c.rows.items or c.pack and c.pack['docs']:
                     with contextlib.suppress(TelegramError):
                         c.say('Прошёл час, поэтому присланные документы я забыл. Если они ещё нужны, перешлите их сюда снова.')
 

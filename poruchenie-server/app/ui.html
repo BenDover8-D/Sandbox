@@ -12,7 +12,8 @@ button.main{background:var(--blue);border-color:var(--blue);color:#fff;font-weig
 button.link{border:0;background:none;color:var(--blue);padding:2px 6px}
 :focus-visible{outline:3px solid #8fc1f3;outline-offset:1px}
 .drop{border:2px dashed #aebccb;border-radius:8px;padding:22px;text-align:center}.drop.over{border-color:var(--blue);background:#eef5fc}
-#docs,#bList,#zList{list-style:none;padding:0;margin:12px 0 0}#docs li,#bList li,#zList li{display:flex;justify-content:space-between;align-items:center;border-top:1px solid var(--line);padding:6px 0}
+#docs,#bList,#zList,#oList{list-style:none;padding:0;margin:12px 0 0}#docs li,#bList li,#zList li,#oList li{display:flex;justify-content:space-between;align-items:center;gap:12px;border-top:1px solid var(--line);padding:6px 0;overflow-wrap:anywhere}
+#docs li.head{border:0;padding:14px 0 6px;font-weight:600}#docs li.ask{color:var(--warn)}#docs select{width:auto;max-width:46%;flex:none}#oList .link{text-align:left}#oList li.on{background:#eef5fc}#oList li.on .link{font-weight:600}#oList li>:last-child{text-align:right}
 input[type=text],input[type=password],textarea{font:inherit;width:100%;padding:7px 9px;border:1px solid var(--line);border-radius:6px;background:#fff;color:inherit}
 textarea{resize:vertical;min-height:38px}
 .row{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-top:14px}
@@ -52,19 +53,22 @@ summary{cursor:pointer}
 <div id="p1" role="tabpanel" aria-labelledby="t1"><section class="card noprint" id="docsCard"><h2>1. Документы</h2>
 <div id="drop" class="drop"><p style="margin:0 0 10px">Перетащите сюда заявку, договор с экспедитором и выгрузку из 1С</p>
 <button id="pick">Выбрать файлы</button><input type="file" id="file" multiple hidden accept=".zip,.pdf,.docx,.xlsx,.xlsm,.xls,.txt,.csv,.xml,.jpg,.jpeg,.png,.tif,.tiff,.bmp">
-<div class="small soft" style="margin-top:8px">PDF, Word, Excel, фото, скан или архив ZIP с ними. Можно добавить прошлое поручение из Контура, программа возьмёт его за основу</div></div>
-<ul id="docs"></ul><div id="fileErr" class="err" hidden></div>
+<div class="small soft" style="margin-top:8px">PDF, Word, Excel, фото, скан или архив ZIP с ними. Можно сразу на несколько перевозок, программа разложит документы сама. Можно добавить прошлое поручение из Контура, программа возьмёт его за основу</div></div>
+<div id="plan" class="notes" style="margin-top:14px" hidden></div><ul id="docs"></ul><div id="fileErr" class="err" hidden></div>
 <div style="margin-top:14px"><label for="company">Наша компания (чтобы ИИ не путал нас с экспедитором)</label>
 <input type="text" id="company" placeholder="Например: ООО «Название»"></div>
 <div class="row"><button class="main" id="fill">Заполнить поручение</button><button id="reset">Начать заново</button></div>
 <div id="job" hidden><div class="bar"><i></i></div><span id="jobText"></span> <button class="link" id="cancel">Остановить</button></div>
 <div id="err" class="err" role="alert" hidden></div></section>
 
-<section class="card" id="resultCard" hidden><h2>2. Поручение</h2>
+<section class="card noprint" id="batchCard" hidden><h2>2. Поручения</h2><p id="oInfo" style="margin:0"></p><ul id="oList"></ul>
+<div class="row"><button id="zip">Скачать все Excel одним архивом</button></div></section>
+
+<section class="card" id="resultCard" hidden><h2 id="rTitle"></h2>
 <p id="summary" class="noprint"></p><div id="notes" class="notes noprint" hidden></div><div id="form"></div>
 <h3>Контейнеры <span class="soft" id="ccount"></span></h3>
 <div class="soft small noprint">По одному в строке: номер и, если известен, вес груза в кг.</div><textarea id="cont" rows="6" aria-label="Контейнеры"></textarea>
-<div class="row noprint"><button class="main" id="xlsx">Скачать Excel</button><button id="print">Печать или PDF</button></div>
+<div class="row noprint"><button class="main" id="xlsx">Скачать Excel</button><button id="print">Печать или PDF</button><button id="next">Следующее поручение</button><button class="link" id="again">Прочитать документы ещё раз</button></div>
 <div class="noprint"><h3>Электронное поручение в Контуре</h3>
 <div class="f"><label for="kWho">Кто подписывает</label><input type="text" id="kWho" placeholder="Фамилия Имя Отчество"></div>
 <div class="f"><label for="kBy">Транспорт</label><select id="kBy"></select></div>
@@ -138,13 +142,13 @@ summary{cursor:pointer}
 <p class="small soft noprint">Версия <span id="ver"></span>. ИИ: <span id="mname"></span>. Служебная папка: <code id="ddir"></code>
 <button class="link small" id="quit">Закрыть программу</button></p>
 <div id="paper"></div></main><script>
-const $=i=>document.getElementById(i),H={'X-Poruchenie':'1'};let S={},shown='',busy=0,timer;
+const $=i=>document.getElementById(i),H={'X-Poruchenie':'1'};let S={},shown='',busy=0,timer,opened='';
 const el=(t,p={},...c)=>{const e=Object.assign(document.createElement(t),p);e.append(...c);return e};
 const post=(u,b)=>fetch(u,{method:'POST',headers:H,body:JSON.stringify(b||{})});
-const show=(i,v)=>{$(i).hidden=!v};const gb=n=>(n/1e9).toFixed(1).replace('.',',')+' ГБ';
-async function tick(){clearTimeout(timer);try{S=await(await fetch('/api/state')).json();draw()}catch(e){$('err').textContent='Программа закрыта. Откройте её снова значком на рабочем столе.';show('err',1)}
+const show=(i,v)=>{$(i).hidden=!v};const plural=(n,one,few,many)=>n+' '+(n%10===1&&n%100!==11?one:n%10>1&&n%10<5&&(n%100<10||n%100>20)?few:many);const gb=n=>(n/1e9).toFixed(1).replace('.',',')+' ГБ';
+async function tick(){clearTimeout(timer);const o=opened;try{const s=await(await fetch('/api/state?o='+o)).json();if(o!==opened)return tick();S=s;opened=S.open;draw()}catch(e){$('err').textContent='Программа закрыта. Откройте её снова значком на рабочем столе.';show('err',1)}
 timer=setTimeout(tick,S.job||S.list&&S.list.now||S.download&&S.download.active?1000:3000)}
-function draw(){$('ver').textContent=S.version;$('ddir').textContent=S.data;$('mdir').textContent=S.models_dir;$('mname').textContent=S.model||'не установлен';
+function draw(){document.title=(S.job&&S.job.of>1?`${S.job.no} из ${S.job.of}: `:'')+'Поручение экспедитору';$('ver').textContent=S.version;$('ddir').textContent=S.data;$('mdir').textContent=S.models_dir;$('mname').textContent=S.model||'не установлен';
 for(const i of['company','company2'])if(document.activeElement!==$(i))$(i).value=S.company;
 if(!$('kBy').length){$('kBy').append(...Object.entries(S.transports).map(([k,v])=>el('option',{value:k,textContent:v})));$('kBy').value=S.transport;$('kWho').value=S.signer}
 const need=!S.model||tab===5&&!S.spare;show('modelCard',need||S.download.active);$('modelHead').textContent=S.model?'Запасная модель ИИ':'Нужен ИИ';$('modelWhy').textContent=S.model?'Скачайте её, чтобы программа работала и тогда, когда сервер с ИИ не отвечает.':'Скачайте модель на этот компьютер. Если ИИ уже работает на сервере компании, подключите его на вкладке «Настройки».';
@@ -153,28 +157,52 @@ if(!$('modelList').children.length)for(const m of S.models){
  $('mlinks').append(el('li',{},el('a',{href:m.url,textContent:m.file,rel:'noreferrer'}),' '+gb(m.size)))}
 const d=S.download;show('modelList',!d.active);show('dl',d.active);show('dlErr',d.error);$('dlErr').textContent=d.error;
 $('dl').querySelector('i').style.width=100*d.done/(d.total||1)+'%';$('dlText').textContent=(d.stage||'начинаю')+': '+gb(d.done)+' из '+gb(d.total)+'. Свободно на диске '+S.free_gb+' ГБ.';
-$('docs').replaceChildren(...S.docs.map(x=>el('li',{},el('span',{},x.name,el('span',{className:'soft small',textContent:(x.folder?'  папка «'+x.folder+'»':'')+(x.past?'  прошлое поручение, возьму его за основу':x.scan?'  скан, возможны ошибки чтения':'')})),el('button',{className:'link',textContent:'Убрать',disabled:!!S.job,onclick:()=>post('/api/remove',{name:x.name}).then(tick)}))));
-$('fill').disabled=!S.docs.length||!S.model||!!S.job||busy>0;$('reset').disabled=!!S.job;
-show('job',S.job||busy);if(S.job){const s=Math.round(Date.now()/1000-S.job.started);$('job').querySelector('i').style.width=100*S.job.part+'%';
-$('jobText').textContent=S.job.stage+(S.job.part?' '+Math.round(100*S.job.part)+'%':'')+', прошло '+Math.floor(s/60)+' мин '+s%60+' с'}else if(busy)$('jobText').textContent='Читаю файлы, сканы читаются дольше';show('cancel',S.job);
-show('err',S.error);$('err').textContent=S.error;show('forget',S.forget);$('forget').textContent=`Поручение выдано. Через ${S.forget} мин программа забудет документы и этот черновик. Забыть сейчас: кнопка «Начать заново».`;
-drawList();drawBot();drawKontur();drawMemory();drawAi();const id=S.result?JSON.stringify(S.result):'';if(id!==shown){shown=id;S.result?result(S.result):show('resultCard',0)}}
-function result(r){show('resultCard',1);$('form').replaceChildren();let sec='',n={ok:0,thought:0,past:0,check:0,missing:0};
+drawDocs();const many=S.plan.units.length>1&&!busy;$('fill').textContent=many?!S.plan.todo?'Все поручения готовы':S.plan.todo<S.plan.units.length?'Заполнить ещё '+plural(S.plan.todo,'поручение','поручения','поручений'):'Заполнить поручения: '+S.plan.units.length:'Заполнить поручение';
+$('fill').disabled=!S.docs.length||!S.model||!!S.job||busy>0||many&&!S.plan.todo;$('reset').disabled=!!S.job;
+show('job',S.job||busy);if(S.job){const j=S.job,s=Math.round(Date.now()/1000-j.started),done=j.no-1+j.part;$('job').querySelector('i').style.width=100*done/j.of+'%';
+$('jobText').textContent=(j.of>1?`Поручение ${j.no} из ${j.of}: `:'')+j.stage+(j.part?' '+Math.round(100*j.part)+'%':'')+', прошло '+Math.floor(s/60)+' мин '+s%60+' с'+(j.no>1?', осталось примерно '+Math.max(1,Math.round(s/60/(j.no-.5)*(j.of-done)))+' мин':'')}else if(busy)$('jobText').textContent='Читаю файлы, сканы читаются дольше';show('cancel',S.job);
+show('err',S.error);$('err').textContent=S.error;show('forget',S.forget);$('forget').textContent=`${S.orders.length?'Поручения выданы':'Поручение выдано'}. Через ${S.forget} мин программа забудет документы и ${S.orders.length?'эти черновики':'этот черновик'}. Забыть сейчас: кнопка «Начать заново».`;
+drawOrders();drawList();drawBot();drawKontur();drawMemory();drawAi();const id=S.result?opened+JSON.stringify(S.result):'';if(id!==shown){shown=id;S.result?result(S.result):show('resultCard',0)}}
+
+// Документы и поручения пачки
+let listed='';function drawDocs(){const p=S.plan,many=p.units.length>1&&!busy,now=JSON.stringify([S.docs,p,!!S.job,many]);if(now===listed)return;listed=now;
+const off=!!S.job,line=(x,c)=>el('li',{},el('span',{},x.name,el('span',{className:'soft small',textContent:(x.folder?'  папка «'+x.folder+'»':'')+(x.past?'  прошлое поручение, возьму его за основу':x.scan?'  скан, возможны ошибки чтения':'')})),c);
+const drop=x=>line(x,el('button',{className:'link',textContent:'Убрать',disabled:off,onclick:()=>post('/api/remove',{name:x.name}).then(tick)}));
+const put=x=>{const w=p.where[x.name],all=p.chosen[x.name]==='всем',s=el('select',{disabled:off,ariaLabel:'Куда отнести: '+x.name},...(w.length===1||all?[]:[el('option',{value:'',textContent:w.length?'к нескольким: '+w.map(i=>i+1).join(', '):'выберите'})]),
+...p.units.map((u,i)=>el('option',{value:u.key,textContent:`${i+1}. ${u.title}`})),el('option',{value:'новое',textContent:'отдельное поручение'}),el('option',{value:'всем',textContent:'ко всем'}),el('option',{value:'-',textContent:'убрать'}));
+s.value=all?'всем':w.length===1?p.units[w[0]].key:'';s.onchange=()=>(s.value==='-'?post('/api/remove',{name:x.name}):post('/api/where',{name:x.name,to:s.value})).then(tick);return line(x,s)};
+const part=(t,x,f,c='')=>x.length?[el('li',{className:'head '+c,textContent:t}),...x.map(f)]:[],at=f=>S.docs.filter(x=>!x.past&&f(p.where[x.name])),lost=at(w=>!w.length);
+$('docs').replaceChildren(...(many?[...part('Не вижу, к какой перевозке это относится. Выберите сами, иначе эти документы никуда не попадут:',lost,put,'ask'),...p.units.flatMap((u,i)=>part(`${i+1}. ${u.title}`,at(w=>w.length===1&&w[0]===i),put)),
+...part('Для нескольких поручений',at(w=>w.length>1),put),...part('Прошлые поручения, для похожих перевозок',S.docs.filter(x=>x.past),drop)]:S.docs.map(drop)));
+const again=el('button',{className:'link',disabled:off,textContent:p.single?'Разложить по перевозкам':'Разложить заново',onclick:()=>post('/api/single',{on:false}).then(tick)});show('plan',many||p.single);
+$('plan').replaceChildren(...(p.single?['Все документы пойдут в одно поручение.',again]:[`Здесь документы на ${plural(p.units.length,'перевозку','перевозки','перевозок')}, на каждую будет своё поручение. Проверьте, что документы разложены верно.`,...(p.extra.length?[el('div',{textContent:`В выгрузке из 1С есть ещё заявки ${p.extra.join(', ')}, других документов по ним нет.`})]:[]),
+el('div',{},el('button',{className:'link',style:'padding-left:0',disabled:off,textContent:'Это одна перевозка',onclick:()=>post('/api/single',{on:true}).then(tick)}),...(Object.keys(p.chosen).length?[again]:[]))]))}
+let rows='';function drawOrders(){const x=S.orders,ready=x.filter(o=>o.state==='ready'),now=JSON.stringify([x,opened,!!S.job]);show('batchCard',x.length);if(now===rows)return;rows=now;
+$('oInfo').textContent=`Готово ${ready.length} из ${x.length}. `+(ready.length?'Нажмите на поручение, чтобы открыть его. Каждое нужно просмотреть.':'');$('zip').disabled=!ready.length;
+$('oList').replaceChildren(...x.map((o,i)=>{const t=`${i+1}. ${o.title}`,on=o.id===opened,b=o.state==='ready'?el('button',{className:'link',textContent:t,onclick:()=>openOrder(o.id)}):el('span',{textContent:t});if(on)b.setAttribute('aria-current','true');
+return el('li',{className:on?'on':''},b,el('span',{className:'small '+(o.state==='error'?'err':'soft'),style:'margin:0',textContent:o.state==='ready'?[o.number?'№ '+o.number:'без номера',o.check&&'проверить: '+o.check,o.missing&&'не найдено: '+o.missing,o.issued&&'забрали'].filter(Boolean).join(', '):
+o.state==='error'?'не получилось: '+o.error:o.state==='now'?'ИИ читает документы':S.job?'ждёт очереди':'ещё не заполнено'}))}));const i=x.findIndex(o=>o.id===opened);
+$('rTitle').textContent=i<0?'2. Поручение':`Поручение ${i+1} из ${x.length}: ${x[i].title}`;show('next',ready.length>1);show('again',i>=0);$('again').disabled=!!S.job}
+const openOrder=async id=>{await flush();opened=id;shown='';await tick()};
+$('next').onclick=()=>{const x=S.orders.filter(o=>o.state==='ready');openOrder(x[(x.findIndex(o=>o.id===opened)+1)%x.length].id)};
+$('again').onclick=()=>post('/api/fill',{order:opened}).then(tick);$('zip').onclick=async()=>{await flush();save(await(await post('/api/bundle')).blob(),'Поручения.zip');tick()};
+
+function result(r){show('resultCard',1);const was=S.edit||{};$('form').replaceChildren();let sec='',n={ok:0,thought:0,past:0,check:0,missing:0};
 const T={ok:'есть в документе',thought:'додумано',past:'из прошлых поручений',check:'проверить',missing:'не найдено'};
-for(const f of S.fields){const v=r.fields[f.key];n[v.status]++;if(f.section!==sec)$('form').append(el('h3',{textContent:sec=f.section}));
-const i=f.long?el('textarea',{rows:Math.min(8,1+Math.floor(v.value.length/75))}):el('input',{type:'text'});i.value=v.value;i.id='f_'+f.key;
+for(const f of S.fields){const v=r.fields[f.key],now=was.values?.[f.key]??v.value;n[v.status]++;if(f.section!==sec)$('form').append(el('h3',{textContent:sec=f.section}));
+const i=f.long?el('textarea',{rows:Math.min(8,1+Math.floor(now.length/75))}):el('input',{type:'text'});i.value=now;i.id='f_'+f.key;
 const tag=el('div',{className:'tag '+v.status,textContent:T[v.status]});const box=el('div',{className:'f '+v.status},el('label',{htmlFor:i.id,textContent:f.name}),i,tag);
 const src=[v.note,v.file&&v.file+': '+v.line].filter(Boolean).join('. ');if(src)box.append(el('div',{className:'src',textContent:src}));
-i.oninput=()=>{box.className='f';tag.className='tag edited';tag.textContent='исправлено вами';later()};$('form').append(box)}
+const edited=()=>{box.className='f';tag.className='tag edited';tag.textContent='исправлено вами'};if(now!==v.value)edited();i.oninput=()=>{edited();later()};$('form').append(box)}
 $('summary').textContent=`Заполнено ${S.fields.length-n.missing} полей из ${S.fields.length} за ${Math.floor(r.seconds/60)} мин ${r.seconds%60} с. Из документов: ${n.ok}, додумано: ${n.thought}, из прошлых поручений: ${n.past}, проверить: ${n.check}, не найдено: ${n.missing}. `
 +(r.base?`За основу взято похожее ${r.base}. `:'')+(r.reserve?r.reserve+' ':'')+'Под полем написано, откуда значение. Просмотрите все поля, даже с пометкой «есть в документе»: значение могло относиться к другому полю.';
-show('kBad',0);show('kOk',0);show('kErr',0);$('cont').value=r.containers.map(c=>c.number+(c.cargo_kg?' '+c.cargo_kg:'')).join('\n');notes(r.remarks);$('resultCard').scrollIntoView({behavior:'smooth'})}
+show('kBad',0);show('kOk',0);show('kErr',0);$('cont').value=(was.containers||r.containers).map(c=>c.number+(c.cargo_kg?' '+c.cargo_kg:'')).join('\n');notes(was.remarks||r.remarks);$('resultCard').scrollIntoView({behavior:'smooth'})}
 const values=()=>Object.fromEntries(S.fields.map(f=>[f.key,$('f_'+f.key).value]));
 const conts=()=>$('cont').value.split('\n').map(s=>s.trim()).filter(Boolean).map(s=>{const m=s.match(/^([A-Za-z]{4}[ -]?\d{6}[ -]?\d)\s*(.*)$/);return m?{number:m[1].replace(/[ -]/g,'').toUpperCase(),cargo_kg:m[2]}:{number:s,cargo_kg:''}});
 const points=(t,x)=>[el('b',{textContent:t}),el('ul',{},...x.map(y=>el('li',{textContent:y})))];
 let R=[];function notes(x){R=x;$('ccount').textContent=conts().length||'не найдены';show('notes',R.length);$('notes').replaceChildren(...points('Что проверить',R))}
 const save=(blob,name)=>{const a=el('a',{href:URL.createObjectURL(blob),download:name});a.click();setTimeout(()=>URL.revokeObjectURL(a.href),9e3)};
-let lt;const later=()=>{clearTimeout(lt);lt=setTimeout(async()=>notes(await(await post('/api/remarks',{values:values(),containers:conts()})).json()),500)};
+let lt;const later=()=>{clearTimeout(lt);lt=setTimeout(flush,500)},flush=async()=>{if(!lt)return;clearTimeout(lt);lt=0;const o=opened,x=await(await post('/api/remarks',{order:o,values:values(),containers:conts()})).json();if(o===opened)notes(x)};
 $('cont').oninput=later;
 async function send(files){if(tab===2)return sendList(files);show('fileErr',0);$('fileErr').textContent='';for(const f of files){busy++;draw();try{const r=await fetch('/api/file',{method:'POST',headers:{...H,'X-Name':encodeURIComponent(f.name)},body:f}),a=await r.json();for(const t of r.ok?a.bad.map(x=>f.name+', '+x):[f.name+': '+a.error]){$('fileErr').append(el('div',{textContent:t}));show('fileErr',1)}}catch(e){$('fileErr').append(el('div',{textContent:f.name+': не удалось прочитать'}));show('fileErr',1)}busy--;await tick()}}
 $('pick').onclick=()=>$('file').click();$('file').onchange=e=>{send([...e.target.files]);e.target.value=''};
@@ -187,8 +215,8 @@ p.replaceChildren(el('h1',{textContent:['Поручение экспедитор
 for(const f of S.fields){if(f.section!==sec)p.append(el('h3',{textContent:sec=f.section}),t=el('table'));t.append(el('tr',{},el('td',{textContent:f.name}),el('td',{textContent:v[f.key]})))}
 if(c.length)p.append(el('h3',{textContent:'Контейнеры: '+c.length}),el('ol',{},...c.map(x=>el('li',{textContent:x.number+(x.cargo_kg?', '+x.cargo_kg+' кг':'')}))))};
 $('print').onclick=()=>print();$('quit').onclick=async()=>{await post('/api/quit');clearTimeout(timer);document.body.innerHTML='<main><h1>Программа закрыта</h1><p>Эту вкладку можно закрыть.</p></main>'};
-$('xlsx').onclick=async()=>{const r=await post('/api/excel',{values:values(),containers:conts(),remarks:R});save(await r.blob(),'Поручение'+($('f_number').value?' '+$('f_number').value.replace(/[^\wа-яё-]+/gi,'_'):'')+'.xlsx');tick()};
-const order=()=>({values:values(),containers:conts(),signer:$('kWho').value,transport:$('kBy').value});
+$('xlsx').onclick=async()=>{const r=await post('/api/excel',{order:opened,values:values(),containers:conts(),remarks:R});save(await r.blob(),'Поручение'+($('f_number').value?' '+$('f_number').value.replace(/[^\wа-яё-]+/gi,'_'):'')+'.xlsx');tick()};
+const order=()=>({order:opened,values:values(),containers:conts(),signer:$('kWho').value,transport:$('kBy').value});
 $('xml').onclick=async()=>{const r=await(await post('/api/xml',order())).json();show('kErr',0);show('kBad',r.stop.length);show('kOk',r.xml);
 $('kBad').replaceChildren(...points('Файла пока нет. Впишите или исправьте:',r.stop));if(r.xml)save(new Blob([r.xml],{type:'text/xml'}),r.name+'.xml');
 $('kOk').replaceChildren(...points('Файл скачан. Проверьте в нём:',r.notes),el('div',{textContent:'В Контур.Логистике откройте «Новый документ», «Поручение экспедитору», «За свою организацию» и нажмите «Загрузить XML». Проверьте все поля и только потом подписывайте.'}));tick()};

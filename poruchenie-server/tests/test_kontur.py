@@ -182,8 +182,10 @@ def test_draft_from_chat(fake, chat, monkeypatch):  # noqa: F811
 def test_page_talks_to_kontur(fake, monkeypatch):
     app = main.App()
     app.kontur = connected(fake)
-    app.place['draft'] = {'id': 'x', 'doc': 'y'}
-    assert app.state()['kontur']['on'] and app.state()['draft']
+    place = {}
+    app.orders = [{'id': 'x', 'state': 'ready', 'result': None, 'edit': None, 'place': place}]
+    assert app.state()['kontur']['on'] and not app.state()['draft']
+    assert not app.draft(place, order('b'), [], WHO, '5')['stop'] and app.signer == WHO and app.state()['draft']
     app.reset()
-    assert not app.state()['draft'] and not app.draft(app.place, order('b'), [], WHO, '5')['stop'] and app.signer == WHO and app.state()['draft']
+    assert not app.state()['draft']
     assert 'ВидТС="5"' in fake.live[0]['xml'].decode()

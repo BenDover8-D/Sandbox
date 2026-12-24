@@ -14,7 +14,8 @@ TITLES = {}
 for _name, _code in COUNTRIES.items():
     TITLES.setdefault(_code, _name[0].upper() + _name[1:])
 TITLES['410'] = 'Республика Корея'
-STREET = re.compile(r'\b(ул|улица|пр|просп|проспект|пр-т|пер|переулок|ш|шоссе|бул|бульвар|б-р|наб|набережная|пл|площадь|проезд|туп|тупик)\b\.?\s+[^,;]*|[^,;]*\b(street|str|st|road|rd|avenue|ave|lane|highway|hwy|boulevard|blvd|quay|bay|embankment)\b\.?', re.I)
+STREET = re.compile(r'\b(?:ул|улица|пр|просп|проспект|пр-т|пер|переулок|ш|шоссе|бул|бульвар|б-р|наб|набережная|пл|площадь|проезд|туп|тупик)\b\.?\s+.*', re.I)
+ROAD = re.compile(r'\b(?:street|str|st|road|rd|avenue|ave|lane|highway|hwy|boulevard|blvd|quay|bay|embankment)\b\.?', re.I)
 
 
 def _forms(name):
@@ -36,39 +37,58 @@ def low(s):
 
 
 def _cities():
-    exact, stems = {}, {}
+    exact, stems, china = {}, {}, []
     with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'goroda.txt'), encoding='utf-8') as f:
         for line in f:
             if line.strip() and line[0] != '#':
                 country, _, names = line.partition(':')
+                if country == 'Китай':
+                    china.append(names.split())
                 for n in names.split():
                     if len(n) <= 4 or n.isascii() or n.endswith(('ская', 'цкая')):
                         exact[n] = country
                     else:
                         stems[re.sub('[аеиойыьэюя]$', '', n)] = (country, n)
-    return exact, stems
+    return exact, stems, dict(zip(china[1], china[0]))
 
 
-EXACT, STEMS = _cities()
+EXACT, STEMS, CHINA = _cities()  # CHINA: латинское название города к русскому
 
 
-def city(text):
-    """(страна, слово) по первому знакомому городу. Названия улиц не считаются: «ул. Минская» бывает и в Москве."""
-    text = STREET.sub(' ', low(text).replace("xi'an", 'xian').replace("xi’an", 'xian').replace('hong kong', 'hongkong').replace('ho chi minh', 'hanoi'))
-    if m := re.search(r'([а-я]+[сц]к)(ая|ой|ую) обл|[а-я]+ский край\b', text):
-        if not m[1] or m[1] + 'ая' in EXACT:
-            return EXACT[m[1] + 'ая'] if m[1] else 'Россия', m[0] + ('асть' if m[1] else '')
+def addresses(text):
+    """Текст без названий улиц: «ул. Минская» бывает и в Москве."""
+    out = []
+    for part in re.split(r'([,;\n])', text):
+        part, last = STREET.sub(' ', part), None
+        for last in ROAD.finditer(part):
+            pass
+        out.append(' ' + part[last.end():] if last else part)
+    return ''.join(out)
+
+
+def cities(text):
+    """Знакомые города по порядку: (страна, слово в тексте, название)."""
+    text = addresses(low(text).replace("xi'an", 'xian').replace("xi’an", 'xian').replace('hong kong', 'hongkong').replace('ho chi minh', 'hanoi'))
     for w in re.findall('[a-zа-я]+(?:-[a-zа-я]+)*', text):
         for part in dict.fromkeys((w, *w.split('-'))):
             if part in EXACT and not part.endswith(('ская', 'цкая')):
-                return EXACT[part], part
+                yield EXACT[part], part, part
             if re.search('(ск|цк)(ий|ая|ое|ие|ого|ой|ую|ом)$', part):
                 continue
             for cut in range(min(3, max(0, len(part) - 4)) + 1):
                 found = STEMS.get(part[:len(part) - cut])
                 if found and len(part) <= len(found[1]) + 2:
-                    return found[0], part
-    return None
+                    yield found[0], part, found[1]
+                    break
+
+
+def city(text):
+    """(страна, слово) по первой знакомой области или городу."""
+    t = addresses(low(text))
+    if m := re.search(r'([а-я]+[сц]к)(ая|ой|ую) обл|[а-я]+ский край\b', t):
+        if not m[1] or m[1] + 'ая' in EXACT:
+            return EXACT[m[1] + 'ая'] if m[1] else 'Россия', m[0] + ('асть' if m[1] else '')
+    return next(((c, w) for c, w, _ in cities(text)), None)
 
 
 def plain(text):
@@ -88,7 +108,7 @@ def named(text):
 def country(text):
     """(страна, почему) или None"""
     text = plain(text)
-    if codes := named(STREET.sub(' ', text)):
+    if codes := named(addresses(text)):
         return TITLES[codes[0]], 'названа в адресе'
     if place := city(text):
         return TITLES[COUNTRIES[place[0].lower()]], 'по адресу: ' + place[1][0].upper() + place[1][1:]
