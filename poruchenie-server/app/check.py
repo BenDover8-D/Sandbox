@@ -114,6 +114,8 @@ def normal(key, raw):
         return re.sub(r'\D', '', raw) or None
     if key == 'empty':
         return 'Да' if raw.lower().startswith('да') else 'Нет'
+    if raw.count('«') > raw.count('»'):  # ИИ иногда закрывает «кавычку другим знаком"
+        raw = re.sub(r'(«[^»"]*)"', r'\1»', raw)
     return raw
 
 
@@ -130,10 +132,16 @@ def fields(answer, docs):
             out[key] = {'value': '', 'status': 'missing', 'file': '', 'line': '', 'note': f'ИИ ответил «{raw[:80]}», это не подходит'}
             continue
         place = locate(key, value, docs)
+        if key in ('number', 'date') and not (place and re.search('поручени', place[1], re.I)):
+            # номер и дату заявки или договора ИИ принимает за номер и дату поручения
+            out[key] = {'value': '', 'status': 'missing', 'file': '', 'line': '', 'note': 'в документах не указано, впишите сами'}
+            continue
+        if key == 'rate' and place and other_rates(value, docs):
+            place = (*place[:2], False)
         if place:
             file, line, sure = place
             out[key] = {'value': value, 'status': 'ok' if sure else 'check', 'file': file, 'line': line.strip()[:300],
-                        'note': '' if sure else 'похожее место есть, сверьте'}
+                        'note': '' if sure else 'в документах есть и другие ставки, сверьте' if key == 'rate' else 'похожее место есть, сверьте'}
         else:
             out[key] = {'value': value, 'status': 'check', 'file': '', 'line': '', 'note': 'в документах такого нет, сверьте обязательно'}
     return out

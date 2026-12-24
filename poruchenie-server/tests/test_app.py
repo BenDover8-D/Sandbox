@@ -32,7 +32,7 @@ def test_right_answer_is_confirmed(s):
     f = check.fields(want['fields'], docs)
     unsure = {k for k, x in f.items() if k in want['fields'] and x['status'] != 'ok'}
     # комплект b: страна отправителя прямо не названа, тара стоит в таблице без подписи в той же строке
-    assert unsure == (set() if s == 'a' else {'tare_kg', 'sender_country'}), {k: f[k] for k in unsure}
+    assert unsure == ({'rate'} if s == 'a' else {'rate', 'tare_kg', 'sender_country'}), {k: f[k] for k in unsure}
     assert all(x['status'] == 'missing' for k, x in f.items() if k not in want['fields'])
 
 
@@ -43,6 +43,14 @@ def test_invented_values_are_flagged():
     assert {k: f[k]['status'] for k in ('rate', 'route', 'ready_from', 'forwarder_inn', 'empty', 'net_kg', 'number', 'date')} == {
         'rate': 'check', 'route': 'check', 'ready_from': 'check', 'forwarder_inn': 'check', 'empty': 'check', 'net_kg': 'check',
         'number': 'missing', 'date': 'missing'}
+
+
+def test_order_number_is_not_taken_from_request():
+    _, _, docs = load('b')
+    f = check.fields({'number': '118', 'date': '14.01.2027', 'forwarder_name': 'АО «Магистраль-Тест"'}, docs)
+    assert not f['number']['value'] and not f['date']['value'] and f['forwarder_name']['value'] == 'АО «Магистраль-Тест»'
+    f = check.fields({'number': '35', 'date': '15.01.2027'}, docs + [('x', 'Поручение № 35 от 15.01.2027')])
+    assert f['number']['status'] == f['date']['status'] == 'ok'
 
 
 def test_customer_rate_warning():
@@ -126,7 +134,7 @@ def test_whole_path(server, monkeypatch):
             break
         time.sleep(0.1)
     r = state['result']
-    assert r['fields']['rate'] == {'value': '20000', 'status': 'ok', 'file': '2-dogovor.pdf', 'note': '',
+    assert r['fields']['rate'] == {'value': '20000', 'status': 'check', 'file': '2-dogovor.pdf', 'note': 'в документах есть и другие ставки, сверьте',
                                    'line': 'Стоимость услуг составляет 20 000 рублей за 1 (один) 40-футовый контейнер'}
     status, x = call('POST', '/api/excel', {'values': {k: f['value'] for k, f in r['fields'].items()}, 'containers': r['containers'], 'remarks': r['remarks']})
     assert status == 200 and openpyxl.load_workbook(io.BytesIO(x)).sheetnames == ['Поручение', 'Контейнеры', 'Что проверить']

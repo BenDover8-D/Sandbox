@@ -63,5 +63,6 @@ jobs:
       - uses: actions/download-artifact@v6
         with: {name: files, path: f}
       - run: |
+          Get-Service *docker* | Format-Table; Start-Service docker; Get-WindowsOptionalFeature -Online -FeatureName Microsoft-Hyper-V | Select-Object State
           docker pull -q mcr.microsoft.com/windows/servercore:ltsc2019
           docker run --rm --isolation=hyperv -v "${pwd}\f:C:\f" mcr.microsoft.com/windows/servercore:ltsc2019 cmd /c "ver & C:\f\llama\llama-server.exe --version & C:\f\tesseract\tesseract.exe --version & C:\f\python\python.exe -c ""import reader,main;print('python ok')"""
