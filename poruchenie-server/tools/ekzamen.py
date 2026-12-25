@@ -20,7 +20,10 @@ from fields import DATES, DIGITS, FIELDS, NUMBERS  # noqa: E402
 from proverka import mark  # noqa: E402
 
 PRIMER = os.path.join(ROOT, 'primer')
-OTHERS = {'9b': 'unsloth/Qwen3.5-9B-GGUF/Qwen3.5-9B-Q4_K_M.gguf'}  # модели только для сравнения, в программе их нет
+OTHERS = {  # модели только для сравнения, в программе их нет
+    '9b': 'unsloth/Qwen3.5-9B-GGUF/Qwen3.5-9B-Q4_K_M.gguf',
+    '4b-q8': 'unsloth/Qwen3.5-4B-GGUF/Qwen3.5-4B-Q8_0.gguf',
+    'gemma': 'unsloth/gemma-4-12B-it-qat-GGUF/gemma-4-12B-it-qat-UD-Q4_K_XL.gguf'}
 OPEN = ('number', 'date', 'destination', 'gng', 'delivery_from', 'delivery_to', 'sender_inn', 'origin')  # в старых комплектах пусты, но их можно и вывести
 
 
