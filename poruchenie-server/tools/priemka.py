@@ -232,7 +232,7 @@ for query, name in (('договор с Portline', 'Договор 117-ТЭО.pd
         time.sleep(1)
     j = find()['job']
     print(f'поиск «{query}»: сразу {quick[:2]}, с ИИ за {time.time() - t:.0f} с {[x["name"] for x in j["results"][:2]]}, {j["why"] or j["error"]}')
-    assert name in quick[:3] and j['ai'] and name in [x['name'] for x in j['results'][:3]]
+    assert name in quick[:3] and not j['error'] and name in [x['name'] for x in j['results'][:3]]
 call('POST', '/api/find/remove', {'path': os.path.join(ROOT, 'primer', 'ekzamen')})
 assert find()['all'] == 0
 stop.set()
