@@ -21,6 +21,9 @@ THINGS = r'(?:(?:[а-я]+(?:ых|их|ые|ие|ым|им|ой|ую|ая)\s+)?(?
 _WORDS = re.compile(rf'(?<![а-яa-z\d-])((?:(?:{"|".join(sorted(NUMERALS, key=len, reverse=True))}|тысяч[аиу]?)\s+)+)(?={THINGS})')
 
 
+_HALF = re.compile(rf'(?<![а-яa-z\d-])((?:(?:{"|".join(sorted(NUMERALS, key=len, reverse=True))})\s+)+|\d+\s+)с\s+половиной\s+(?={THINGS})')
+
+
 def digits(t):
     """«двадцать две паллеты по полторы тонны» это «22 паллеты по 1,5 тонны». «В одном контейнере», «одной связки» остаются словами: там сказано, чьё число. t: строка маленькими буквами"""
     def number(m):
@@ -30,6 +33,7 @@ def digits(t):
         return m[0] if total + part == 1 and not re.match(r'тонн|т\b|кг|килограмм', t[m.end():]) else f'{total + part} '
     t = re.sub(rf'(?<![\d.,])(\d{{1,3}}(?:[.,]\d)?)\s*(?:тыс(?:\b\.?|яч[аи]?))\s*(?={THINGS})', lambda m: f'{round(float(m[1].replace(",", ".")) * 1000)} ', t)
     t = re.sub(r'(?<![а-я])по (?=тонне\b)', 'по 1 ', t)
+    t = _HALF.sub(lambda m: f'{sum(int(w) if w.isdigit() else NUMERALS[w] for w in m[1].split())},5 ', t)  # «двадцать четыре с половиной тонны»
     t = re.sub(r'(?<![а-я])пол-?\s?(?=тонны)', '0,5 ', re.sub(r'(?<![а-я])полтор[аы]\s+(?=тонн|т\b)|(?<![а-я])полутора\s+(?=тонн)', '1,5 ', t))
     return _WORDS.sub(number, t)
 

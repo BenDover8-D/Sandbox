@@ -207,6 +207,9 @@ def merge(found, answer, docs):
             found[k]['guess'] = True  # рассуждение ИИ слабее того, что было в прошлом поручении
 
 
+FORWARDER = re.compile(r'^\W*Экспедитор(?:ская компания)?\s*[:|–—-]\s*((?:ООО|АО|ПАО|ТОО|ИП|СП)\s*[«"“][^»"”\n]{2,60}[»"”])', re.M | re.I)
+
+
 def parties(found, docs, company):
     """Клиент в поручении это всегда наша компания, экспедитор это другая сторона договора, по которому мы клиент. ИИ их путает, а в договоре это написано прямо."""
     ours, whole = pachka.known(company), joined(docs)
@@ -228,6 +231,11 @@ def parties(found, docs, company):
             vyvod.put(found, 'forwarder_details', full[0], '', 'ok', full[1:])
         elif not name and f['name'] and (place := next(((n, x) for n, t in f['docs'] for x in t.split('\n') if f['name'] in x), None)):  # в договоре только название, без ИНН и адреса
             vyvod.put(found, 'forwarder_name', f['name'], '', 'ok', place)
+    if not found['forwarder_name']['value']:  # «Экспедитор: ООО «Волна»» в самой заявке
+        said = {pamyat.core(m[1]): (m[1], (n, m[0].strip())) for n, t in docs for m in FORWARDER.finditer(t)}
+        said = [x for k, x in said.items() if not any(o in k or k in o for o in ours)]
+        if len(said) == 1:
+            vyvod.put(found, 'forwarder_name', said[0][0], '', 'ok', said[0][1])
     for k in ('number', 'date'):
         if found[k]['value'] and any(n == found[k]['file'] and pachka.to_us(t, ours) for n, t in whole):
             found[k] = {'value': '', 'status': 'missing', 'file': '', 'line': '', 'note': f'в документах есть поручение № {found[k]["value"]}, но его прислал нам заказчик' if k == 'number' else ''}

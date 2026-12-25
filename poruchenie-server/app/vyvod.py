@@ -290,7 +290,8 @@ def _cargo(found, docs, numbers, value, number, sure, literal):
         if key != 'places' and not ways and count and (total := batch.get('row', {}).get((key, count))):
             ways.append((total[0], f'сумма весов {human(count)} контейнеров', total[1:3]))
         if key == 'gross_kg' and count and tare and not ways and len(only := list(batch.get('with_box', {}).values())) == 1:
-            ways.append((only[0][0] - tare * count, f'{human(only[0][0])} кг с контейнерами минус тара {human(tare)} кг × {human(count)}', only[0][1:3]))
+            whole = only[0][0] > 32500 or count == 1  # больше в один контейнер не положить
+            ways.append((only[0][0] - tare * count if whole else (only[0][0] - tare) * count, f'{human(only[0][0])} кг с контейнерами минус тара {human(tare)} кг × {human(count)}' if whole else f'({human(only[0][0])} кг с контейнером минус тара {human(tare)} кг) × {human(count)}', only[0][1:3]))
         fresh = next((x for n in news if (x := [*(b := uliki.weights([n])[2]).get(key, {}).values(), *([] if key != 'net_kg' or 'net_kg' in b or 'gross_kg' in b else b.get('cargo_kg', {}).values())])), []) if key != 'places' else []
         if len(fresh) == 1 and key not in late[0] and key not in late[1] and (fresh[0][3] or (count or 1) == 1 or fresh[0][0] > 30500 or counted(fresh[0][0], news, count)) and fresh[0][0] <= HEAVY * (count or 1):  # «меняем: нетто 150 тонн»
             literal(key, fresh[0][0], fresh[0][1:3])
@@ -523,6 +524,8 @@ def rate(found, docs, ways=()):
     some = [r for r in uliki.rates(docs) if r['file'] in names and not r['dead'] and r['sum'] < 5_000_000]
     now = to_number(value('rate')) if value('rate') else None
     boxes = {s for n, t in docs if n not in names for s in uliki.feet(t)} or uliki.feet(value('cargo') + ' ' + value('containers'))
+    if not boxes and len(asked := {s for n, t in docs if n in names and not uliki.deal(t) and not any(r['file'] == n for r in some) for s in uliki.feet(t)}) == 1:
+        boxes = asked  # экспедитор назван и в самой заявке
     way, why, whose = stations(value('route')), [], {uliki.owner(low(t)) for n, t in docs if n not in names} - {None}
     for reason, fits in (('размер контейнера', lambda r: not boxes or not r['sizes'] or r['sizes'] & boxes), ('порожние или гружёные', lambda r: r['empty'] is None or r['empty'] == (value('empty') == 'Да')),
                          ('срок действия', lambda r: not ready or not r['span'] or (r['span'][0] or ready) <= ready <= (r['span'][1] or ready)),

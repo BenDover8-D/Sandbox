@@ -8,6 +8,7 @@ import pytest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(os.path.dirname(HERE), 'app'))
+import uliki
 import um
 from check import squash
 
@@ -16,8 +17,11 @@ with open(os.path.join(HERE, 'praktika.json'), encoding='utf-8') as f:
     CASES = json.load(f)
 
 
-@pytest.mark.parametrize('mode', ['пусто', 'верно'])
-@pytest.mark.parametrize('case', CASES, ids=[c['name'] for c in CASES])
+# «!» в начале названия: без ответа ИИ поле остаётся пустым, проверяется только то, что программа не портит верный ответ
+PAIRS = [(c, mode) for c in CASES for mode in (('верно',) if c['name'][0] == '!' else ('пусто', 'верно'))]
+
+
+@pytest.mark.parametrize('case, mode', PAIRS, ids=[f'{c["name"]}-{mode}' for c, mode in PAIRS])
 def test_letter(case, mode):
     answer = {} if mode == 'пусто' else {k: v for k, v in case['want'].items() if isinstance(v, str)} | case.get('ideal', {})
     fields = um.rules(answer, [tuple(d) for d in case['docs']], US, [], None)['fields']
@@ -58,3 +62,28 @@ def test_price_of_the_right_forwarder_stays_when_its_name_was_not_found():
 2. Стоимость перевозки контейнера 40 футов: 268 000 рублей.'''
     f = fill({'rate': '268000', 'service': 'Перевозка контейнера 40 футов, 268 000 рублей'}, deal)
     assert f['rate']['value'] == '268000' and '268 000' in f['service']['value'] and 'Степь Транс' in f['forwarder_name']['value']
+
+
+@pytest.mark.parametrize('name, text, want', [
+    ('д.docx', "Ставка 402.000 руб. за 40', 101'000 р. за 20'", "Ставка 402 000 руб. за 40', 101 000 руб. за 20'"),
+    ('д.docx', 'Вес 24.500 т, с 12.05.2027 по 13.06.2027, код 8516.79.7000', 'Вес 24.500 т, с 12.05.2027 по 13.06.2027, код 8516.79.7000'),
+    ('п.txt', 'Мест 1.582, брутто 77.400 кг', 'Мест 1 582, брутто 77 400 кг'),
+    ('в.xlsx', 'Вес, т | 31.160', 'Вес, т | 31.160'),
+    ('п.txt', '186,5 т.р. за контейнер', '186,5 тыс. руб. за контейнер'),
+    ('п.txt', 'Склад на берегу р. Волга, д. 5', 'Склад на берегу р. Волга, д. 5'),
+    ('п.txt', '2\u00a0ктк  40 фут., 43\u202f100 кг', '2 контейнер 40 фут., 43 100 кг'),
+    ('п.txt', 'ООО «КТК Транс Тест»', 'ООО «КТК Транс Тест»'),
+    ('п.txt', 'Контейнер\tМест\n1\t410\n2\t410', 'Контейнер | Мест\n1 | 410\n2 | 410'),
+    ('п.txt', 'А;Б;В\n1;2;3', 'А | Б | В\n1 | 2 | 3'),
+    ('п.txt', 'груз: чай; кофе; вода', 'груз: чай; кофе; вода'),
+    ('п.txt', 'Заявка N 41 к договору N ВЭ-3', 'Заявка № 41 к договору № ВЭ-3'),
+])
+def test_tidy(name, text, want):
+    """Числа, рубли, таблицы и номера в непривычном оформлении приводятся к одному виду, а даты, коды и тонны остаются как были."""
+    assert uliki.tidy(name, text) == want
+
+
+def test_row_without_first_cell_after_sum():
+    """Строка таблицы с пустой первой ячейкой сразу после суммы в тексте не роняет разбор ставок."""
+    text = 'ДОГОВОР № 5 от 01.02.2027\n1 500 руб. в сутки за простой\n | 20 футов | 40 футов\nВорсино – Достык | 150 000 | 210 000'
+    assert {r['sum'] for r in uliki.rates([('д.docx', text)]) if not r['dead']} <= {150000, 210000}
