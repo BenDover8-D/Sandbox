@@ -31,7 +31,7 @@ def show():
     m, rows = s.get('memory') or {}, s['list'].get('rows') or {}
     print(f'в памяти поручений: {m.get("orders", 0)} | правок: {m.get("fixes", 0)} | строк в списке договоров: {len(rows)}')
     if b := s.get('bot'):
-        print(f'бот включён: {yes(b["on"])} | имя: @{b["name"]} | замечание: {b["problem"] or "нет"} | доступ открыт людям: {len(b["people"])} | просят доступ: {len(b["asks"])}')
+        print(f'бот включён: {yes(b["on"])} | имя: @{b["name"]} | замечание: {b["problem"] or "нет"} | доступ открыт людям: {len(b["people"])} | из них админ: {sum(x.get("role") == "admin" for x in b["people"])} | просят доступ: {len(b["asks"])}')
     return s
 
 
