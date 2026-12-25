@@ -177,7 +177,7 @@ try:
     if 'поиск' in parts:
         print('\nПОИСК ДОКУМЕНТОВ (фирмы и просьбы, которых не было при настройке)')
         import arhiv
-        docs, share, by = arhiv.corpus(7, firms=arhiv.NEW), os.path.join(data, 'arhiv'), {}
+        docs, share, by = arhiv.corpus(7, firms=[*arhiv.NEW, *arhiv.LATE]), os.path.join(data, 'arhiv'), {}
         for d in docs:
             path = os.path.join(share, *d['path'].split('/')) + '.txt'
             os.makedirs(os.path.dirname(path), exist_ok=True)
@@ -189,19 +189,20 @@ try:
         while (f := state()['find'])['read'] < len(docs) and time.time() - t < 300:
             time.sleep(0.5)
         check(f['read'] == len(docs), f'прочитано документов: {f["read"]} из {len(docs)} за {time.time() - t:.0f} с')
-        words = ai = 0
-        for query, kind, firm in arhiv.ASKS:
-            right = lambda x: (d := by[os.path.relpath(x['folder'], share)])['kind'] == kind and d['firm'] == firm
-            t = time.time()
-            call('POST', '/api/find', {'query': query})
-            j = state()['find']['job']
-            first, quick = bool(j['results']) and right(j['results'][0]), time.time() - t
-            while (j := state()['find']['job'])['stage']:
-                time.sleep(0.3)
-            top = bool(j['results']) and right(j['results'][0])
-            words, ai = words + first, ai + top
-            print(f'  {query}: словами {"да" if first else "нет"} ({quick:.1f} с), с ИИ {"да" if top else "НЕТ"} ({time.time() - t:.0f} с). {j["why"] or j["error"]}', flush=True)
-        check(ai >= words, f'первым показан нужный документ: словами {words} из {len(arhiv.ASKS)}, с ИИ {ai} из {len(arhiv.ASKS)}')
+        for title, asks in (('прежние просьбы', arhiv.ASKS), ('новые просьбы', [(q, k, f + len(arhiv.NEW)) for q, k, f in arhiv.LATE_ASKS])):
+            words = ai = 0
+            for query, kind, firm in asks:
+                right = lambda x: (d := by[os.path.relpath(x['folder'], share)])['kind'] == kind and d['firm'] == firm
+                t = time.time()
+                call('POST', '/api/find', {'query': query})
+                j = state()['find']['job']
+                first, quick = bool(j['results']) and right(j['results'][0]), time.time() - t
+                while (j := state()['find']['job'])['stage']:
+                    time.sleep(0.3)
+                top = bool(j['results']) and right(j['results'][0])
+                words, ai = words + first, ai + top
+                print(f'  {query}: словами {"да" if first else "нет"} ({quick:.1f} с), с ИИ {"да" if top else "НЕТ"} ({time.time() - t:.0f} с). {j["why"] or j["error"]}', flush=True)
+            check(ai >= words, f'{title}, первым показан нужный документ: словами {words} из {len(asks)}, с ИИ {ai} из {len(asks)}')
 
     if 'бот' in parts:
         print('\nБОТ (Telegram ложный, на этом компьютере)')

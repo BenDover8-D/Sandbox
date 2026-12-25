@@ -117,13 +117,15 @@ class AI:
         return self.answers.pop(0)
 
 
-def test_ai_gives_other_names_and_picks(share):
+def test_ai_gives_other_names(share):
     d, s = share
-    s.engine = AI({'best': '0', 'also': '', 'why': '', 'names': 'Дельта Трейд, Delta Trade'}, {'best': '1', 'also': '', 'why': 'Акт этой компании.', 'names': ''})
+    s.engine = AI({'ru': 'Дельта Торговля', 'en': 'Delta Trade', 'sound': '', 'words': 'Дельта'})
     s.ask('акт от Треугольной торговли')
     wait(lambda: not s.state()['job']['stage'])
     j = s.state()['job']
-    assert j['ai'] and j['why'] == 'Акт этой компании.' and j['results'][0]['name'] == 'scan1.txt' and j['results'][0]['best']
+    assert j['ai'] and 'Delta Trade' in j['why'] and j['results'][0]['name'] == 'scan1.txt' and j['results'][0]['best']
+    s.ask('акт от дельта трейд')  # всё нашлось по словам, ИИ не нужен
+    assert not s.state()['job']['stage'] and len(s.engine.asked) == 1
 
 
 def test_period_last_and_lists(tmp_path):

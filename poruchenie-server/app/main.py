@@ -45,7 +45,7 @@ import um  # noqa: E402
 import voprosy  # noqa: E402
 from fields import FIELDS, LONG  # noqa: E402
 
-VERSION = '0.12'
+VERSION = '0.12.1'
 MAX_BODY, MAX_DOCS = 200 * 1024 * 1024, 100  # архив может быть больше одного файла
 QUIT_SECONDS = 10 * 60  # страницу закрыли, программа завершается сама
 FORGET_SECONDS = 10 * 60  # поручение выдано, документы и ответ забываются

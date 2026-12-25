@@ -302,34 +302,29 @@ class Chat:
         found, total = find.look(text, roots=roots)
         self.seen = {'query': text, 'found': found, 'shown': 0, 'total': total}
         if found:
-            self.more(not total and model)
-        if total or not model:
+            self.more()
+        if total or found and found[0]['full']:  # всё из просьбы нашлось, ИИ не нужен
+            return
+        if not model:
             return found or self.say(NOTHING)
-        wait = None if found else self.say('По словам не нашёл. ИИ подбирает другие названия, это до минуты.')
+        if not found:
+            self.say('По этим словам не нашёл. ИИ подбирает другие названия, это несколько секунд.')
         try:
             with self.bot.line.place(lambda ahead: None):
-                new, best, also, why = find.choose(model, text, found, lambda *a: None, lambda: self.bot.chats.get(self.id) is not self, roots)
+                new, name = find.other(model, text, found, lambda *a: None, lambda: self.bot.chats.get(self.id) is not self, roots)
         except llm.AIError as e:
-            return self.say(f'ИИ не ответил, поэтому выбирайте из списка выше. {e}' if found else f'ИИ не ответил. {e}')
-        if [x['id'] for x in new] != [x['id'] for x in found]:
+            return found or self.say(f'ИИ не ответил. {e}')
+        if new:
             self.seen = {'query': text, 'found': new, 'shown': 0, 'total': 0}
-        if best:
-            x = find.show(new[best[0]], text)
-            rest = [i + 1 for i in also if i < self.seen['shown']]
-            self.say(f'Скорее всего, нужен этот документ.\n\n{self.about(x)}\n\nПочему: {why}' + (f'\n\nЕщё подходят из списка выше: {", ".join(map(str, rest))}.' if rest else ''),
-                     reply_markup={'inline_keyboard': [[{'text': 'Прислать', 'callback_data': f'f:{x["id"]}'}]]})
-        elif new and not self.seen['shown']:
-            self.more()
-        elif not new:
+            self.more(f'В документах эта компания может называться «{name}». Нашёл под таким названием:')
+        elif not found:
             self.say(NOTHING)
-        else:
-            self.say(f'Точного совпадения ИИ не увидел. {why}'.strip() + '\nПосмотрите список выше или добавьте номер, сумму или месяц.')
 
     def about(self, x):
         head = ' от '.join(t for t in ((x['kind'] or 'документ').capitalize() if x['kind'] != 'УПД' else 'УПД', '.'.join(reversed(x['date'].split('-')))) if t)
         return '\n'.join(t for t in (head, x['line'] or ('' if x['read'] else 'Файл ещё не прочитан, нашёлся по названию.'), f'{x["name"]}, папка {x["short"]}') if t)
 
-    def more(self, checking=False):
+    def more(self, head='Вот что нашлось:'):
         """Следующие документы из найденного, у каждого своя кнопка с номером."""
         s = self.seen
         a, part = s['shown'], s['found'][s['shown']:s['shown'] + 8]
@@ -337,8 +332,8 @@ class Chat:
         text = [f'{i}. {self.about(self.app.search.show(x, s["query"]))}' for i, x in enumerate(part, a + 1)]
         row = [{'text': str(i), 'callback_data': f'f:{x["id"]}'} for i, x in enumerate(part, a + 1)]
         left = len(s['found']) - s['shown']
-        self.say('\n\n'.join([f'Подходящих документов: {s["total"] if s["total"] < poisk.MOST else "больше " + str(poisk.MOST)}, новые сверху.' if s['total'] and not a else 'Вот что нашлось:' if not a else 'Дальше по списку:', *text,
-                              'Нажмите номер, и я пришлю документ.' + (' ИИ ещё сверяет список с вашей просьбой.' if checking else '')]),
+        self.say('\n\n'.join([f'Подходящих документов: {s["total"] if s["total"] < poisk.MOST else "больше " + str(poisk.MOST)}, новые сверху.' if s['total'] and not a else head if not a else 'Дальше по списку:', *text,
+                              'Нажмите номер, и я пришлю документ.']),
                  reply_markup={'inline_keyboard': [row, *([[{'text': f'{MORE}, осталось {left}', 'callback_data': 'f:0:more'}]] if left else [])]})
 
     def waits(self):

@@ -273,24 +273,28 @@ class Index:
         terms = {k: w for k, w in terms.items() if k[1:] not in months or k[0] != 'm'}
         with self.lock:
             total = self.db.execute('SELECT count(*) FROM files').fetchone()[0] or 1
-            points, hits = {}, {}
+            points, hits, own = {}, {}, {}  # own: какие слова стоят в названиях компаний документа
             for key, weight in terms.items():
                 near = self._near(key, total) if key[0] == 'w' else {t: (1, n) for t, n in self.db.execute('SELECT term, doc FROM vocab WHERE term = ?', (key,))}
                 if not near:
                     continue
                 exact = near.get(key, (0, 0))[1]
-                got = {}
+                got, inner = {}, set()
                 for term, (like, n) in sorted(near.items(), key=lambda x: -x[1][0])[:40]:
                     if exact and like < 0.8 and exact > 2:
                         continue
                     rare = math.log(1 + total / (n + 0.5)) * like * weight * {'n': 1.3 if len(key) > 4 else 1, 'b': 2, 'd': 1.2, 'm': 0.7}.get(key[0], 1)
                     for col, share in (('party', 1.3), ('head', 1), ('name', 0.6), ('body', 0.6)):
                         for (i,) in self.db.execute('SELECT rowid FROM words WHERE words MATCH ?', (f'{col}:"{term}"',)):
+                            if col == 'party' and like >= 0.8:
+                                inner.add(i)
                             if rare * share > got.get(i, 0):
                                 got[i] = rare * share
                 for i, p in got.items():
                     points[i] = points.get(i, 0) + p
                     hits.setdefault(i, []).append(key)
+                    if i in inner:
+                        own[i] = own.get(i, 0) + 1
             if not points and kinds:  # «все доверенности»
                 points = {i: 0.1 for i, in self.db.execute(f'SELECT id FROM files WHERE kind IN ({",".join("?" * len(kinds))})', tuple(kinds))}
             if roots is not None:
@@ -318,7 +322,7 @@ class Index:
                 p *= 1.5 if date[5:7] in months else 0.7
             if since:
                 p *= 1.5 if since <= date <= till else 0.9 if not date or till < date <= str(datetime.date.fromisoformat(till) + datetime.timedelta(days=45)) else 0.5
-            out.append({'id': i, 'path': path, 'name': name, 'kind': kind, 'date': date, 'mtime': mtime, 'state': state, 'same': same, 'size': size, 'points': p, 'hits': hits.get(i, [])})
+            out.append({'id': i, 'path': path, 'name': name, 'kind': kind, 'date': date, 'mtime': mtime, 'state': state, 'same': same, 'size': size, 'points': p, 'hits': hits.get(i, []), 'full': set(hits.get(i, ())) >= terms.keys() and (not kinds or kind in kinds) and (not months or date[5:7] in months) and (not since or since <= date <= till), 'own': own.get(i, 0)})
         out.sort(key=lambda x: (-round(x['points'], 2), -(int(x['date'].replace('-', '') or 0)), -x['mtime']))
         seen, clean = {}, []
         for x in out:  # одинаковые копии в разных папках показываются одной строкой
@@ -398,6 +402,17 @@ def asked(query):
     return set(out)
 
 
+def plain(query):
+    """Просьба без названия компании: вид документа, номера, суммы и время."""
+    kinds = ' '.join(m[0] for m in ASK.finditer(query))
+    rest, when = ASK.sub(' ', query), []
+    for rx in (QUARTER, HALF, AGO, LAST, slova.MONTHLY, YEAR):
+        if m := rx.search(rest.lower()):
+            when.append(m[0])
+            rest = rest[:m.start()] + ' ' + rest[m.end():]
+    return ' '.join([kinds, *re.findall(r'\S*\d\S*', rest), *when])
+
+
 def mended(query):
     """Опечатка в названии вида документа: «договр», «накладня»."""
     def fix(m):
@@ -406,15 +421,14 @@ def mended(query):
     return query if asked(query) else re.sub(r'[а-яё]{5,}', fix, query, flags=re.I)
 
 
-PICK = """Ты помогаешь бухгалтеру найти документ. Тебе дают просьбу и начало нескольких найденных документов.
-Выбери документ, который просят. Сверь вид документа, компанию, номер, дату или период, сумму. Название файла может быть неверным, смотри на содержание.
-Одна и та же компания может быть написана по-русски, латиницей, в переводе, сокращённо или с опечаткой: «Тихоокеанская Стивидорная» и Pacific Stevedoring это одно и то же.
-Поля ответа:
-- best: номер подходящего документа. Если не подходит ни один, 0.
-- also: номера других документов, которые тоже подходят под просьбу, через запятую. Пусто, если таких нет.
-- why: одно короткое предложение по-русски, почему это тот документ. Если best 0, чего не хватает.
-- names: если best 0, как ещё могут быть написаны компании и важные слова из просьбы: по-русски, латиницей, в переводе на русский и английский, через запятую. Иначе пусто."""
-
+NAMES = """Бухгалтер ищет документ. В документах компания может быть названа иначе, чем в просьбе: по-русски, по-английски, в переводе.
+Ответь, как ещё может быть написано название компании из просьбы. Вид документа, номера, суммы и даты не пиши, форму собственности тоже.
+- ru: название в переводе на русский. «Pacific Stevedoring» это «Тихоокеанская Стивидорная», «Green Field» это «Зелёное Поле».
+- en: название в переводе на английский. «Зелёное Поле» это «Green Field».
+Если слово переводится по-разному, дай до трёх вариантов через запятую: «Green Spring» это «Зелёная Весна, Зелёный Родник, Зелёная Пружина».
+- sound: то же название, записанное другим алфавитом по звучанию. «Green Field» это «Грин Филд».
+- words: если компания описана, а не названа, до четырёх коротких слов из её возможного названия через запятую. «мебельщики» это «мебель, мебельный, furniture».
+Если поле не подходит, оставь его пустым."""
 
 class Search:
     """Поиск на странице: папки, чтение файлов в стороне от основной работы и сами просьбы."""
@@ -521,13 +535,13 @@ class Search:
             self.job['cancel'] = True
         found, total = self.look(query)
         self.job = job = {'query': query, 'total': total, 'stage': '', 'results': [self.show(x, query) for x in found], 'why': '', 'error': '', 'ai': False, 'cancel': False}
-        if not total and (model := self.engine.model()):  # список по точным признакам ИИ не нужен
-            job['stage'] = 'ИИ сверяет найденное с просьбой'
+        if not total and not (found and found[0]['full']) and (model := self.engine.model()):  # если всё из просьбы нашлось, ИИ не нужен
+            job['stage'] = 'ИИ подбирает другие названия'
             threading.Thread(target=self._pick, args=(job, model, query, found), daemon=True).start()
 
-    def look(self, query, more=(), roots=None):
+    def look(self, query, roots=None):
         """(найденное, сколько документов в списке, если просили список). roots: только эти папки"""
-        found, total = self.index.search(query, more, roots=roots)
+        found, total = self.index.search(query, roots=roots)
         found = [x for x in found[:max(24, min(total, MOST))] if allowed(x['path'])]
         total = min(total, len(found))
         return found[:total or 8], total
@@ -537,25 +551,31 @@ class Search:
         return {'id': x['id'], 'name': x['name'], 'folder': os.path.dirname(x['path']), 'short': os.path.join(os.path.basename(root.rstrip(os.sep)), os.path.relpath(os.path.dirname(x['path']), root)).removesuffix(os.sep + '.') if root else os.path.dirname(x['path']),
                 'kind': x['kind'], 'date': x['date'], 'line': ' · '.join(dict.fromkeys(t for t in (title_of(self.index.text(x['id'])), self.index.excerpt(x['id'], query)) if t)), 'copies': len(x['copies']), 'read': x['state'] == READ, 'best': False}
 
-    def choose(self, model, query, found, progress, cancelled, roots=None):
-        """ИИ сверяет найденное с просьбой, а если ничего не подошло, один раз ищет под другими названиями. (найденное, номер лучшего или ничего, номера подходящих, почему)"""
-        for again in (False, True):
-            a = pick(self.engine, model, query, [(x, self.index.text(x['id'])) for x in found], progress, cancelled)
-            numbers = lambda k: [int(n) - 1 for n in re.findall(r'\d+', a.get(k, '')) if 0 < int(n) <= len(found)]
-            best = numbers('best')[:1]
-            if best or again or not a.get('names', '').strip():
-                break
-            found = self.look(query, [(w, 0.9) for w in re.split(r'[,;\n]', a['names'])[:12]], roots)[0] or found
-        return found, best, [i for i in dict.fromkeys(numbers('also')) if i not in best] if best else [], a.get('why', '').strip()
+    def other(self, model, query, found, progress, cancelled, roots=None):
+        """ИИ подсказывает, как ещё может называться компания, а выбирает документы сама программа. (документы под другим названием, какое название помогло)"""
+        text = {'type': 'string', 'maxLength': 120}
+        a = self.engine.ask(model, NAMES, f'Просьба: {query}', {'ru': text, 'en': text, 'sound': text, 'words': text}, progress, cancelled)
+        frame, seen, out, known = plain(query), set(), [], {x['id'] for x in found if x['full']}
+        for name in (x for k in ('ru', 'en', 'sound', 'words') for x in a.get(k, '').split(',')):
+            keys = tuple(slova.keys(name))
+            if not keys or keys in seen:
+                continue
+            seen.add(keys)
+            for x in self.look(f'{frame} {name}', roots)[0]:
+                if x['full'] and x['own'] and x['id'] not in known:
+                    known.add(x['id'])
+                    out.append((x['own'] / len(keys), x['points'], name.strip(' «»"'), x))
+        out.sort(key=lambda x: (-x[0], -x[1]))
+        return [x for *_, x in out][:8], out[0][2] if out else ''
 
     def _pick(self, job, model, query, found):
         try:
-            found, best, also, why = self.choose(model, query, found, lambda stage, _: job.update(stage='ИИ занят другим документом, пока показано то, что нашлось без него' if 'занят' in stage else 'ИИ сверяет найденное с просьбой'), lambda: job['cancel'] or self.stopped)
+            new, name = self.other(model, query, found, lambda stage, _: job.update(stage='ИИ занят другим документом, пока показано то, что нашлось без него' if 'занят' in stage else 'ИИ подбирает другие названия'), lambda: job['cancel'] or self.stopped)
             if job['cancel']:
                 return
-            order = best + also + [i for i in range(len(found)) if i not in best and i not in also]
-            job['results'] = [{**self.show(found[i], query), 'best': i in best} for i in order[:8]]
-            job['why'], job['ai'] = why, True
+            ids = {x['id'] for x in new}
+            job['results'] = [{**self.show(x, query), 'best': i == 0 and bool(new)} for i, x in enumerate([*new, *(x for x in found if x['id'] not in ids)][:8])]
+            job['why'], job['ai'] = f'В документах это может быть «{name}».' if new else '', True
         except llm.AIError as e:
             job['error'] = f'ИИ не ответил, показано то, что нашлось без него. {e}'
         finally:
@@ -589,11 +609,3 @@ class Search:
             subprocess.Popen(f'explorer /select,"{path}"') if folder else os.startfile(path)
         elif sys.platform == 'darwin':
             subprocess.run(['open', *(['-R'] if folder else []), path])
-
-
-def pick(engine, model, query, found, progress, cancelled):
-    """ИИ выбирает из найденного. found: [(строка поиска, текст)]."""
-    parts = []
-    for n, (x, text) in enumerate(found, 1):
-        parts.append(f'<документ номер="{n}" файл="{x["name"]}">\n{re.sub(r"[ \t]+", " ", text)[:600] or "(текст ещё не прочитан)"}\n</документ>')
-    return engine.ask(model, PICK, f'Просьба: {query}\n\n' + ('\n'.join(parts) or 'По словам из просьбы ничего не нашлось: best 0, заполни names.'), {k: {'type': 'string'} for k in ('best', 'also', 'why', 'names')}, progress, cancelled)
