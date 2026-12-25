@@ -8,7 +8,10 @@ import openpyxl
 import pdfplumber
 
 import check
+import shapka
+import uliki
 from spisok import number_key, similar, words
+from strany import low
 
 # Какой статус ставить по листу согласования. Правило можно поменять здесь.
 STATUS = {'yes': 'согласован', 'remarks': 'согласован', 'wait': 'на согласовании', 'no': 'не согласован'}
@@ -137,46 +140,116 @@ def contract(engine, model, name, text, company, progress, cancelled):
     return checked(answer, text, company), '' if answer['kind'] == 'договор' else 'Похоже, это не договор. Проверьте, нужен ли он в списке.'
 
 
-def checked(answer, text, company):
-    """Каждое значение ИИ ищется в тексте договора; чего там нет, помечается."""
-    docs, out = [('', text)], {}
-    for key in ('partner', 'title'):
-        value, note = tidy(key, check.normal(key, answer[key])), ''
-        if key == 'partner' and HAN.search(value):
-            name = latin(text, company, value)
-            value, note = (name, f'ИИ прочитал «{value}», название латиницей найдено в договоре, сверьте') if name else (value, ONLY_HAN)
-        place = value and check.locate(key, value, docs)
-        if key == 'partner' and value and not (place and place[2]):  # «ООО» в договоре часто написано полностью, поэтому ищется само название
-            lines = text.split('\n')
-            near = [f'{a} {b}' for a, b in zip(lines, lines[1:] + [''])]
-            place = next((('', x, True) for x in lines + near if words(value) and all(w in check.squash(x) for w in words(value))), place)
-        out[key] = _found(value, 'ok' if place and place[2] and not note else 'check', note or ('' if place else 'в договоре такого нет, сверьте'), place[1] if place else '')
-    if company and out['partner']['value'] and any(similar(out['partner']['value'], c) for c in company.split(';')):
-        out['partner'].update(status='check', note='похоже на нашу компанию, а нужен контрагент')
-    value = re.sub(r'^\s*(№|N[o.]?)\s*', '', answer['number'].strip())
-    lines = [x for x in text.split('\n') if number_key(value) and number_key(value) in number_key(x)]
-    if not number_key(value):
-        out['number'] = _found('б/н', 'check', 'номер в договоре не найден')
-    else:
-        sure = [x for x in lines if re.search(r'№|договор|контракт', x, re.I)]
-        out['number'] = _found(value, 'ok' if sure else 'check', '' if sure else 'сверьте с договором', (sure or lines or [''])[0])
-    d = check.to_date(answer['date'])
-    lines = [x for x in text.split('\n') if d and check.date_in(d, x)]
-    sure = [x for x in lines if not re.search(r'доверенност|устав|паспорт', x, re.I)]
-    out['date'] = _found(d.strftime('%d.%m.%Y') if d else '', 'ok' if sure else 'check', 'дата в договоре не найдена' if not d else '' if sure else 'сверьте с договором',
-                         (sure or lines or [''])[0])
-    value = tidy('term', ' '.join(answer['term'].split()))
+def _line(text, value, first=''):
+    """Строка договора, где стоит значение, для показа человеку. Лучше та, где есть слово first."""
+    lines = [x for x in text.split('\n') if value and check.squash(value) in check.squash(x)]
+    return next((x for x in lines if first and re.search(first, x, re.I)), (lines or [''])[0])
+
+
+def _day_line(text, day):
+    """То же для даты. Год у даты словами проверяется строго."""
+    t, at = low(text), 0
+    for a, _, d in shapka.days(t):
+        if d == day:
+            at = a + 1
+            break
+    return text.split('\n')[t[:at - 1].count('\n')] if at else ''
+
+
+def _partner(value, text, company):
+    note = ''
+    if HAN.search(value):
+        name = latin(text, company, value)
+        value, note = (name, f'ИИ прочитал «{value}», название латиницей найдено в договоре, сверьте') if name else (value, ONLY_HAN)
+    if not value or company and shapka.ours(value, company):  # ИИ назвал нашу компанию
+        other = shapka.partners(text, company)
+        if len(other) == 1:
+            note = 'ИИ контрагента не назвал, взята вторая сторона договора' if not value else 'ИИ назвал нашу компанию, взята вторая сторона договора'
+            value = other[0]
+        elif value:
+            note = 'похоже на нашу компанию, а нужен контрагент'
+    place = value and check.locate('partner', value, [('', text)])
+    if value and not (place and place[2]):  # «ООО» в договоре часто написано полностью, поэтому ищется само название
+        lines = text.split('\n')
+        near = [f'{a} {b}' for a, b in zip(lines, lines[1:] + [''])]
+        place = next((('', x, True) for x in lines + near if words(value) and all(w in check.squash(x) for w in words(value))), place)
+    return _found(value, 'ok' if place and place[2] and not note else 'check', note or ('' if place else 'в договоре такого нет, сверьте'), place[1] if place else '')
+
+
+def _title(value, text):
+    """Название стоит в начале, но бывает разорвано номером, датой и городом: «Договор № 5 аренды контейнеров»."""
+    place = value and check.locate('title', value, [('', text)])
+    if value and not (place and place[2]) and check.squash(value) in check.squash(shapka.bare(text)):
+        place = '', _line(text, value.split()[0]), True
+    if value and not place and len(value.split()) > 1:  # опечатка в самом договоре: «Соглашение об элктронном обмене»
+        have = {w for w in re.findall(r'[^\W\d_]{3,}', low(shapka.bare(text)))}
+        if all(w in have or any(check._slip(w, x) for x in have) for w in re.findall(r'[^\W\d_]{3,}', low(value))):
+            place = '', _line(text, value.split()[0]), True
+    return _found(value, 'ok' if place and place[2] else 'check', '' if place else 'в договоре такого нет, сверьте', place[1] if place else '')
+
+
+def _number(value, text):
+    value = re.sub(r'^\s*(№|N[o.]?(?![\w-]))\s*|\s+(?:от|dated)\s+[«"\d].*$', '', value.strip(), flags=re.I)
+    every, best = shapka.numbers(text)
+    key, known = number_key(value), {number_key(x) for x in every}
+    if not key:
+        return _found(best, 'check', 'ИИ номер не назвал, взят из начала договора', _line(text, best, '№|договор|контракт|contract|agreement')) if best else _found('б/н', 'check', 'номер в договоре не найден')
+    line = _line(text, value, '№|договор|контракт|contract|agreement')
+    if key == number_key(best) or key in known and not best or best and line and key.startswith(number_key(best)) and not shapka.alien(value, text):
+        return _found(value, 'ok', '', line)
+    if key in known:
+        return _found(value, 'check', f'в начале договора стоит номер {best}, сверьте', line)
+    if best and shapka.smudged(value, best):
+        return _found(value, 'check', f'в документе прочитано «{best}», сверьте', _line(text, best))
+    if best and (key in number_key(best) or shapka.alien(value, text) or not line):  # обрывок номера, номер доверенности или то, чего в договоре нет
+        return _found(best, 'check', f'ИИ назвал «{value[:60]}», в начале договора номер другой, сверьте', _line(text, best, '№|договор|контракт|contract|agreement'))
+    sure = re.search(r'№|договор|контракт|contract|agreement|\bno\b', line, re.I) and not best and not shapka.alien(value, text)
+    return _found(value, 'ok' if sure else 'check', '' if sure else f'в начале договора стоит номер {best}, сверьте' if best else 'сверьте с договором', line)
+
+
+def _date(day, text):
+    every, best = shapka.dates(low(text))
+    if day and (day == best or day in every and not best):
+        return _found(f'{day:%d.%m.%Y}', 'ok', '', _day_line(text, day))
+    if day and day in every:
+        return _found(f'{day:%d.%m.%Y}', 'check', f'в начале договора стоит дата {best:%d.%m.%Y}, сверьте', _day_line(text, day))
+    if best:
+        return _found(f'{best:%d.%m.%Y}', 'check', f'ИИ назвал {day:%d.%m.%Y}, в начале договора дата другая, сверьте' if day else 'ИИ дату не назвал, взята из начала договора', _day_line(text, best))
+    sure = day and any(d == day and role != 'power' for _, d, role in shapka.roles(low(text)))
+    return _found(f'{day:%d.%m.%Y}' if day else '', 'ok' if sure else 'check', '' if sure else 'сверьте с договором' if day else 'дата в договоре не найдена', _day_line(text, day) if day else '')
+
+
+def _term(value, text):
+    t, note = low(text), ''
+    ends, longer, endless = shapka.ends(t), shapka.extended(t), shapka.ENDLESS.search(t)
     dates = [check.to_date(x) for x in re.findall(r'\d{1,2}\.\d{1,2}\.\d{4}', value)]
-    about = [x for x in text.split('\n') if re.search(r'срок\w*\s+действи|действует|пролонг|продлева|продл[её]н|в\s+силе', x, re.I)]
-    longer = [x for x in about if re.search(r'пролонг|продлева|продл[её]н', x, re.I)]
-    wrong = [x for x in dates if not x or not check.date_in(x, text.replace('\n', ' '))]
-    if extra := 'пролонг' in value.lower() and not longer:  # о продлении ИИ придумал
-        value = tidy('term', re.sub(r'\s*,?\s*(с\s+)?авто\w*пролонг.*', '', value, flags=re.I))
-    note = 'такой даты в договоре нет, сверьте' if wrong else 'в договоре есть слова о продлении, сверьте' if longer and 'пролонг' not in value.lower() \
-        else 'слов о продлении в договоре не нашлось, сверьте' if extra else '' if about else 'сверьте с договором'
-    line = next((x for x in about if any(y and check.date_in(y, x) for y in dates)), (longer or about or [''])[0])
-    out['term'] = _found(value, 'check' if note else 'ok', note, line)
-    return out
+    if not value:
+        value = f'до {ends[0]:%d.%m.%Y}' if len(ends) == 1 else 'бессрочный' if endless and not ends else ''
+        note = 'ИИ срок не назвал, взят из договора' if value else ''
+    elif len(ends) == 1 and dates and ends[0] not in dates or len(ends) == 1 and not dates and not re.search(r'год|мес|лет|дн', low(value)):
+        note = f'ИИ назвал «{value[:80]}», в договоре срок до {ends[0]:%d.%m.%Y}, сверьте'
+        value = f'до {ends[0]:%d.%m.%Y}' + (' ' + m[0] if (m := re.search(r'с автопролонгац.*', value)) else '')
+    elif any(d not in ends for d in dates):
+        note = 'сверьте с договором' if all(d and any(d == x for _, _, x in shapka.days(t)) for d in dates) else 'такой даты в договоре нет, сверьте'
+    if 'пролонг' in value.lower() and not longer:  # о продлении ИИ придумал
+        value = re.sub(r'\s*,?\s*(с\s+)?авто\w*пролонг.*', '', value, flags=re.I)
+        note = note or 'сам договор не продлевается, сверьте'
+    elif longer and value and not re.search('пролонг|продл', value.lower()) and not re.search('бессроч|неопредел', value.lower()):
+        value, note = f'{value} {longer[0]}', note or 'договор продлевается сам, это добавила программа, сверьте'
+    value = tidy('term', value)
+    about = [x for x in text.split('\n') if re.search(r'срок\w*\s+действи|действ(?:ует|ителен)|пролонг|продлева|продл[её]н|в\s+силе|valid|in force|effective|term\b', x, re.I)]
+    dates = [check.to_date(x) for x in re.findall(r'\d{1,2}\.\d{1,2}\.\d{4}', value)]
+    line = next((x for x in about if any(y and y in [d for _, _, d in shapka.days(low(x))] for y in dates)), _day_line(text, dates[0]) if dates and dates[0] else (about or [endless and _line(text, endless[0]) or ''])[0])
+    note = note or ('' if about or endless or dates and all(d in ends for d in dates) else 'сверьте с договором')
+    return _found(value, 'check' if note else 'ok', note, line)
+
+
+def checked(answer, text, company):
+    """Каждое значение ИИ сверяется с тем, что программа сама прочитала в договоре. Чего в договоре нет, помечается."""
+    text = uliki.tidy('', text)
+    value = lambda key: tidy(key, check.normal(key, answer[key]))
+    return {'partner': _partner(value('partner'), text, company), 'title': _title(value('title'), text), 'number': _number(answer['number'], text),
+            'date': _date(check.to_date(answer['date']), text), 'term': _term(tidy('term', ' '.join(answer['term'].split())), text)}
 
 
 SHORT = set('а в во да для до же за и из или им их к как ко ли мы на над не нет но о об он она от по под при с со так то том тут у что это'.split())

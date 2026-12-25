@@ -146,15 +146,14 @@ def test_right_contract_answer_is_confirmed(name):
     assert len(part) < 11500 and ('31.12.2027' in part or '31 декабря 2027' in part or 'исполнения' in part)
     f = dogovor.checked({**w, 'kind': 'договор'}, text, WANT['company'])
     assert {k: x['value'] for k, x in f.items()} == w
-    # на что программа просит взглянуть: в русско-английском договоре название перемешано с английским, в скане нет номера
-    assert {k for k, x in f.items() if x['status'] != 'ok'} == {'1': set(), '2': {'title'}, '4': {'number'}, '5': set()}[name[0]], f
+    assert {k for k, x in f.items() if x['status'] != 'ok'} == ({'number'} if name[0] == '4' else set()), f  # в скане нет номера
 
 
 @pytest.mark.parametrize('name,answer,want,unsure', [  # так отвечали модели
     ('1-dogovor.docx', {'partner': 'Акционерное общество «Магистраль-Тест»', 'title': 'договор транспортной экспедиции',
                         'term': '31.12.2027 с автопролонгацией на каждый следующий календарный год'}, {}, set()),
     ('2-dogovor-ru-en.pdf', {'partner': 'Demo Rail Chongqing Supply Chain Co., Ltd (КНР)', 'term': '31.12.2027 с автопролонгацией до полного исполнения обязательств'},
-     {}, {'title', 'term'}),
+     {}, {'term'}),
     ('1-dogovor.docx', {'title': 'ДОГОВОР ТРАНСПОРТНОЙ ЭКСПЕДИЦИИ', 'term': 'до 31.12.2027 с автоматической пролонгацией на 1 (один) год'}, {}, set()),
     ('4-dogovor-skan.pdf', {'partner': 'ИП Образцова М. Т.', 'term': 'до полного исполнения Сторонами своих обязательств'}, {'partner': 'ИП Образцова М. Т.'}, {'number'})])
 def test_answer_is_brought_to_list_style(name, answer, want, unsure):
