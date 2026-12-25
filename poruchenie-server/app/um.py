@@ -276,7 +276,7 @@ def first(answer, docs, past=(), memory=None, samples=(), library=None, company=
         if saved := library(found['forwarder_name']['value'], number[1] if number else ''):
             vyvod.from_contract(found, docs, saved)
     if memory:
-        memory.correct(found)
+        memory.correct(found, docs, last=False)
     return found, numbers, base
 
 
@@ -289,7 +289,7 @@ def last(found, numbers, base, docs, past=(), memory=None, batch=(), company='',
         found[k].pop('was', None)
     pamyat.rest(found, base, past, batch=batch)
     if memory:
-        memory.correct(found)
+        memory.correct(found, docs)
     name, (deals, deal) = found['forwarder_name']['value'], pachka.payees(docs, company) if company else ([], None)
     fits = deal and pamyat.core(name) in (deal['who'], *(x.split(' ', 1)[1] for x in deal['signs'] if x.startswith('имя ')))
     doubt = 'с каким экспедитором эта перевозка, прямо не сказано' if note or deals and not deal else f'по документам подходит договор {deal["title"]}' if deal and not fits else ''

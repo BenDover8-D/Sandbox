@@ -158,7 +158,7 @@ s.word('ДС 5 к МТ-204', ['Дополнительное соглашение
                          'Стороны согласовали ставку Экспедитора по маршруту Сиань – Забайкальск – Ворсино: 318 000 рублей за контейнер 40 футов, НДС 0%. В ставку входит железнодорожный тариф по территории КНР и РФ, предоставление контейнера и терминальная обработка в Ворсино.'])
 s.answer('МТ', sender_name=words('demomachinery'), sender_inn=NO, sender_country=d('Китай'), sender_address=words('sampleavenue'), receiver_name=words('tochnyestankitest|точныестанкитест'),
          receiver_country=think('Россия'), receiver_address=words('kaluga|калуг'), route=words('сиань', 'забайкальск', 'ворсино'), destination=words('ворсино|калуг|kaluga', k='додумать'),
-         ready_from=think('28.01.2027'), ready_to=think('31.01.2027'), delivery_from=ANY, delivery_to=d('05.03.2027'), cargo=words('lathe|станк'), gng=think('84581100'), tnved=d('8458112000'), origin=d('Китай'),
+         ready_from=think('28.01.2027'), ready_to=think('31.01.2027'), delivery_from=ANY, delivery_to=d('05.03.2027'), cargo=words('lathe|станк'), gng=think('84581120'), tnved=d('8458112000'), origin=d('Китай'),
          places=think('10'), net_kg=think('20000'), gross_kg=think('21200'), containers=d('2'), tare_kg=NO, rate=d('318000'), service=words('318000', 'терминальнаяобработка'))
 
 # n3: порожние контейнеры. Вес это тара всех контейнеров, мест столько же, сколько контейнеров
@@ -184,7 +184,7 @@ s.word('ДС 2', ['Дополнительное соглашение № 2 от 
 s.excel('1С выгрузка', [['Заявка 7-К'], ['Контейнер', 'Мешков', 'Нетто, т', 'Брутто, т', 'Тара, т'], *[[b, 480, 24, 24.12, 2.25] for b in boxes(430005, 6)]])
 s.answer('СЭ', sender_name=words('костанаймукатест'), sender_inn={'k': 'не важно'}, sender_country=think('Казахстан'), sender_address=words('костанай', 'мельничная'), receiver_name=words('хлебныйдомтест'),
          receiver_country=think('Россия'), receiver_address=words('екатеринбург', 'пекарей'), route=words('костанай', 'екатеринбург'), destination=words('екатеринбург', k='додумать'),
-         ready_from=d('15.02.2027'), ready_to=d('15.02.2027'), delivery_from=ANY, delivery_to=think('25.02.2027'), cargo=words('мукапшеничная'), gng=think('11010000'), tnved=d('1101001500'), origin=think('Казахстан'),
+         ready_from=d('15.02.2027'), ready_to=d('15.02.2027'), delivery_from=ANY, delivery_to=think('25.02.2027'), cargo=words('мукапшеничная'), gng=think('11010015'), tnved=d('1101001500'), origin=think('Казахстан'),
          places=think('2880'), net_kg=think('144000'), gross_kg=think('144720'), containers=think('6'), tare_kg=think('2250'), rate=d('69500'), service=words('69500', 'охрана'))
 
 
@@ -233,7 +233,7 @@ s.word('Приложение 7 к МТ-204', ['Приложение № 7 от 0
                                  'Ставка Экспедитора 118 700 рублей за контейнер 40 футов, НДС 0%. В ставку входит: предоставление контейнера, платформы и железнодорожный тариф. Срок доставки 20–25 суток.'], pdf=True)
 s.answer('МТ', sender_name=words('сибирскийкрафттест'), sender_inn=d(me), sender_country=think('Россия'), sender_address=words('братск', 'тестовая'), receiver_name=words('xiamensample'), receiver_country=think('Китай'),
          receiver_address=words('portsampleroad', 'xiamen'), route=words('братск', 'забайкальск', 'сямынь'), destination=words('xiamen|сямынь', k='додумать'), ready_from=d('15.03.2027'), ready_to=d('18.03.2027'),
-         delivery_from=think(ot='04.04.2027', do='07.04.2027'), delivery_to=think(ot='09.04.2027', do='12.04.2027'), cargo=words('крафтлайнер'), gng=think('48041100'), tnved=d('4804111900'), origin=think('Россия'),
+         delivery_from=think(ot='04.04.2027', do='07.04.2027'), delivery_to=think(ot='09.04.2027', do='12.04.2027'), cargo=words('крафтлайнер'), gng=think('48041119'), tnved=d('4804111900'), origin=think('Россия'),
          places=d('250'), net_kg=d('120000'), gross_kg=d('122500'), containers=d('5'), tare_kg=d('3900'), rate=d('118700'), service=words('118700', 'платформ'))
 
 # k1: Беларусь, УНП вместо ИНН, заявка таблицей Excel, протокол ставок
@@ -286,7 +286,7 @@ for i, (when, sum_, start) in enumerate((('15.01.2027', '88 000', '15.01.2027'),
                                 f'Для отправок с {start} по маршруту Кемерово-Сортировочное – Наушки (эксп.) – Улан-Батор ставка Экспедитора {sum_} рублей за контейнер 20 футов. Включено: платформа, тариф, раскредитование.'])
 s.answer('ВК', sender_name=words('сибирскийугольтест'), sender_inn=d(me), sender_country=think('Россия'), sender_address=words('кемерово', 'тестовый'), receiver_name=words('ulaanbaatardemo'), receiver_country=think('Монголия'),
          receiver_address=words('sampleave', 'ulaanbaatar'), route=words('кемерово', 'наушки', 'улан'), destination=words('ulaanbaatar|уланбатор', k='додумать'), ready_from=d('03.05.2027'), ready_to=d('05.05.2027'),
-         delivery_from=think(ot='17.05.2027', do='19.05.2027'), delivery_to=think('19.05.2027'), cargo=words('концентратугольный'), gng=think('27011200'), tnved=d('2701121000'), origin=think('Россия'),
+         delivery_from=think(ot='17.05.2027', do='19.05.2027'), delivery_to=think('19.05.2027'), cargo=words('концентратугольный'), gng=think('27011210'), tnved=d('2701121000'), origin=think('Россия'),
          places=think(str(sum(r[0] for r in rows))), net_kg=think(str(round(sum(r[1] for r in rows) * 1000))), gross_kg=think(str(round(sum(r[2] for r in rows) * 1000))), containers=think('8'), tare_kg=NO,
          rate=d('93500'), service=words('93500', 'раскредитование'))
 
@@ -373,7 +373,7 @@ s.word('Договор СЭ-12', contract('СЭ'))
 s.word('Протокол цен', ['Протокол согласования договорной цены № 9 от 18.06.2027 к договору № СЭ-12 от 02.09.2026', 'Саратов-2 – Озинки – Аламедин', 'Экспедитору за контейнер 20 футов: 88 400 рублей. Включено: тариф, контейнер, раскредитование.'], pdf=True)
 s.answer('СЭ', sender_name=words('подшипниктест'), sender_inn=d(me), sender_country=think('Россия'), sender_address=words('саратов', 'энтузиастов'), receiver_name=words('бишкекмеханиктест'), receiver_country=think('Кыргызстан'),
          receiver_address=words('фрунзе'), route=words('саратов', 'озинки', 'аламедин'), destination=words('бишкек|фрунзе|аламедин', k='додумать'), ready_from=think('01.07.2027'), ready_to=think('01.07.2027'), delivery_from=ANY,
-         delivery_to=think('20.07.2027'), cargo=words('подшипник'), gng=think('84821000'), tnved=d('8482109008'), origin=think('Россия'), places=think('96'), net_kg=think('72000'), gross_kg=think('74400'), containers=d('4'),
+         delivery_to=think('20.07.2027'), cargo=words('подшипник'), gng=think('84821090'), tnved=d('8482109008'), origin=think('Россия'), places=think('96'), net_kg=think('72000'), gross_kg=think('74400'), containers=d('4'),
          tare_kg=NO, rate=d('88400'), service=words('раскредитование'))
 
 # z5: повтор прошлой перевозки, но груз на контейнер другой
@@ -402,7 +402,7 @@ s.word('Приложения о ставках', ['Приложение № 12 �
                                 'Приложение № 14 от 01.07.2027 к договору № МТ-204 от 18.05.2026', 'Пермь-Сортировочная – Карталы – Караганда-Сортировочная: ставка Экспедитора 74 900 рублей за контейнер 20 футов, включая контейнер, тариф и подачу под выгрузку.'], pdf=True)
 s.answer('МТ', sender_name=words('пермскиеудобрениятест'), sender_inn=d(me), sender_country=think('Россия'), sender_address=words('пермь', 'промышленная'), receiver_name=words('карагандаагротест'), receiver_country=think('Казахстан'),
          receiver_address=words('караганда', 'элеваторная'), route=words('пермь', 'карталы', 'караганда'), destination=words('караганда', k='додумать'), ready_from=think('15.07.2027'), ready_to=think('15.07.2027'),
-         delivery_from=think('27.07.2027'), delivery_to=think('29.07.2027'), cargo=words('карбамид'), gng=think('31021000'), tnved=d('3102101000'), origin=think('Россия'), places=think('1440'), net_kg=think('72000'), gross_kg=think('72144'),
+         delivery_from=think('27.07.2027'), delivery_to=think('29.07.2027'), cargo=words('карбамид'), gng=think('31021010'), tnved=d('3102101000'), origin=think('Россия'), places=think('1440'), net_kg=think('72000'), gross_kg=think('72144'),
          containers=d('3'), tare_kg=d('2210'), rate=d('74900'), service=words('74900', 'подачуподвыгрузку|подачаподвыгрузку'))
 
 # v и w: графы заявок как в настоящих бланках перевозчиков, реквизиты сторон двумя колонками в конце договора, двуязычный договор, новые страны и экспедиторы
@@ -566,7 +566,7 @@ s.word('Протокол 11', ['Протокол № 11 от 10.08.2027 согл
                        'Цена включает железнодорожный тариф, контейнер, раскредитование на станции назначения.'], pdf=True)
 s.answer('ЕР', contract=when('ЕР'), registry_number=NO, sender_name=words('chongqingdemomotor'), sender_inn=NO, sender_country=think('Китай'), sender_address=words('exampleroad', 'chongqing'), receiver_name=words('моторсервистест'), receiver_country=think('Россия'),
          receiver_address=words('чехов', 'моторная'), route=words('чунцин', 'достык', 'столбовая'), destination=words('чехов|столбовая', k='додумать'), ready_from=think('17.08.2027'), ready_to=think('19.08.2027'), delivery_from=think(ot='10.09.2027', do='13.09.2027'),
-         delivery_to=think(ot='16.09.2027', do='19.09.2027'), cargo=words('motor|электродвигател'), gng=think('85015200'), tnved=d('8501523000'), origin=d('Китай'), places=d('96'), net_kg=d('21600'), gross_kg=d('22848'), containers=think('1'),
+         delivery_to=think(ot='16.09.2027', do='19.09.2027'), cargo=words('motor|электродвигател'), gng=think('85015230'), tnved=d('8501523000'), origin=d('Китай'), places=d('96'), net_kg=d('21600'), gross_kg=d('22848'), containers=think('1'),
          tare_kg=NO, rate=d('367200'), service=words('раскредитование'))
 
 # w3: порожние из Узбекистана, тара у контейнеров разная
@@ -641,7 +641,7 @@ s.word('Протокол ставок 4', ['Протокол согласова�
     ('2', 'Анзёби – Забайкальск (эксп.) – Тяньцзинь', '20DC', '121 300', 'контейнер, платформа, провозная плата'), ('3', 'Анзёби – Забайкальск (эксп.) – Тяньцзинь', '40HC', '187 900', 'контейнер, платформа, провозная плата, охрана')], pdf=True, grid=True)
 s.answer('ВК', contract=when('ВК'), sender_name=words('братскиеплитытест'), sender_inn=d(me), sender_country=think('Россия'), sender_address=words('братск', 'плитная'), receiver_name=words('tianjindemobuilding'), receiver_country=think('Китай'), receiver_address=words('sampleharbour', 'tianjin'),
          route=words('анзеби', 'забайкальск', 'тяньцзинь', net=['гродеково']), destination=words('tianjin|тяньцзинь', k='додумать'), ready_from=d('15.09.2027'), ready_to=d('17.09.2027'), delivery_from=think(ot='12.10.2027', do='14.10.2027'), delivery_to=think(ot='14.10.2027', do='16.10.2027'),
-         cargo=words('плиты', 'osb|осб'), gng=think('44101200'), tnved=d('4410121000'), origin=think('Россия'), places=think('240'), net_kg=think('259000'), gross_kg=think('263000'), containers=d('10'), tare_kg=NO, rate=d('187900'), service=words('охрана', 'провознаяплата'))
+         cargo=words('плиты', 'osb|осб'), gng=think('44101210'), tnved=d('4410121000'), origin=think('Россия'), places=think('240'), net_kg=think('259000'), gross_kg=think('263000'), containers=d('10'), tare_kg=NO, rate=d('187900'), service=words('охрана', 'провознаяплата'))
 
 # x2: импорт из Турции через порт, инструкция по-английски, ставку прислал экспедитор письмом
 s, me = Set('x2'), inn('990003333')
@@ -663,7 +663,7 @@ s.text('Письма.txt', """
 Коллеги, инструкция поставщика во вложении. Нашу цену 341 000 рублей за контейнер под ключ подтверждаем.""")
 s.word('Договор ЕРТ-118', *modern('ЕР', pages=1), pdf=True)
 s.answer('ЕР', contract=when('ЕР'), registry_number=NO, sender_name=words('mersindemoarmatur'), sender_inn=NO, sender_country=d('Турция'), sender_address=words('testcad', 'mersin'), receiver_name=words('santehnikatest'), receiver_country=d('Россия'), receiver_address=words('vodoprovodnaya', 'rostov'),
-         route=words('мерсин', 'новороссийск', 'ростов'), destination=words('rostov|ростов'), ready_from=think('14.09.2027'), ready_to=think('14.09.2027'), delivery_from=ANY, delivery_to=ANY, cargo=words('taps|fittings|смесител|арматур'), gng=think('84818000'), tnved=d('8481801900'),
+         route=words('мерсин', 'новороссийск', 'ростов'), destination=words('rostov|ростов'), ready_from=think('14.09.2027'), ready_to=think('14.09.2027'), delivery_from=ANY, delivery_to=ANY, cargo=words('taps|fittings|смесител|арматур'), gng=think('84818019'), tnved=d('8481801900'),
          origin=think('Турция'), places=d('1150'), net_kg=d('14375'), gross_kg=d('15640'), containers=d('1'), tare_kg=NO, rate=d('287500'), service=words('морскойфрахт', 'перевалка'))
 
 # x3: постоянная перевозка, контейнеров меньше, ставка с октября новая
@@ -716,7 +716,7 @@ s.word('Договор МТ-204', contract('МТ', ['3.1. Ставка Эксп�
 s.word('ДС 6 к МТ-204', ['Дополнительное соглашение № 6 от 01.09.2027 к договору № МТ-204 от 18.05.2026', 'Стороны договорились изложить пункт 3.1 договора в следующей редакции:',
                          '«3.1. Ставка Экспедитора по маршруту Абакан – Наушки – Улан-Батор составляет 112 400 (сто двенадцать тысяч четыреста) рублей за контейнер 20 футов, НДС 0%. Ставка включает контейнер, тариф и перевозку по территории Монголии».', 'Соглашение вступает в силу с даты подписания.'], pdf=True)
 s.answer('МТ', sender_name=words('абаканскаякрупатест'), sender_inn=d(me), sender_country=think('Россия'), sender_address=words('абакан', 'элеваторная'), receiver_name=words('дэмотрейд'), receiver_country=d('Монголия'), receiver_address=words('туршилт', 'уланбатор'),
-         route=words('абакан', 'наушки', 'уланбатор'), destination=words('уланбатор', k='додумать'), ready_from=think('27.09.2027'), ready_to=think('27.09.2027'), delivery_from=NO, delivery_to=NO, cargo=words('гречнев', 'круп'), gng=think('11042900'), tnved=d('1104299000'), origin=think('Россия'),
+         route=words('абакан', 'наушки', 'уланбатор'), destination=words('уланбатор', k='додумать'), ready_from=think('27.09.2027'), ready_to=think('27.09.2027'), delivery_from=NO, delivery_to=NO, cargo=words('гречнев', 'круп'), gng=think('11042990'), tnved=d('1104299000'), origin=think('Россия'),
          places=think('6160'), net_kg=think('154000'), gross_kg=think('154700'), containers=d('7'), tare_kg=NO, rate=d('112400'), service=words('112400|включает', 'монголии'))
 
 # x6: ферросплав из Казахстана в Корею через порт, заявка таблицей в рамке из трёх столбцов, ставки столбцами по размеру контейнера
@@ -932,7 +932,7 @@ s.word('Договор 88-ТЭО-27', lines, table, pdf=True, grid=True)
 s.word('Протокол 2', ['ПРОТОКОЛ СОГЛАСОВАНИЯ ДОГОВОРНОЙ ЦЕНЫ № 2 от 06.10.2027', 'к Договору № 88/ТЭО-27 от 05.07.2027'], table=[('Откуда', 'Куда', 'Тип контейнера', 'Цена за 1 контейнер, руб.', 'Срок в пути, суток'), ('Фошань', 'Казань (Лагерная)', '20DC', '301 000', '28–32'), ('Фошань', 'Казань (Лагерная)', '40HC', '438 000', '28–32'), ('Фошань', 'Тольятти', '40HC', '446 000', '30–34')],
     grid=True, after=['В цену входит вывоз с завода, экспортное оформление, контейнер Экспедитора, железнодорожный тариф. НДС 0%.', 'Протокол действует при отправке с 15.10.2027 по 30.11.2027.'])
 s.answer('СИ', contract=when('СИ'), sender_name=words('foshandemoairconditioner'), sender_inn=NO, sender_country=d('Китай'), sender_address=words('sampleindustry', 'foshan'), receiver_name=words('климатдомтест'), receiver_country=think('Россия'), receiver_address=words('казань', 'климатическая'), route=words('фошань', 'казань|лагерная', net=['тольятти']),
-         destination=words('казань'), ready_from=d('25.10.2027'), ready_to=think('25.10.2027'), delivery_from=ANY, delivery_to=d('10.12.2027'), cargo=words('кондиционер'), gng=think('84151000'), tnved=d('8415109000'), origin=think('Китай'), places=d('1140'), net_kg=d('36480'), gross_kg=d('41040'), containers=d('3'), tare_kg=NO, rate=d('438000'),
+         destination=words('казань'), ready_from=d('25.10.2027'), ready_to=think('25.10.2027'), delivery_from=ANY, delivery_to=d('10.12.2027'), cargo=words('кондиционер'), gng=think('84151090'), tnved=d('8415109000'), origin=think('Китай'), places=d('1140'), net_kg=d('36480'), gross_kg=d('41040'), containers=d('3'), tare_kg=NO, rate=d('438000'),
          service=words('438000', 'вывоз|тариф'))
 
 # u2: экспорт фанеры, письмо и спецификация Excel, ставка в коммерческом предложении по двум погранпереходам
@@ -1055,7 +1055,7 @@ s.word('Отгрузочная инструкция', ['ОТГРУЗОЧНАЯ �
 s.word('Договор ТЭО-27-045', *modern('ТМ', pages=1))
 s.word('Приложение 14', ['Приложение № 14 от 22.11.2027 к договору транспортной экспедиции № ТЭО-27/045 от 14.04.2027', 'Колядичи – Озинки – Улугбек', 'Контейнер 40HC, груз техника: 274 000 рублей. Контейнер 20DC, груз техника: 198 000 рублей. НДС 0%.', 'Стоимость указана за один контейнер и включает контейнер, тариф и крепление техники.'])
 s.answer('ТМ', contract=when('ТМ'), sender_name=words('минскийминитрактортест'), sender_inn=ANY, sender_country=d('Беларусь'), sender_address=words('минск', 'моторная'), receiver_name=words('самаркандагромаштест'), receiver_country=d('Узбекистан'), receiver_address=words('самарканд', 'полевая'), route=words('колядичи', 'улугбек'), destination=words('улугбек|самарканд'),
-         ready_from=d('06.12.2027'), ready_to=think('06.12.2027'), delivery_from=ANY, delivery_to=d('15.01.2028'), cargo=words('минитрактор'), gng=think('87019200'), tnved=d('8701922000'), origin=think('Беларусь'), places=d('12'), net_kg=think('20640'), gross_kg=think('21480'), containers=d('3'), tare_kg=NO, rate=d('274000'), service=words('274000', 'тариф|крепление'))
+         ready_from=d('06.12.2027'), ready_to=think('06.12.2027'), delivery_from=ANY, delivery_to=d('15.01.2028'), cargo=words('минитрактор'), gng=think('87019220'), tnved=d('8701922000'), origin=think('Беларусь'), places=d('12'), net_kg=think('20640'), gross_kg=think('21480'), containers=d('3'), tare_kg=NO, rate=d('274000'), service=words('274000', 'тариф|крепление'))
 
 # u11: два экспедитора, выбор в письме коллеги, вес одной шины не дан, а даны итоги, дата с переносом
 s, me = Set('u11'), inn('990005858')
@@ -1131,7 +1131,7 @@ lines, table = classic('ЗС')
 s.word('Договор 05-2027-К', lines, table, grid=True)
 s.word('Приложение 16', ['Приложение № 16 от 17.01.2028 к Договору № 05/2027-К от 12.02.2027', 'Маршрут: Бердяуш – Бекабад. Контейнер 20 футов, рублей за единицу:'], table=[('Условие', 'Ставка'), ('Контейнер Клиента, гружёный', '149 000'), ('Контейнер Экспедитора, гружёный', '188 000'), ('Возврат порожнего', '46 000')], grid=True, after=['Ставки без НДС (0%), в них входят платформа и железнодорожный тариф.'], pdf=True)
 s.answer('ЗС', contract=when('ЗС'), sender_name=words('саткинскийогнеупортест'), sender_inn=d(me), sender_country=think('Россия'), sender_address=words('сатка', 'печная'), receiver_name=words('бекабадстальтест'), receiver_country=d('Узбекистан'), receiver_address=words('бекабад', 'сталеваров'), route=words('бердяуш', 'бекабад'), destination=words('бекабад'),
-         ready_from=d('02.02.2028'), ready_to=d('04.02.2028'), delivery_from=ANY, delivery_to=ANY, cargo=words('кирпич'), gng=think('69022000'), tnved=d('6902209900'), origin=think('Россия'), places=think('80'), net_kg=think('96400'), gross_kg=think('98800'), containers=think('4'), tare_kg=d('2200'), rate=d('149000'), service=words('149000', 'платформ|тариф'))
+         ready_from=d('02.02.2028'), ready_to=d('04.02.2028'), delivery_from=ANY, delivery_to=ANY, cargo=words('кирпич'), gng=think('69022099'), tnved=d('6902209900'), origin=think('Россия'), places=think('80'), net_kg=think('96400'), gross_kg=think('98800'), containers=think('4'), tare_kg=d('2200'), rate=d('149000'), service=words('149000', 'платформ|тариф'))
 
 # t4: выгрузка чата WhatsApp, число контейнеров уточнили по ходу, упаковочный лист по-английски с итогом
 s, me = Set('t4'), inn('990006363')
@@ -1150,7 +1150,7 @@ s.word('Packing list TJ-28-07', ['PACKING LIST No. TJ-28-07', 'Date: 13 Jan 2028
 s.word('Договор ТЛ-2027-31', contract('ТЛ', long=True), pdf=True)
 s.word('Приложение 6', ['Приложение № 6 от 12.01.2028 к договору транспортной экспедиции № ТЛ-2027-31 от 18.06.2027', 'Ставки на первый квартал 2028 года, маршрут Тяньцзинь – Эрлянь – Лагерная: 389 000 рублей за контейнер 40HC, 268 000 рублей за контейнер 20DC. Маршрут Тяньцзинь – Маньчжурия – Лагерная: 402 000 рублей за контейнер 40HC, 279 000 рублей за контейнер 20DC.', 'НДС 0%. Ставки включают контейнер, тариф по трём странам и перегруз на границе.'])
 s.answer('ТЛ', sender_name=words('tianjindemocycle'), sender_inn=NO, sender_country=d('Китай'), sender_address=words('samplewheel'), receiver_name=words('казаньвелотест|kazanvelotest'), receiver_country=think('Россия'), receiver_address=words('казань', 'спортивная'), route=words('тяньцзинь', 'лагерная'), destination=words('казань|лагерная'),
-         ready_from=d('29.01.2028'), ready_to=d('30.01.2028'), delivery_from=ANY, delivery_to=d('10.03.2028'), cargo=words('велосипед|bicycles'), gng=think('87120000'), tnved=d('8712003000'), origin=d('Китай'), places=d('1005'), net_kg=d('16055'), gross_kg=d('18065'), containers=d('2'), tare_kg=NO, rate=d('389000'), service=words('389000', 'тариф|контейнер'))
+         ready_from=d('29.01.2028'), ready_to=d('30.01.2028'), delivery_from=ANY, delivery_to=d('10.03.2028'), cargo=words('велосипед|bicycles'), gng=think('87120030'), tnved=d('8712003000'), origin=d('Китай'), places=d('1005'), net_kg=d('16055'), gross_kg=d('18065'), containers=d('2'), tare_kg=NO, rate=d('389000'), service=words('389000', 'тариф|контейнер'))
 
 # t5: заказ из 1С старым .xls, вес на все контейнеры в тоннах, цена для клиента рядом, договор на двух языках
 s = Set('t5')
@@ -1160,7 +1160,7 @@ s.excel('Заказ НЛ-000734', [['Заказ клиента НЛ-000734 от 
 s.word('Договор ЕРТ-118', *bilingual('ЕР', OURS, 'Our Logistics Test LLC'), pdf=True)
 s.word('Приложение 12 к ЕРТ-118', ['Приложение № 12 от 18.01.2028 к договору № ЕРТ-118/27 от 03.03.2027', 'Железорудная – Алтынколь – Сиань: 20DC 212 000 рублей, 40HC 301 000 рублей.', 'Железорудная – Достык – Сиань: 20DC 219 000 рублей, 40HC 309 000 рублей.', 'Ставки за контейнер, НДС 0%, включают контейнер Экспедитора, платформу и тариф до станции назначения.'], old='doc')
 s.answer('ЕР', contract=when('ЕР'), registry_number=NO, sender_name=words('тоболагротест'), sender_inn=ANY, sender_country=think('Казахстан'), sender_address=words('рудный', 'элеваторная'), receiver_name=words('xiandemooilmill'), receiver_country=d('Китай'), receiver_address=words('samplegrain'), route=words('железорудная', 'алтынколь', 'сиань'),
-         destination=words('сиань|xian'), ready_from=d('07.02.2028'), ready_to=d('09.02.2028'), delivery_from=ANY, delivery_to=ANY, cargo=words('льна|лен'), gng=think('12040000'), tnved=d('1204009000'), origin=think('Казахстан'), places=d('3000'), net_kg=d('150000'), gross_kg=d('150900'), containers=d('6'), tare_kg=NO, rate=d('212000'),
+         destination=words('сиань|xian'), ready_from=d('07.02.2028'), ready_to=d('09.02.2028'), delivery_from=ANY, delivery_to=ANY, cargo=words('льна|лен'), gng=think('12040090'), tnved=d('1204009000'), origin=think('Казахстан'), places=d('3000'), net_kg=d('150000'), gross_kg=d('150900'), containers=d('6'), tare_kg=NO, rate=d('212000'),
          service=words('212000', 'платформ|тариф'))
 
 # t6: письмо на бланке в RTF, число контейнеров надо посчитать по рулонам, конец погрузки и срок доставки тоже
@@ -1216,7 +1216,7 @@ s.mail('RE Заявка на стекло', 'Ольга Пробная <olga@ste
 s.word('Договор ТЭО-27-045', *modern('ТМ', pages=2), old='doc')
 s.word('Приложение 17', ['Приложение № 17 от 19.01.2028 к договору транспортной экспедиции № ТЭО-27/045 от 14.04.2027', 'Саратов-2 – Озинки – Аламедин, 20 футов: 127 000 рублей.', 'Саратов-2 – Озинки – Ош-1, 20 футов: 139 000 рублей.', 'За один гружёный контейнер, НДС 0%. В стоимости железнодорожный тариф, платформа, контейнер Экспедитора.'], pdf=True)
 s.answer('ТМ', contract=when('ТМ'), sender_name=words('саратовскоестеклотест'), sender_inn=d(me), sender_country=think('Россия'), sender_address=words('саратов', 'стекольщиков'), receiver_name=words('ошстеклотест', net=('бишкек',)), receiver_country=d(['Кыргызстан', 'Киргизия', 'Кыргызская Республика']), receiver_address=words('ош', 'стекольная', net=('чуйская',)),
-         route=words('саратов', 'ош', net=('аламедин',)), destination=words('ош'), ready_from=d('07.02.2028'), ready_to=think('07.02.2028'), delivery_from=ANY, delivery_to=d('03.03.2028'), cargo=words('стекло'), gng=think('70052900'), tnved=d('7005293500'), origin=think('Россия'), places=think('72'), net_kg=think('86400'), gross_kg=think('90000'),
+         route=words('саратов', 'ош', net=('аламедин',)), destination=words('ош'), ready_from=d('07.02.2028'), ready_to=think('07.02.2028'), delivery_from=ANY, delivery_to=d('03.03.2028'), cargo=words('стекло'), gng=think('70052935'), tnved=d('7005293500'), origin=think('Россия'), places=think('72'), net_kg=think('86400'), gross_kg=think('90000'),
          containers=d('4'), tare_kg=NO, rate=d('139000'), service=words('139000', 'тариф|платформ'))
 
 # t9: повторить прошлое поручение по его номеру, но получатель другой и контейнеров меньше
@@ -1250,7 +1250,7 @@ s.word('Invoice ZB-0211', ['COMMERCIAL INVOICE No. ZB-0211', 'Date: 2028-02-11',
 s.word('Договор МТ-204', contract('МТ'), pdf=True)
 s.word('Приложение 27', ['Приложение № 27 от 07.02.2028 к договору № МТ-204 от 18.05.2026', 'Цзыбо – Достык – Черниковка-Восточная: 276 000 рублей за контейнер 40HC, НДС 0%. В ставке платформа, тариф, перегруз на станции Достык.', 'Цзыбо – Достык – Дёма: 274 500 рублей за контейнер 40HC, НДС 0%.'], old='doc')
 s.answer('МТ', sender_name=words('zibodemopump'), sender_inn=NO, sender_country=d('Китай'), sender_address=words('samplefoundry'), receiver_name=words('уфанасостест'), receiver_country=think('Россия'), receiver_address=words('уфа', 'гидравлическая'), route=words('цзыбо', 'черниковка'), destination=words('уфа|черниковка'), ready_from=ANY, ready_to=ANY, delivery_from=ANY,
-         delivery_to=ANY, cargo=words('насос|pumps'), gng=think('84137000'), tnved=d('8413708100'), origin=d('Китай'), places=d('46'), net_kg=d('17940'), gross_kg=d('19320'), containers=d('1'), tare_kg=NO, rate=d('276000'), service=words('276000', 'платформа|тариф'))
+         delivery_to=ANY, cargo=words('насос|pumps'), gng=think('84137081'), tnved=d('8413708100'), origin=d('Китай'), places=d('46'), net_kg=d('17940'), gross_kg=d('19320'), containers=d('1'), tare_kg=NO, rate=d('276000'), service=words('276000', 'платформа|тариф'))
 
 # t12: письмо поставщика по-английски, опасный груз, даты в китайском порядке, вес паллеты, ставка для 9 класса отдельной строкой
 s = Set('t12')
@@ -1285,7 +1285,7 @@ s.word('Договор МТ-204', contract('МТ', long=True), pdf=True)
 s.word('Приложение 26', ['Приложение № 26 от 07.02.2028 к договору № МТ-204 от 18.05.2026', 'Маршрут Ульяновск-3 – Петропавловск – Караганда-Сортировочная, контейнер 40 футов.'], table=[('Вес груза в контейнере', 'Ставка за контейнер, рублей'), ('до 18 тонн', '112 500'), ('свыше 18 тонн', '127 000')], grid=True,
        after=['В ставку входят железнодорожный тариф, предоставление контейнера и платформы. НДС 0%.'])
 s.answer('МТ', sender_name=words('дубравамебельтест'), sender_inn=d(me), sender_country=think('Россия'), sender_address=words('ульяновск', 'столярная'), receiver_name=words('карагандаинтерьертест'), receiver_country=d('Казахстан'), receiver_address=words('караганда', 'мебельщиков'), route=words('ульяновск', 'караганда'), destination=words('караганда'),
-         ready_from=think('28.02.2028'), ready_to=think('29.02.2028'), delivery_from=ANY, delivery_to=ANY, cargo=words('кухонн'), gng=think('94034000'), tnved=d('9403409000'), origin=think('Россия'), places=d('755'), net_kg=d('15240'), gross_kg=d('16750'), containers=d('1'), tare_kg=NO, rate=d('112500'), service=words('112500', 'тариф|платформ'))
+         ready_from=think('28.02.2028'), ready_to=think('29.02.2028'), delivery_from=ANY, delivery_to=ANY, cargo=words('кухонн'), gng=think('94034090'), tnved=d('9403409000'), origin=think('Россия'), places=d('755'), net_kg=d('15240'), gross_kg=d('16750'), containers=d('1'), tare_kg=NO, rate=d('112500'), service=words('112500', 'тариф|платформ'))
 
 # s2: импорт, письмо клиента и проформа с ценами в долларах, получатель «мы сами», похожая станция отправления в тарифе
 s, me = Set('s2'), inn('990007171')
@@ -1320,7 +1320,7 @@ s.excel('Container list', [['Container No.', 'Pallets', 'Net, kg', 'Gross, kg', 
 s.word('Договор ЕРТ-118', *bilingual('ЕР', OURS, 'Our Logistics Test LLC'), pdf=True)
 s.word('Приложение 14 к ЕРТ-118', ['Приложение № 14 от 18.02.2028 к договору № ЕРТ-118/27 от 03.03.2027', 'Сиань – Алтынколь – Электроугли, транзит через Казахстан: 20DC 246 500 рублей, 40HC 352 000 рублей за контейнер.', 'Сиань – Эрлянь – Электроугли, транзит через Монголию: 20DC 251 000 рублей, 40HC 361 000 рублей за контейнер.', 'НДС 0%, включены тариф и платформа.'])
 s.answer('ЕР', contract=when('ЕР'), registry_number=NO, sender_name=words('xiandemoautoparts'), sender_inn=NO, sender_country=d('Китай'), sender_address=words('samplemotor'), receiver_name=words('avtodetaltvertest'), receiver_country=d('Россия'), receiver_address=words('tver|тверь', 'motornaya|моторная'), route=words('сиань', 'алтынколь', 'электроугли'),
-         destination=words('tver|тверь|электроугли|elektrougli'), ready_from=d('10.03.2028'), ready_to=think('10.03.2028'), delivery_from=ANY, delivery_to=d('20.04.2028'), cargo=words('brakediscs|тормозн'), gng=think('87083000'), tnved=d('8708309109'), origin=think('Китай'), places=think('70'), net_kg=think('77220'), gross_kg=think('79320'), containers=d('4'), tare_kg=d('2180'),
+         destination=words('tver|тверь|электроугли|elektrougli'), ready_from=d('10.03.2028'), ready_to=think('10.03.2028'), delivery_from=ANY, delivery_to=d('20.04.2028'), cargo=words('brakediscs|тормозн'), gng=think('87083091'), tnved=d('8708309109'), origin=think('Китай'), places=think('70'), net_kg=think('77220'), gross_kg=think('79320'), containers=d('4'), tare_kg=d('2180'),
          rate=d('246500'), service=words('246500', 'тариф|платформ'))
 
 # s5: заявка сканом, реквизиты отдельными строками
@@ -1381,7 +1381,7 @@ s.text('Заявка из 1С.csv', f"""
 Цена клиенту за контейнер, руб.;128000""", 'cp1251')
 s.word('Договор ТЛ-2027-31', contract('ТЛ', ['3.1. До подписания приложений действуют ставки: Протока – Озинки – Алматы-1, 20 футов, 103 400 рублей за контейнер; Протока – Озинки – Алматы-1, 40 футов, 151 000 рублей за контейнер. В ставку входят железнодорожный тариф и предоставление платформы.'], long=True), pdf=True)
 s.answer('ТЛ', sender_name=words('казачийристест'), sender_inn=d(me), sender_country=think('Россия'), sender_address=words('славянск', 'рисовая'), receiver_name=words('алматыбакалеятест'), receiver_country=think('Казахстан'), receiver_address=words('алматы', 'бакалейная'), route=words('протока', 'алматы'), destination=words('алматы'),
-         ready_from=d('20.03.2028'), ready_to=d('24.03.2028'), delivery_from=ANY, delivery_to=ANY, cargo=words('рис'), gng=think('10063000'), tnved=d('1006309800'), origin=think('Россия'), places=think('3640'), net_kg=think('182000'), gross_kg=think('182910'), containers=d('7'), tare_kg=NO, rate=d('103400'), service=words('103400', 'тариф|платформ'))
+         ready_from=d('20.03.2028'), ready_to=d('24.03.2028'), delivery_from=ANY, delivery_to=ANY, cargo=words('рис'), gng=think('10063098'), tnved=d('1006309800'), origin=think('Россия'), places=think('3640'), net_kg=think('182000'), gross_kg=think('182910'), containers=d('7'), tare_kg=NO, rate=d('103400'), service=words('103400', 'тариф|платформ'))
 
 # s8: ставка меняется с 1 апреля, а груз уходит в конце марта
 s, me = Set('s8'), inn('990007777')
@@ -1391,7 +1391,7 @@ s.word('Договор СЭ-12', contract('СЭ'))
 s.word('ДС 4', ['Дополнительное соглашение № 4 от 15.12.2027 к договору № СЭ-12 от 02.09.2026', 'С 01.01.2028 по 31.03.2028 ставка Экспедитора по маршруту Череповец-2 – Аксарайская – Атырау составляет 97 600 рублей за контейнер 40 футов, включая тариф и платформу.'])
 s.word('ДС 5', ['Дополнительное соглашение № 5 от 10.03.2028 к договору № СЭ-12 от 02.09.2026', 'С 01.04.2028 по 30.06.2028 ставка Экспедитора по маршруту Череповец-2 – Аксарайская – Атырау составляет 104 900 рублей за контейнер 40 футов, включая тариф и платформу.'])
 s.answer('СЭ', sender_name=words('череповецтрубатест'), sender_inn=d(me), sender_country=think('Россия'), sender_address=words('череповец', 'трубная'), receiver_name=words('атыраумонтажтест'), receiver_country=think('Казахстан'), receiver_address=words('атырау', 'монтажников'), route=words('череповец', 'аксарайская', 'атырау'), destination=words('атырау'),
-         ready_from=d('28.03.2028'), ready_to=d('30.03.2028'), delivery_from=ANY, delivery_to=d('20.04.2028'), cargo=words('трубы'), gng=think('73063000'), tnved=d('7306309100'), origin=think('Россия'), places=d('126'), net_kg=d('132300'), gross_kg=d('133560'), containers=d('6'), tare_kg=NO, rate=d('97600'), service=words('97600', 'тариф|платформ'))
+         ready_from=d('28.03.2028'), ready_to=d('30.03.2028'), delivery_from=ANY, delivery_to=d('20.04.2028'), cargo=words('трубы'), gng=think('73063091'), tnved=d('7306309100'), origin=think('Россия'), places=d('126'), net_kg=d('132300'), gross_kg=d('133560'), containers=d('6'), tare_kg=NO, rate=d('97600'), service=words('97600', 'тариф|платформ'))
 
 # s9: импорт из Узбекистана, вес одной коробки, «принимаем мы», срок в пути вместо даты доставки
 s, me = Set('s9'), inn('990007878')
@@ -1405,7 +1405,7 @@ lines, table = classic('ЗС')
 s.word('Договор 05-2027-К', lines, table, grid=True)
 s.word('Приложение 18', ['Приложение № 18 от 15.03.2028 к Договору № 05/2027-К от 12.02.2027', 'Ставки за контейнер, рублей:'], table=[('Маршрут', '20DC', '40HC'), ('Улугбек – Озинки – Кунцево-2', '158 000', '224 000'), ('Улугбек – Озинки – Силикатная', '155 000', '219 500')], grid=True, pdf=True, after=['С учётом тарифа, платформы и охраны. НДС 0%.'])
 s.answer('ЗС', contract=when('ЗС'), sender_name=words('самарканддарытест'), sender_inn=NO, sender_country=d('Узбекистан'), sender_address=words('самарканд'), receiver_name=words('сухофруктыоптомтест'), receiver_country=think('Россия'), receiver_address=words('люберцы', 'складская'), route=words('улугбек', 'кунцево'), destination=words('люберцы|кунцево'),
-         ready_from=think('03.04.2028'), ready_to=think('03.04.2028'), delivery_from=ANY, delivery_to=think('21.04.2028'), cargo=words('изюм'), gng=think('08062000'), tnved=d('0806203000'), origin=think('Узбекистан'), places=d('3600'), net_kg=think('45000'), gross_kg=think('47160'), containers=d('2'), tare_kg=NO, rate=d('224000'), service=words('224000', 'тариф|платформ'))
+         ready_from=think('03.04.2028'), ready_to=think('03.04.2028'), delivery_from=ANY, delivery_to=think('21.04.2028'), cargo=words('изюм'), gng=think('08062030'), tnved=d('0806203000'), origin=think('Узбекистан'), places=d('3600'), net_kg=think('45000'), gross_kg=think('47160'), containers=d('2'), tare_kg=NO, rate=d('224000'), service=words('224000', 'тариф|платформ'))
 
 # s10: импорт из Монголии, запрос по-английски с российским получателем, вес на контейнер
 s, me = Set('s10'), inn('990007979')
@@ -1423,7 +1423,7 @@ s.word('Заявка реф', ['ЗАЯВКА НА РЕФРИЖЕРАТОРНЫЙ
 s.word('Договор ВК-77', contract('ВК', long=True), pdf=True)
 s.word('Приложение 15', ['Приложение № 15 от 20.03.2028 к договору № ВК-77 от 10.11.2026', 'Старомарьевская – Забайкальск – Тяньцзинь, контейнер 40 футов: сухой 163 000 рублей, рефрижераторный 274 000 рублей.', 'В ставку включены тариф, платформа и сопровождение рефрижераторов. НДС 0%.'])
 s.answer('ВК', sender_name=words('птицаставропольятест'), sender_inn=d(me), sender_country=think('Россия'), sender_address=words('ставрополь', 'птичная'), receiver_name=words('tianjindemofrozenfoods'), receiver_country=d('Китай'), receiver_address=words('samplecold'), route=words('старомарьевская', 'забайкальск', 'тяньцзинь'), destination=words('тяньцзинь|tianjin'),
-         ready_from=d('17.04.2028'), ready_to=think('17.04.2028'), delivery_from=ANY, delivery_to=d('25.05.2028'), cargo=words('лапыкуриные'), gng=think('02071400'), tnved=d('0207149100'), origin=think('Россия'), places=d('3400'), net_kg=d('51000'), gross_kg=d('53720'), containers=d('2'), tare_kg=d('4700'), rate=d('274000'), service=words('274000', 'тариф|платформ'))
+         ready_from=d('17.04.2028'), ready_to=think('17.04.2028'), delivery_from=ANY, delivery_to=d('25.05.2028'), cargo=words('лапыкуриные'), gng=think('02071491'), tnved=d('0207149100'), origin=think('Россия'), places=d('3400'), net_kg=d('51000'), gross_kg=d('53720'), containers=d('2'), tare_kg=d('4700'), rate=d('274000'), service=words('274000', 'тариф|платформ'))
 
 # s12: в реестре 1С три заявки, письмо называет нужную, вес в тоннах на контейнер
 s, me = Set('s12'), inn('990008181')

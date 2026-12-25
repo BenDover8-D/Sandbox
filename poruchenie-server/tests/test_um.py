@@ -170,7 +170,7 @@ def test_memory(monkeypatch, tmp_path):
     assert m.state() == {'orders': 1, 'fixes': 2, 'last': 'поручение № 41 от 20.11.2026'} and (os.name == 'nt' or stat.S_IMODE(os.stat(m.path).st_mode) == 0o600)
     found = check.fields({'gng': '47032900', 'cargo': 'Целлюлоза'}, [('x', 'Целлюлоза, ГНГ 47032900')])
     m.correct(found)
-    assert found['gng']['value'] == '47032100' and found['gng']['status'] == 'past' and 'так вы исправили' in found['gng']['note']
+    assert found['gng']['value'] == '47032100' and found['gng']['status'] == 'check' and 'так вы исправили' in found['gng']['note']
     m.clear()
     assert pamyat.Memory().state() == {'orders': 0, 'fixes': 0, 'last': None}
 

@@ -1,5 +1,6 @@
 """Память программы: поля прошлых поручений и исправления человека. Лежит только на этом компьютере, в файле, который открыт только его владельцу.
 Сами документы сюда не попадают. По прошлым поручениям программа заполняет похожую перевозку, а исправленное однажды больше не путает."""
+import collections
 import functools
 import json
 import os
@@ -8,7 +9,9 @@ import threading
 from datetime import date
 
 import llm
+import uchyoba
 from check import squash, to_date, to_number
+from fields import FIELDS
 from strany import country, low
 from uliki import FORM, amount, human, root
 from vyvod import THOUGHT, put, same, stations
@@ -55,12 +58,12 @@ class Memory:
                 saved = json.load(f)
         except (OSError, ValueError):
             saved = {}
-        self.orders, self.fixes = list(saved.get('orders', [])), list(saved.get('fixes', []))
+        self.orders, self.fixes, self.scores = (list(saved.get(k, [])) for k in ('orders', 'fixes', 'scores'))
 
     def save(self):
         part = self.path + '.part'
         with open(os.open(part, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), 'w', encoding='utf-8') as f:
-            json.dump({'orders': self.orders, 'fixes': self.fixes}, f, ensure_ascii=False)
+            json.dump({'orders': self.orders, 'fixes': self.fixes, 'scores': self.scores}, f, ensure_ascii=False)
         os.replace(part, self.path)
 
     def past(self):
@@ -70,40 +73,55 @@ class Memory:
         last = max(self.past(), key=when, default=None)
         return {'orders': len(self.orders), 'fixes': len(self.fixes), 'last': last and title(last)}
 
-    def add(self, id, values, before=None):
-        """Поручение, которое человек проверил и выдал. id: одно и то же поручение могли выгрузить несколько раз. before: что программа поставила сама."""
+    def learned(self):
+        """Чему программа научилась и как часто человек её исправляет: для страницы."""
+        names = {k: n for k, (_, n, _) in FIELDS.items()}
+        recent, earlier = self.scores[-10:], self.scores[-20:-10]
+        share = lambda some: round(100 - 100 * sum(len(s['changed']) for s in some) / max(1, sum(s['all'] for s in some)), 1) if some else None
+        often = collections.Counter(k for s in recent for k in s['changed']).most_common(3)
+        return {'lessons': [uchyoba.told(f, names) for f in reversed(self.fixes[-200:])], 'count': len(recent), 'share': share(recent), 'before': share(earlier) if len(earlier) > 4 else None,
+                'silent': sum(len(s['silent']) for s in recent), 'often': [names[k] for k, _ in often]}
+
+    def forget(self, uid):
+        """Человек увидел в списке лишнюю правку."""
+        with self.lock:
+            self.fixes = [f for f in self.fixes if f.get('uid', '') != uid]
+            self.save()
+
+    def add(self, id, values, before=None, docs=()):
+        """Поручение, которое человек проверил и выдал. id: одно и то же поручение могли выгрузить несколько раз. before: что программа поставила сама, docs: из чего.
+        Из документов запоминаются только подписи строк, из которых человек взял верное число."""
         values = {k: ' '.join(str(v).split()) for k, v in values.items() if str(v or '').strip()}
         with self.lock:
             twin = lambda o: o['id'] == id or values.get('number') and all(squash(o['fields'].get(k, '')) == squash(values.get(k, '')) for k in ('number', 'date', 'forwarder_inn'))
             self.orders = [o for o in self.orders if not twin(o)][-MAX_ORDERS + 1:] + [{'id': id, 'fields': values}]
-            for k in STABLE if before else ():
-                was, now = before.get(k, ''), values.get(k, '')
-                if was and now and squash(was) != squash(now):
-                    self.fixes = [f for f in self.fixes if (f['key'], squash(f['was'])) != (k, squash(was))][-MAX_ORDERS + 1:] + [{'key': k, 'was': was, 'now': now, 'from': title(values)}]
+            if before:
+                self.fixes = uchyoba.learn(self.fixes, id, values, before, docs, STABLE, title(values))
+                self.scores = [s for s in self.scores if s['id'] != id][-199:] + [{'id': id, **uchyoba.score(values, before)}]
             self.save()
 
-    def join(self, orders, fixes):
+    def join(self, orders, fixes, scores=()):
         """Память с другого компьютера. Своё остаётся, одинаковое не повторяется. Возвращает, сколько поручений добавилось."""
         with self.lock:
             key = lambda f: tuple(squash(str(f.get(k, ''))) for k in ('number', 'date', 'forwarder_inn'))
             ids, known = {o['id'] for o in self.orders}, {key(o['fields']) for o in self.orders if o['fields'].get('number')}
             new = [{'id': str(o['id']), 'fields': {k: str(v) for k, v in o['fields'].items()}} for o in orders if o['id'] not in ids and key(o['fields']) not in known]
-            mine = {(f['key'], squash(f['was'])) for f in self.fixes}
+            sign = lambda f: (f['key'], *(squash(str(f.get(k, ''))) for k in ('was', 'good', 'bad')))
+            mine, seen = {sign(f) for f in self.fixes}, {s['id'] for s in self.scores}
             self.orders = (new + self.orders)[-MAX_ORDERS:]
-            self.fixes = ([{k: str(f[k]) for k in ('key', 'was', 'now', 'from')} for f in fixes if f['key'] in STABLE and (f['key'], squash(f['was'])) not in mine] + self.fixes)[-MAX_ORDERS:]
+            self.fixes = ([f for f in fixes if f['key'] in FIELDS and ('now' in f or 'good' in f) and sign(f) not in mine] + self.fixes)[-MAX_ORDERS:]
+            self.scores = ([s for s in scores if s['id'] not in seen] + self.scores)[-200:]
             self.save()
             return len(new)
 
     def clear(self):
         with self.lock:
-            self.orders, self.fixes = [], []
+            self.orders, self.fixes, self.scores = [], [], []
             self.save()
 
-    def correct(self, found):
-        """Ставит то, на что человек уже исправлял такое же значение."""
-        for f in self.fixes:
-            if found[f['key']]['value'] and squash(found[f['key']]['value']) == squash(f['was']):
-                put(found, f['key'], f['now'], f'так вы исправили, {f["from"]}', PAST)
+    def correct(self, found, docs=(), last=True):
+        """Ставит то, на что человек уже исправлял такое же значение в похожей перевозке."""
+        uchyoba.apply(self.fixes, found, docs, last)
 
 
 def earlier(number, docs):

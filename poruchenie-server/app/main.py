@@ -30,6 +30,7 @@ import output  # noqa: E402
 import pachka  # noqa: E402
 import pamyat  # noqa: E402
 import perenos  # noqa: E402
+import poisk  # noqa: E402
 import proshlye  # noqa: E402
 import proverka  # noqa: E402
 import reader  # noqa: E402
@@ -40,7 +41,7 @@ import sverka  # noqa: E402
 import um  # noqa: E402
 from fields import FIELDS, LONG  # noqa: E402
 
-VERSION = '0.9.1'
+VERSION = '0.10'
 MAX_BODY, MAX_DOCS = 200 * 1024 * 1024, 100  # архив может быть больше одного файла
 QUIT_SECONDS = 10 * 60  # страницу закрыли, программа завершается сама
 FORGET_SECONDS = 10 * 60  # поручение выдано, документы и ответ забываются
@@ -62,6 +63,7 @@ class App:
         self.reset()
         self.contracts = stroki.Contracts(self, str(saved.get('list', '')), str(saved.get('folder', '')))
         self.kontur, self.bot, self.exam = kontur.Kontur(), bot.Bot(self), proverka.Exam(self.engine)
+        self.search = poisk.Search(self.engine, lambda: bool(self.job or self.contracts.now or self.exam.now))
         self.gift_path = os.path.join(llm.data_dir(), 'perenos.txt')  # откуда поставили программу: в установщике может лежать перенос с другого компьютера
         if '--perenos' in sys.argv[:-1]:
             with open(self.gift_path, 'w', encoding='utf-8') as f:
@@ -104,7 +106,7 @@ class App:
                 'models': [{k: m[k] for k in ('id', 'title', 'about', 'size', 'url', 'file')} for m in llm.MODELS],
                 'download': {'active': d.active, 'done': d.done, 'total': d.total, 'error': d.error, 'stage': d.stage},
                 'fields': [{'key': k, 'section': s, 'name': n, 'long': k in LONG} for k, (s, n, _) in FIELDS.items()],
-                'list': self.contracts.state(), 'bot': self.bot.state(), 'kontur': self.kontur.state(), 'draft': bool(o and o['place'].get('draft')), 'memory': self.memory.state(), 'exam': self.exam.state(), 'gift': self.gift}
+                'list': self.contracts.state(), 'bot': self.bot.state(), 'kontur': self.kontur.state(), 'draft': bool(o and o['place'].get('draft')), 'memory': self.memory.state(), 'exam': self.exam.state(), 'gift': self.gift, 'find': self.search.state()}
 
     def add(self, name, data, folder=''):
         if len(self.docs) >= MAX_DOCS:
@@ -203,7 +205,7 @@ class App:
         """Человек проверил поручение и забирает его: поля запоминаются для похожих перевозок. Когда забраны все, идёт отсчёт до забывания документов."""
         if o:
             o.update(issued=True, edit={**(o['edit'] or {}), **{k: data[k] for k in ('values', 'containers', 'remarks') if k in data}})
-            self.memory.add(o['id'], data['values'], {k: f['value'] for k, f in o['result']['fields'].items()})
+            self.memory.add(o['id'], data['values'], o['result']['fields'], o['docs'])
         if all(x['issued'] for x in self.orders if x['state'] == 'ready'):
             self.issued = time.time()
 
@@ -378,6 +380,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 app.issue(app.order(data.get('order', '')), data)
             elif path == '/api/memory/clear':
                 app.memory.clear()
+            elif path == '/api/memory/learned':
+                return self.reply(app.memory.learned())
+            elif path == '/api/memory/forget':
+                app.memory.forget(str(data.get('uid', '')))
+                return self.reply(app.memory.learned())
             elif path == '/api/excel':
                 o = app.order(data.get('order', ''))
                 app.issue(o, data)
@@ -430,6 +437,15 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 done = perenos.load(app, file, folder)
                 app.unpacked()
                 return self.reply(done)
+            elif path == '/api/find':
+                app.search.ask(data['query'])
+            elif path == '/api/find/add':
+                if folder := data.get('path') or choose('Выберите папку, в которой искать документы', folder=True):
+                    app.search.add(folder)
+            elif path == '/api/find/remove':
+                app.search.remove(data['path'])
+            elif path == '/api/find/open':
+                app.search.reveal(data['id'], data.get('folder'))
             elif path == '/api/move/skip':
                 app.unpacked()
             elif path == '/api/ai/check':
@@ -611,6 +627,7 @@ def main():
         server.serve_forever()
     finally:
         app.bot.stop()
+        app.search.stop()
         app.engine.stop()
         os.remove(run_file)
         lock.close()

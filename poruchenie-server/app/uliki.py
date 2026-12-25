@@ -352,6 +352,11 @@ ONWARD = r'\s(?:[–—-]|в|на|со?|из|от|до|по|ко?|у|за|для
 BOX_NO = r'\W*(?:\d{1,2}[.)]\s*)?[A-Z]{4}\s?\d{6,7}\b'  # строка списка начинается с номера контейнера
 
 
+def _bare(line):
+    """Строка начинается с суммы в рублях"""
+    return re.match(rf'\W*{NUMBER}\s*(?:{MONEY})', low(line))
+
+
 def paragraphs(text, kind='pdf'):
     """PDF режет предложение на строки. Здесь оно снова одно, чтобы «каждый контейнер» и его вес оказались рядом. В письме (kind='mail') строки соединяются, только если они явно обрезаны по ширине."""
     out, lines, ends = [], text.split('\n'), 0
@@ -361,7 +366,7 @@ def paragraphs(text, kind='pdf'):
         last = out[-1] if out else ''
         fits = not 45 < wide < 130 or not wide * 0.8 < ends < wide * 1.5 or ends + len(line.split(' ')[0]) + 1 <= wide * 0.95  # следующее слово поместилось бы, значит строку закончили нарочно
         open_ = re.search(r'[^.;:!?|]$', last)
-        cut = kind == 'pdf' and re.search(r'(^|\s)(г|ул|д|пр|пер|наб|обл|пос|стр|корп|офис|им)\.$|[,-]$', last)
+        cut = kind == 'pdf' and re.search(r'(^|\s)(г|ул|д|пр|пер|наб|обл|пос|стр|корп|офис|им)\.$|\b(?:20|40|45)[ -]?фут\.$|[,-]$', last)
         label = kind == 'mail' and re.match(r'[^\W\d][^\s.:;,|()–—]*(?:\s+[^\s.:;,|()–—]+){0,3}\s*(?::|\s[–—-]\s)\s*\S', line) and not re.search(HANGING, last)  # «код груза – 081066» в письме начинает новую строку и с маленькой буквы
         soft = open_ and re.match(r'(?!\d{1,2}[.)]\s)[а-яёa-z0-9(«"]', line) and (kind == 'pdf' or not fits and not label)  # «2) 20 мест» это новый пункт
         full = open_ and not fits and (kind == 'pdf' or re.search(HANGING, last)) and re.match(r'[А-ЯЁA-Z№]', line) and not re.match(r'\W*[А-ЯЁA-Z][^|:]{1,45}:|[А-ЯЁA-Z\W\d]{6,}$', line) and not HEADING.match(low(line)) and not HEADING.match(low(last))
@@ -370,7 +375,8 @@ def paragraphs(text, kind='pdf'):
         onward = last.count(' ') > 1 and re.search(ONWARD, low(last)) and (re.search(r'\s[–—-]$', last) or not re.match(r'\W*[А-ЯЁA-Z][^|:]{1,45}:', line))
         narrow = kind == 'pdf' and 30 < wide <= 45 and open_ and ends + len(line.split(' ')[0]) + 1 > wide * 0.95 and re.match(r'(?!\d{1,2}[.)]\s)[а-яё\d]', line)  # узкий столбец
         way = kind == 'pdf' and open_ and (not fits or re.search(r'(?:\S+\s+){3}[А-ЯЁA-Z][\w-]+$', last)) and re.match(r'[–—-]\s+[А-ЯЁA-Z][^:]*$', line) and not re.match(r'\W*[–—-]\s', last) and not re.match(r'[–—-]\s', ''.join(lines[i + 1:i + 2]))  # «Грузовой» и на новой строке «– Достык»
-        if (len(last) > (35 if re.match('[а-яё]', line) else 45) and (cut or soft or full) or name or torn or onward or narrow or way) and ' | ' not in last + line and not re.match(ITEM, low(line)) and not re.match(BOX_NO, line):
+        price = re.search(r'[а-яё][^|]*:$', last) and _bare(line) and not _bare(''.join(lines[i + 1:i + 2]))  # «ставка Барнаул – Тяньцзинь, контейнер 20 футов:» и сумма на новой строке
+        if (len(last) > (35 if re.match('[а-яё]', line) else 45) and (cut or soft or full) or name or torn or price or onward or narrow or way) and ' | ' not in last + line and not re.match(ITEM, low(line)) and not re.match(BOX_NO, line):
             out[-1] = last + ('' if last.endswith('-') else ' ') + line
         else:
             out.append(line)
@@ -381,7 +387,8 @@ def paragraphs(text, kind='pdf'):
 def joined(docs):
     """Документы с целыми предложениями. В Word и Excel абзацы и ячейки и так целые."""
     kind = lambda name: 'solid' if re.search(r'\.(docx?|rtf|odt|xlsx?|xlsm|csv)$', name.lower()) else 'mail' if re.search(r'\.(txt|eml|msg|html?)$', name.lower()) else 'pdf'
-    return [(name, text if kind(name) == 'solid' else paragraphs(text, kind(name))) for name, text in docs]
+    spaced = lambda text: re.sub(r'(?<=[а-яё\d)])[–—](?=[А-ЯЁ][а-яё]{2})', ' – ', text)  # «Барнаул–Достык–Тяньцзинь» это тоже путь
+    return [(name, spaced(text if kind(name) == 'solid' else paragraphs(text, kind(name)))) for name, text in docs]
 
 
 SUM = rf'(?<![\d№/.-])({NUMBER})(?![\d/]|\s*(?:%|кг|т\b|сут|дн|шт|фут|мест))'
@@ -424,16 +431,20 @@ def _heads(top, sub):
     return out
 
 
+ONLY_SIZE = rf'(?:\W*(?:контейнер\w*|порожн\w*|гружен\w*|за|в|ст|1\s?[xх]|фут\w*|руб\w*|hc|hq|dc|dv|gp|high|cube|стандарт\w*|обычн\w*|высок\w*|универсальн\w*|(?:до|свыше|от|более)\s\d\d(?:[.,]\d)?\s?т\w*|(?:{SIZE})\w*))+\W*'
+
+
 def _columns(cells, titled):
     """Столбцы таблицы, где стоит цена: [(номер, размеры, порожний ли, с НДС ли)]. titled: про ставки сказано строкой над таблицей."""
     out, priced = [], any(re.search(PRICE, low(c)) or re.search(RUB, low(c)) and (feet(c) or re.search('контейнер|порожн|гружен', low(c))) for c in cells)
     if re.search(f'{EXTRA}|{FINE}', low(' | '.join(cells))):
         return []
-    for i, c in enumerate(map(low, cells)):
-        tax = re.search(r'\bндс\b|\bvat\b', c)
+    sums = any(re.search('контейнер|размер|^тип|маршрут|направлен', low(c)) for c in cells) and any(re.search('контейнер|размер|^тип', low(c)) for c in cells)
+    for i, c in enumerate(soft(low(x)) for x in cells):
+        tax = re.search(r'\bндс\b(?!\s*\(?0)|\bvat\b(?!\s*\(?0)', c)  # «Цена, руб. (НДС 0%)» это сама цена
         if tax and not re.search(r'\bбез\b|\bс\b|вкл|учет|excl|incl', c):  # столбец самого налога
             continue
-        if re.search(PRICE, c) and not re.search('услови|включ|валют|срок', c) or (priced or titled) and (tax or re.fullmatch(rf'\W*(?:контейнер\w*\W*)?(?:за\s+)?(?:{SIZE})\w*\W*(?:руб\w*\W*)?', c) or (feet(c) or _state(c) is not None) and re.fullmatch(rf'(?:\W*(?:контейнер\w*|порожн\w*|гружен\w*|за|в|футов\w*|руб\w*|(?:{SIZE})\w*))+\W*', c)):
+        if (re.search(PRICE, c) or sums and re.match(r'\W*сумм', c)) and not re.search('услови|включ|валют|срок', c) or (priced or titled) and (tax or re.fullmatch(rf'\W*(?:контейнер\w*\W*)?(?:за\s+)?(?:{SIZE})\w*\W*(?:руб\w*\W*)?', c) or (feet(c) or _state(c) is not None) and re.fullmatch(rf'{ONLY_SIZE}', c)):
             out.append((i, feet(c), _state(c), None if not tax else not re.search(r'\bбез\b|excl', c), cold(c)))
     return out
 
@@ -479,6 +490,26 @@ def load(t):
     return (float(more[1].replace(',', '.')) - (more[0].startswith('от')) * .001 if more else 0, float(less[1].replace(',', '.')) if less else 99) if more or less else None
 
 
+PAPER = r'(?P<kind>дополнительн\w+\s+соглашени\w*|доп\.?\s?соглашени\w*|\bд/?с\b|приложени\w*|протокол\w*|спецификаци\w*|соглашени\w*)(?:\s+(?:согласовани\w+|ставок|тариф\w*|цен\w*|договорн\w+|стоимост\w*|об?|изменени\w+))*\s*(?:№|n|no\.?)\s*(?P<no>[\w/.-]*\w)(?:\s+от\s+[\d.]+(?:\s?г\.?)?)?'
+ENDED = r'утрачива\w+ силу|утратил\w* силу|прекраща\w+ (?:сво[её] )?действи|(?:больше )?не (?:действует|применяется)|отменя[ею]тся|отмен[её]н|аннулиру[ею]тся|аннулирован|недействител'
+
+
+def revoked(docs):
+    """Какие соглашения и приложения другим документом отменены: {(вид, номер): с какого дня или None}. «Дополнительное соглашение № 8 утрачивает силу», «взамен приложения № 5»"""
+    out = {}
+    for _, text in docs:
+        t = low(text.replace('\n', ' '))
+        for m in [*re.finditer(rf'{PAPER}(?:\s+к\s+договору[^.;:]{{0,60}}?)?\s*(?:с\s+(?P<a>\d{{1,2}}\.\d{{1,2}}\.\d{{4}})\s*(?:г\.?\s*)?)?(?:{ENDED})\w*(?:\s+с\s+(?P<b>\d{{1,2}}\.\d{{1,2}}\.\d{{4}}))?', t),
+                  *re.finditer(rf'(?:\bвзамен|\bзаменя[ею]т|\bвместо|(?:{ENDED})\w*(?:\s+с\s+(?P<a>\d{{1,2}}\.\d{{1,2}}\.\d{{4}}))?)\s*(?:(?:собой|ранее|действующ\w+|подписанн\w+|прежн\w+|стар\w+)\s+){{0,3}}{PAPER}', t)]:
+            g = m.groupdict()
+            out[_paper(g['kind']), squash(g['no'])] = to_date(g.get('a') or g.get('b') or '') or None
+    return out
+
+
+def _paper(kind):
+    return 'дс' if re.search('соглаш|^д', kind) else kind[:6]
+
+
 def rates(docs):
     """Все ставки из документов с условиями: [{sum, file, line, date, title, sizes, empty, dead, about, span, tax}]. Дата и название берутся из заголовка договора, приложения или соглашения.
     span: за какие отправки ставка действует, tax: сумма с НДС (True), без него (False) или не сказано (None)."""
@@ -486,6 +517,7 @@ def rates(docs):
     for name, text in docs:
         title, when, columns, width, route, named, valid, given, above, top, over = '', None, [], 0, '', -9, None, None, None, (-9, []), ''
         written = sroki.written(text)
+        priced = bool(re.search(rf'{PRICE}|{RUB}', low(text))) and not re.search(r'\bмасс[аы]\b|\bвес\b|нетто|брутто', low(text))  # в документе говорят о ценах, а не о весе
         for number, line in enumerate(text.split('\n')):
             t, cells = low(plainly(line)), _cells(line)
             if m := HEADING.match(t):
@@ -496,12 +528,14 @@ def rates(docs):
                 named = number
                 if t.rstrip().endswith(':'):  # «Ставки, руб. за контейнер 40HC:», а ниже строки «станция – станция: сумма»
                     over = '' if re.search(FOREIGN, t) and not re.search(MONEY, t) else line
+            elif not cells and t.rstrip().endswith(':') and feet(line) and re.search(MONEY, t):  # «Контейнер 40HC, рублей за единицу:» под «Ставками за 20DC»
+                named, over = number, line
             day = when or written
             item = lambda n, s, about, sizes, empty, dead, tax=None, near='': {'sum': n, 'file': name, 'line': line, 'date': when, 'title': title, 'sizes': sizes, 'empty': empty, 'dead': dead, 'tax': tax,
                                                                      'about': about + ' ' + (route if 'маршрут' not in t else ''), 'span': sroki.span(near, day) or sroki.span(s, day) or valid, 'whose': near and owner(low(near)) or owner(low(about)) or owner(low(over)), 'risky': risky(low(near or about)), 'cold': cold(low(near or about)), 'liquid': liquid(low(near or about)), 'load': load(low(near or about)), 'many': False, 'label': ''}
             if top[0] == number - 1 and 1 < len(cells) <= width and not cells[0] and not re.search(r'\d{4}', re.sub(r'\s', '', line)):
                 cells = _heads(top[1], cells)
-            if len(cells) > 1 and not re.search(r'\d{4}', re.sub(r'\s', '', line)) and (fresh := _columns(cells, number - named < 4)):
+            if len(cells) > 1 and not re.search(r'\d{4}', re.sub(r'\s', '', line)) and (fresh := _columns(cells, number - named < 4 or priced and sum(bool(feet(c) and re.fullmatch(ONLY_SIZE, soft(low(c)))) for c in cells) > 1)):
                 columns, width, above, top = fresh, len(cells), None, (number, cells)
                 given = next((i for i, c in enumerate(cells) if re.search('включ|вход[ия]т|услови|состав', low(c))), None)
                 about = given is not None and not re.search('включ|вход[ия]т', low(cells[given]))
@@ -519,13 +553,13 @@ def rates(docs):
                                 None if 'ндс' not in o else not re.search(r'без (?:учета )?ндс', o), over) | {'many': True})
                 continue
             if not re.search(PRICE + '|' + RUB, t) or not re.search(MONEY, t):
-                if re.search(r'\bставк|цен[аы]|стоимост|услови', t) and re.search('действ|применя|период|отправ', t) and not re.search('договор', t) and (d := sroki.span(line, day)):  # срок действия отдельной фразой
+                if (re.search(r'\bставк|цен[аы]|стоимост|услови', t) and re.search('действ|применя|период|отправ', t) or re.search(r'вступа\w+ в (?:силу|действие)', t)) and not re.search('договор', t) and (d := sroki.span(line, day)):  # срок действия отдельной фразой
                     valid = d
                     for r in out:
                         if (r['file'], r['title'], r['span']) == (name, title, None):
                             r['span'] = d
                 continue
-            for part in re.split(r'(?<=[.;])\s+(?=[А-ЯЁA-Z\d])', line):
+            for part in re.split(r'(?<=[.;])(?<!\bфут\.)\s+(?=[А-ЯЁA-Z\d])|(?<=\bфут\.)\s+(?!(?:HC|HQ|DC|DV|GP|High)\b)(?=[А-ЯЁA-Z])', line):
                 p, before = re.sub(INDEX + r'|№\W{0,3}\d+|\(\s*(?:(?:код|еср|esr)\W{0,3}(?:станции\W{1,3})?)?\d{5,6}\s*\)|\b(?:код|еср|esr)\W{0,3}(?:станции\W{1,3})?\d{4,8}(?!\d)', lambda m: '#' * len(m[0]), low(plainly(part))), 0  # не деньги
                 rub = lambda m: amount(m[1], bool(re.match(r'\s*тыс', p[m.end():])))
                 moved = re.search(rf'\b(?:со?|вместо)\s+{SUM}(?:\s*(?:{MONEY})[а-я]*\.?)?(?=\s*,?\s+(?:на|до|теперь|будет)\s+{SUM})', p) if re.search('меня|измен|повы[шс]|сни[жз]|увелич|уменьш|индекс|теперь|вместо', p) else None
@@ -546,6 +580,14 @@ def rates(docs):
                     dead = bool(re.search(DEAD, head[-60:]) or re.search('не применя|утрачива|отмен', tail[:60]) or re.search(f'{FINE}|{EXTRA}', p[:m.start()]) or before and rub(m) < rub(hits[0]) and re.search(SMALL, head[-60:]) or re.search(PART, head) or re.search(CHEAPER, head) or not re.search(r'\bставк|тариф|перевоз', head) and re.match(APART, tail) or re.match(rf'\s*(?:{MONEY})[а-я]*\.?[^.,;]{{0,20}}(?:\s(?:в|за)\s+(?:кажд\w+\s+|один\s+|1\s+)?|\s*/\s*)(?:сут|день|teu\b|тэу\b|дфэ\b)', tail))
                     out.append(item(rub(m), part, own(m, end), sizes or feet(p) or feet(over), empty, dead, near=head if len(hits) > 1 else '') | {'many': len(chains) > 1, 'label': head if before and not behind and len(chains) < 2 else ''} | ({'date': written, 'title': f'письмо от {written:%d.%m.%Y}'} if moved and written and not when else {}))
                     before = m.end()
+    gone = revoked(docs)
+    for r in out if gone else ():
+        m = re.match(rf'\W*{PAPER}', low(r['title']))
+        if m and (key := (_paper(m['kind']), squash(m['no']))) in gone:
+            if not gone[key]:
+                r['dead'] = True
+            elif not r['span'] or not r['span'][1] or r['span'][1] >= gone[key]:
+                r['span'] = (r['span'] or (None, None))[0], gone[key] - timedelta(1)
     return out
 
 

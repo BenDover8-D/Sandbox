@@ -215,6 +215,26 @@ rows = lst()['rows']
 assert rows['8']['number'] == want['number'] and rows['8']['status'] == 'согласован' and rows['6']['status'] == 'не согласован' and rows['6']['notes']
 assert call('GET', '/api/list/file')[1] == open(LIST, 'rb').read()
 print('в список записано:', json.dumps(rows['8'], ensure_ascii=False))
+
+# поиск документов: папка с файлами разных видов, просьба своими словами, название компании латиницей
+find, t = lambda: state()['find'], time.time()
+assert call('POST', '/api/find/add', {'path': os.path.join(ROOT, 'primer', 'ekzamen')})[0] == 200
+while (f := find())['now'] or not f['all'] or f['read'] + f['bad'] < f['all']:
+    assert time.time() - t < 900, f
+    time.sleep(1)
+print(f'поиск прочитал файлов {f["read"]} за {time.time() - t:.0f} с')
+for query, name in (('договор с Portline', 'Договор 117-ТЭО.pdf'), ('приложение, где едут в Улугбек', 'Приложение 15.docx')):
+    t = time.time()
+    assert call('POST', '/api/find', {'query': query})[0] == 200
+    quick = [x['name'] for x in find()['job']['results']]
+    while find()['job']['stage']:
+        assert time.time() - t < 600
+        time.sleep(1)
+    j = find()['job']
+    print(f'поиск «{query}»: сразу {quick[:2]}, с ИИ за {time.time() - t:.0f} с {[x["name"] for x in j["results"][:2]]}, {j["why"] or j["error"]}')
+    assert name in quick[:3] and j['ai'] and name in [x['name'] for x in j['results'][:3]]
+call('POST', '/api/find/remove', {'path': os.path.join(ROOT, 'primer', 'ekzamen')})
+assert find()['all'] == 0
 stop.set()
 print('сетевые соединения за всё время (свой адрес, чужой адрес):', sorted(net))
 local = {'127.0.0.1', '[::1]'}

@@ -39,7 +39,7 @@ summary{cursor:pointer}
 </style></head><body><main>
 <h1>Поручение экспедитору</h1>
 <div class="soft noprint"><span id="where">Программа читает документы на этом компьютере и никуда их не отправляет.</span> Поручение программа готовит как черновик, проверяет и подписывает человек.</div>
-<div class="tabs noprint" role="tablist"><button role="tab" id="t1" aria-selected="true" aria-controls="p1">Поручение</button><button role="tab" id="t2" aria-selected="false" aria-controls="p2">Список договоров</button><button role="tab" id="t3" aria-selected="false" aria-controls="p3">Telegram-бот</button><button role="tab" id="t4" aria-selected="false" aria-controls="p4">Контур</button><button role="tab" id="t5" aria-selected="false" aria-controls="p5">Настройки</button></div>
+<div class="tabs noprint" role="tablist"><button role="tab" id="t1" aria-selected="true" aria-controls="p1">Поручение</button><button role="tab" id="t6" aria-selected="false" aria-controls="p6">Поиск документов</button><button role="tab" id="t2" aria-selected="false" aria-controls="p2">Список договоров</button><button role="tab" id="t3" aria-selected="false" aria-controls="p3">Telegram-бот</button><button role="tab" id="t4" aria-selected="false" aria-controls="p4">Контур</button><button role="tab" id="t5" aria-selected="false" aria-controls="p5">Настройки</button></div>
 <div id="old" class="card" hidden>Этот браузер слишком старый. Скопируйте адрес страницы и откройте его в Edge или Chrome.</div>
 <script>if(!window.fetch)document.getElementById('old').hidden=false</script>
 
@@ -85,8 +85,20 @@ summary{cursor:pointer}
 <section class="card noprint"><h2>Память о прошлых поручениях</h2><p id="mInfo"></p>
 <div class="row"><button id="mAdd">Загрузить прошлые поручения</button><button id="mClear">Очистить память</button><input type="file" id="mFile" multiple hidden accept=".zip,.xml,.pdf"></div>
 <div id="mDone" class="card done" role="status" hidden></div><div id="mBad" class="err" role="alert" hidden></div>
+<p id="lShare" hidden></p>
+<details id="lBox" style="margin:12px 0" hidden><summary>Чему программа научилась на ваших исправлениях</summary><p class="small soft">Одно исправление программа пробует только в похожей перевозке и просит сверить. После второго такого же ставит сама. Если правка была случайной, нажмите «Забыть».</p><ul id="lList" style="padding-left:20px;margin:8px 0"></ul></details>
 <p class="small soft">Программа запоминает поля поручения, когда вы его забираете: скачиваете Excel или XML, создаёте черновик. В похожей перевозке она подставит стороны, договор, коды и ставку, если в документах их нет, и пометит «из прошлых поручений». Исправляйте поля здесь, а не в Excel: тогда исправление тоже запомнится. Чтобы память не начиналась с нуля, загрузите старые поручения из Контура: XML или печатную форму PDF, можно одним архивом ZIP. Память лежит только на этом компьютере, самих документов в ней нет.</p></section></div>
 
+<div id="p6" role="tabpanel" aria-labelledby="t6" class="noprint" hidden>
+<section class="card"><h2>Найти документ</h2>
+<p>Напишите своими словами, что нужно: вид документа, компания, месяц, сумма или номер. Название файла знать не надо, программа ищет по тому, что написано внутри.</p>
+<form class="row" id="qForm" style="flex-wrap:nowrap"><input type="text" id="qText" aria-label="Какой документ нужен" placeholder="акт от Евросиба за март на 480 000" maxlength="500" autocomplete="off"><button class="main" type="submit" id="qGo">Найти</button></form>
+<div id="qsErr" class="err" role="alert" hidden></div><p id="qState" role="status" style="color:var(--soft);font-size:13px;margin:12px 0 0"></p>
+<ol id="qList" style="list-style:none;padding:0;margin:8px 0 0"></ol><p id="qAi" style="color:var(--soft);font-size:13px;margin-bottom:0" hidden>ИИ не подключён, поэтому программа ищет только по словам. С ИИ она ещё сверит найденное с вашей просьбой и догадается о других написаниях названий.</p></section>
+<section class="card"><h2>Где искать</h2><p id="qInfo"></p><ul id="qFolders" style="list-style:none;padding:0;margin:0"></ul>
+<div class="row"><button id="qfAdd">Добавить папку</button></div><div id="qfErr" class="err" role="alert" hidden></div>
+<details style="margin-top:12px"><summary>Указать путь вручную</summary><div class="row" style="flex-wrap:nowrap"><input type="text" id="qPath" aria-label="Папка для поиска" placeholder="\\server\share"><button id="qAdd2" style="white-space:nowrap">Добавить</button></div></details>
+<p style="color:var(--soft);font-size:13px;margin-bottom:0">Файлы в папках программа только читает: не меняет, не переносит и не удаляет. Она видит те же папки, что и вы под своим именем в Windows.</p></section></div>
 <div id="p2" role="tabpanel" aria-labelledby="t2" class="noprint" hidden>
 <section class="card"><h2>Файл Excel со списком</h2><p id="lInfo"></p>
 <div class="row"><button id="lPick">Выбрать файл</button><button id="lGet">Получить список договоров</button></div>
@@ -147,7 +159,7 @@ summary{cursor:pointer}
 <div class="row" style="flex-wrap:nowrap"><input type="text" id="vFrom" aria-label="Файл переноса" placeholder="D:\Перенос программы.zip"><input type="text" id="vDir" aria-label="Папка для списка и договоров" placeholder="D:\Договоры отдела"><button id="vLoad2" style="white-space:nowrap">Загрузить отсюда</button></div></details></section>
 <section class="card"><h2>Проверка компьютера</h2><p style="margin-top:0">Программа посмотрит, открыты ли с этого компьютера нужные адреса и хватает ли места и памяти.</p><div class="row"><button id="zGo">Проверить компьютер</button></div><ul id="zList"></ul></section></div>
 
-<p class="small soft noprint">Заявки, выгрузки и другие документы программа держит только в оперативной памяти и забывает через 10 минут после выдачи поручения или при закрытии. На диск она сохраняет поля выданных поручений и ваши исправления, список договоров, его прежние копии, сами договоры с листами согласования и свои настройки.</p>
+<p class="small soft noprint">Заявки, выгрузки и другие документы программа держит только в оперативной памяти и забывает через 10 минут после выдачи поручения или при закрытии. На диск она сохраняет поля выданных поручений и ваши исправления, список договоров, его прежние копии, сами договоры с листами согласования, текст документов из папок, где вы ищете, и свои настройки.</p>
 <p class="small soft noprint">Версия <span id="ver"></span>. ИИ: <span id="mname"></span>. Служебная папка: <code id="ddir"></code>
 <button class="link small" id="quit">Закрыть программу</button></p>
 <div id="paper"></div></main><script>
@@ -160,7 +172,7 @@ timer=setTimeout(tick,S.job||S.list&&S.list.now||S.download&&S.download.active?1
 function draw(){document.title=(S.job&&S.job.of>1?`${S.job.no} из ${S.job.of}: `:'')+'Поручение экспедитору';$('ver').textContent=S.version;$('ddir').textContent=S.data;$('mdir').textContent=S.models_dir;$('mname').textContent=S.model||'не установлен';
 for(const i of['company','company2'])if(document.activeElement!==$(i))$(i).value=S.company;
 if(!$('kBy').length){$('kBy').append(...Object.entries(S.transports).map(([k,v])=>el('option',{value:k,textContent:v})));$('kBy').value=S.transport;$('kWho').value=S.signer}
-const need=!S.model||tab===5&&!S.spare;show('modelCard',need||S.download.active);$('modelHead').textContent=S.model?'Запасная модель ИИ':'Нужен ИИ';$('modelWhy').textContent=S.model?'Скачайте её, чтобы программа работала и тогда, когда сервер с ИИ не отвечает.':'Скачайте модель на этот компьютер. Если ИИ уже работает на сервере компании, подключите его на вкладке «Настройки».';
+const need=!S.model||tab===5&&!S.spare;show('modelCard',tab<6&&need||S.download.active);$('modelHead').textContent=S.model?'Запасная модель ИИ':'Нужен ИИ';$('modelWhy').textContent=S.model?'Скачайте её, чтобы программа работала и тогда, когда сервер с ИИ не отвечает.':'Скачайте модель на этот компьютер. Если ИИ уже работает на сервере компании, подключите его на вкладке «Настройки».';
 if(!$('modelList').children.length)for(const m of S.models){
  $('modelList').append(el('div',{className:'row'},el('button',{className:$('modelList').children.length?'':'main',textContent:'Скачать '+gb(m.size),onclick:()=>post('/api/download',{id:m.id}).then(tick)}),el('span',{},m.title+'. '+m.about)));
  $('mlinks').append(el('li',{},el('a',{href:m.url,textContent:m.file,rel:'noreferrer'}),' '+gb(m.size)))}
@@ -171,7 +183,7 @@ $('fill').disabled=!S.docs.length||!S.model||!!S.job||busy>0||many&&!S.plan.todo
 show('job',S.job||busy);if(S.job){const j=S.job,s=Math.round(Date.now()/1000-j.started),done=j.no-1+j.part;$('job').querySelector('i').style.width=100*done/j.of+'%';
 $('jobText').textContent=(j.of>1?`Поручение ${j.no} из ${j.of}: `:'')+j.stage+(j.part?' '+Math.round(100*j.part)+'%':'')+', прошло '+Math.floor(s/60)+' мин '+s%60+' с'+(j.no>1?', осталось примерно '+Math.max(1,Math.round(s/60/(j.no-.5)*(j.of-done)))+' мин':'')}else if(busy)$('jobText').textContent='Читаю файлы, сканы читаются дольше';show('cancel',S.job);
 show('err',S.error);$('err').textContent=S.error;show('forget',S.forget);$('forget').textContent=`${S.orders.length?'Поручения выданы':'Поручение выдано'}. Через ${S.forget} мин программа забудет документы и ${S.orders.length?'эти черновики':'этот черновик'}. Забыть сейчас: кнопка «Начать заново».`;
-drawOrders();drawList();drawBot();drawKontur();drawMemory();drawAi();drawGift();const id=S.result?opened+JSON.stringify(S.result):'';if(id!==shown){shown=id;S.result?result(S.result):show('resultCard',0)}}
+drawOrders();drawList();drawBot();drawKontur();drawMemory();drawLearned();drawAi();drawGift();drawFind();const id=S.result?opened+JSON.stringify(S.result):'';if(id!==shown){shown=id;S.result?result(S.result):show('resultCard',0)}}
 
 // Документы и поручения пачки
 let listed='';function drawDocs(){const p=S.plan,many=p.units.length>1&&!busy,now=JSON.stringify([S.docs,p,!!S.job,many]);if(now===listed)return;listed=now;
@@ -252,16 +264,33 @@ el('div',{className:'row'},copy),el('div',{className:'small soft',style:'margin-
 $('qAdd').onclick=()=>$('qFile').click();$('qFile').onchange=async e=>{const f=e.target.files[0];e.target.value='';if(!f)return;cmp=null;drawCompare();show('qErr',0);$('qAdd').disabled=true;let bad='';
 try{const r=await fetch('/api/compare',{method:'POST',headers:{...H,'X-Name':encodeURIComponent(f.name),'X-Order':opened},body:f}),a=await r.json();r.ok?cmp=a:bad=f.name+': '+a.error}catch(x){bad=f.name+': не удалось прочитать'}
 $('qErr').textContent=bad;show('qErr',bad);$('qAdd').disabled=false;drawCompare()};
-let tab=1;const go=n=>{tab=n;for(const i of[1,2,3,4,5]){show('p'+i,i===n);$('t'+i).setAttribute('aria-selected',i===n)}if(S.version)draw()};$('t1').onclick=()=>go(1);$('t2').onclick=()=>go(2);$('t3').onclick=()=>go(3);$('t4').onclick=()=>go(4);$('t5').onclick=()=>go(5);
+let tab=1;const go=n=>{tab=n;for(const i of[1,2,3,4,5,6]){show('p'+i,i===n);$('t'+i).setAttribute('aria-selected',i===n)}if(S.version)draw()};$('t1').onclick=()=>go(1);$('t2').onclick=()=>go(2);$('t3').onclick=()=>go(3);$('t4').onclick=()=>go(4);$('t5').onclick=()=>go(5);$('t6').onclick=()=>{go(6);$('qText').focus()};
 
 // Память о прошлых поручениях
 let sure=0;function drawMemory(){const m=S.memory;$('mInfo').textContent=m.orders?`Помню поручений: ${m.orders}, ваших исправлений: ${m.fixes}. Последнее: ${m.last}.`:'Пока пусто.';
 $('mClear').disabled=!m.orders&&!m.fixes;$('mClear').textContent=sure>Date.now()?'Точно очистить? Вернуть нельзя':'Очистить память'}
+let learnt='';async function drawLearned(){const m=S.memory,k=m.orders+'/'+m.fixes+'/'+m.last;if(k===learnt)return;learnt=k;let a;try{const r=await post('/api/memory/learned');a=await r.json()}catch(x){learnt='';return}showLearned(a)}
+function showLearned(a){$('lShare').textContent=a.count?`Без ваших исправлений осталось ${String(a.share).replace('.',',')}% полей, это по последним поручениям: ${a.count}.`+(a.before!=null?` До этого было ${String(a.before).replace('.',',')}%.`:'')+(a.often.length?` Чаще всего вы правите: ${a.often.join(', ')}.`:''):'';show('lShare',a.count);
+$('lList').replaceChildren(...a.lessons.map(x=>{const b=el('button',{textContent:'Забыть'});b.addEventListener('click',async()=>{b.disabled=true;const r=await post('/api/memory/forget',{uid:x.uid});if(r.ok){showLearned(await r.json());await tick()}else b.disabled=false});const li=el('li',{textContent:x.text+' '});li.append(b);return li}));show('lBox',a.lessons.length)}
 $('mAdd').onclick=()=>$('mFile').click();$('mClear').onclick=async()=>{if(sure>Date.now()){sure=0;await post('/api/memory/clear');show('mDone',0);await tick()}else{sure=Date.now()+6e3;drawMemory();setTimeout(drawMemory,6100)}};
 $('mFile').onchange=async e=>{const files=[...e.target.files];e.target.value='';let n=0;$('mBad').replaceChildren();$('mAdd').disabled=true;$('mDone').textContent='Читаю…';show('mDone',1);
 for(const f of files){let bad;try{const r=await fetch('/api/memory/add',{method:'POST',headers:{...H,'X-Name':encodeURIComponent(f.name)},body:f}),a=await r.json();n+=a.added||0;bad=r.ok?a.bad:[f.name+': '+a.error]}catch(x){bad=[f.name+': не удалось прочитать']}
 $('mBad').append(...bad.map(x=>el('div',{textContent:x})));$('mDone').textContent='Запомнил поручений: '+n+'.';await tick()}
 show('mBad',$('mBad').children.length);show('mDone',n);$('mAdd').disabled=false};
+
+// Поиск документов
+let qSeen='';const line=(t,s)=>el('div',{textContent:t,style:s||''});function drawFind(){const f=S.find,j=f.job,n=f.all-f.read-f.bad;
+$('qInfo').textContent=!f.folders.length?'Добавьте папки, где лежат документы, например share и share_moscow.':f.all?`Файлов: ${f.all}, прочитано: ${f.read}`+(f.scans?`, сканов ждут распознавания: ${f.scans}`:'')+(f.bad?`, не читается: ${f.bad}, их программа ищет по названию`:'')+'.'+(n?' Искать уже можно, остальное читаю в стороне от вашей работы.':''):'Смотрю, что лежит в папках.';
+$('qFolders').replaceChildren(...f.folders.map(x=>el('li',{style:'display:flex;justify-content:space-between;gap:12px;border-top:1px solid var(--line);padding:6px 0;overflow-wrap:anywhere'},el('span',{textContent:x.path+(x.lost?' (сейчас недоступна)':'')}),el('button',{className:'link',textContent:'Убрать',onclick:()=>post('/api/find/remove',{path:x.path}).then(tick)}))));
+show('qAi',!S.model);$('qState').textContent=!j?'':j.stage?j.stage+'…':j.error||(j.results.length?j.why&&(j.results.some(x=>x.best)?'ИИ: ':'ИИ не уверен: ')+j.why:'Ничего похожего не нашлось. Попробуйте назвать компанию, номер или сумму.');
+const key=JSON.stringify(j&&j.results);if(key===qSeen)return;qSeen=key;
+$('qList').replaceChildren(...(j?j.results:[]).map(x=>el('li',{className:x.best?'card done':'',style:x.best?'margin:8px 0;padding:12px 14px':'border-top:1px solid var(--line);padding:12px 0'},
+el('div',{style:'display:flex;justify-content:space-between;gap:14px;align-items:start'},el('div',{style:'min-width:0;overflow-wrap:anywhere'},line([x.kind?x.kind[0].toUpperCase()+x.kind.slice(1):'Документ',x.date&&'от '+x.date.split('-').reverse().join('.')].filter(Boolean).join(' '),'font-weight:600'),line(x.line||(x.read?'':'Файл ещё не прочитан, нашёлся по названию')),line(x.name+', папка '+x.short+(x.copies?`, ещё таких же: ${x.copies}`:''),'color:var(--soft);font-size:13px')),
+el('div',{style:'display:flex;gap:10px;flex:none'},el('button',{className:x.best?'main':'',textContent:'Открыть',onclick:()=>reveal(x.id)}),el('button',{textContent:'Показать в папке',onclick:()=>reveal(x.id,1)}))))))}
+const qPost=async(u,d,err)=>{show(err,0);const a=await post(u,d);if(!a.ok){$(err).textContent=(await a.json()).error;show(err,1)}await tick();return a.ok};
+const reveal=(id,folder)=>qPost('/api/find/open',{id,folder:!!folder},'qsErr');
+$('qForm').onsubmit=e=>{e.preventDefault();qPost('/api/find',{query:$('qText').value},'qsErr')};
+$('qfAdd').onclick=()=>qPost('/api/find/add',{},'qfErr');$('qAdd2').onclick=async()=>{if(await qPost('/api/find/add',{path:$('qPath').value},'qfErr'))$('qPath').value=''};
 
 // Список договоров
 const HAN=/[\u2e80-\u2fdf\u3400-\u9fff\uf900-\ufaff]/,MARKS={founding:['','да','нет'],in_do:['','+'],added:['','+'],sent:['','+'],sheet:['','+']},E={};let drawn='';

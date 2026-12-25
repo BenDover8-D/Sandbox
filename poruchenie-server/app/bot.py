@@ -27,6 +27,7 @@ import output
 import pachka
 import reader
 import spisok
+import uchyoba
 from check import squash
 from fields import NAMES
 from stroki import Rows
@@ -446,7 +447,7 @@ class Chat:
                 raise BotError('На компьютере компании ещё не подключён ИИ.')
             r = self.app.infer(model, docs, lambda *a: None, cancelled, samples, batch, note)
         o = {'id': uuid.uuid4().hex[:8], 'title': title, 'values': {k: f['value'] for k, f in r['fields'].items()}, 'found': r['fields'], 'containers': r['containers'],
-             'signer': '', 'asked': '', 'messages': []}  # asked: что из него уже просили сделать
+             'signer': '', 'asked': '', 'messages': [], 'places': uchyoba.places(docs)}  # asked: что из него уже просили сделать, places: только числа с подписями, чтобы учиться на исправлениях
         self.orders[o['id']] = o
         return o, r
 
@@ -488,7 +489,7 @@ class Chat:
 
     def keep(self, o):
         """Человек посмотрел поручение: нажал под ним кнопку или исправил его. Поля запоминаются для похожих перевозок."""
-        self.app.memory.add(o['id'], o['values'], {k: f['value'] for k, f in o['found'].items()})
+        self.app.memory.add(o['id'], o['values'], o['found'], o['places'])
 
     def issue(self, o, what):
         """Черновик в Контуре или файл для него."""
