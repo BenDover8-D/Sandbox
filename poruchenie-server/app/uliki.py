@@ -1,5 +1,6 @@
 """Находит в документах то, что нужно для вывода: веса и места по строкам, загрузку одного контейнера, ставки с датами и маршрутами. Сроки словами разбирает sroki.py."""
 import re
+from datetime import timedelta
 
 import bukvy
 import opechatki
