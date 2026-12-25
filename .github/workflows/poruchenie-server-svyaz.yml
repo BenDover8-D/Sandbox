@@ -14,11 +14,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {s: llama, m: UD-IQ2_XXS, k: u1 u2 u3}
-          - {s: llama, m: UD-IQ2_XXS, k: u4 u5 u6}
-          - {s: llama, m: UD-IQ2_XXS, k: u7 u8 u9}
-          - {s: llama, m: UD-IQ2_XXS, k: u10 u11 u12}
-          - {s: llama, m: UD-IQ2_XXS, k: y1 y6 y11}
+          - {s: llama, m: UD-IQ2_XXS, k: t1 t2 t3}
+          - {s: llama, m: UD-IQ2_XXS, k: t4 t5 t6}
+          - {s: llama, m: UD-IQ2_XXS, k: t7 t8 t9}
+          - {s: llama, m: UD-IQ2_XXS, k: t10 t11 t12}
     env: {GH_TOKEN: '${{ github.token }}', PYTHONUNBUFFERED: 1}
     steps:
       - uses: actions/checkout@v5
