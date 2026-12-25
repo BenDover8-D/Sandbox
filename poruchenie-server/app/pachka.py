@@ -124,6 +124,18 @@ SAID = re.compile(r'подтверждаем (?:ставк|стоимост|це
 WANTS = re.compile(r'\bпросим\b|\bпрошу\b|\bзабрать\b|готов\w* к (?:отгрузк|погрузк|отправк)|груз (?:будет )?готов|нетто|брутто|\bнуж(?:ен|но|ны)\b')
 
 
+REPLY = r'(?:(?:re|fw|fwd|отв|ответ|на|пер)(?:\[\d+\])?\s*[:_-]+\s*|(?:re|fw|fwd)(?:\[\d+\])?\s+)'
+CHANGE = re.compile(r'без изменений|перен[оё]с|переносит|перенест|сдвига|сдвинул|\bвместо\b|уточн|исправл|поправк|измен(?:ил|ени|яет)|\bне \d[^\n]{0,40}, а \d')
+
+
+def topic(name, text):
+    """(тема письма без «Re:», это ответ). Без темы берётся имя файла."""
+    m = re.search(r'(?im)^тема:[ \t]*(.+)$', text[:1500])
+    said = low(m[1] if m else re.sub(r'\.\w{2,5}$', '', name)).strip()
+    bare = re.sub(rf'^(?:{REPLY})+', '', said)
+    return re.sub(r'[^а-яa-z0-9]+', ' ', bare).strip(), bare != said
+
+
 def offer(text):
     """Письмо экспедитора о ставке: «по вашему запросу 40HC 221 000 руб. за контейнер, НДС 0%». Это приложение к договору, а не заявка."""
     t = low(text[:4000])
@@ -503,6 +515,12 @@ def split(docs, company='', where=None, deals=None, past=()):
             mine, number = signs(x['text'], ours, x['name']), own(x['text'], x['name'])
             repeats = lambda u: any(AGAIN.search(low(t)) for t in (x['text'], u['docs'][0][1])) and not {k for k in mine if k in u['signs'] and k.startswith(('заявка ', 'бумага ', 'контейнер '))}  # «ещё одна партия, всё как в прошлый раз» это новая перевозка
             near = [0 if u['home'] or number and u['own'] and number != u['own'] or repeats(u) else kin(mine, u['signs']) for u in units]
+            hollow = not {k for k in mine if k.startswith(('имя ', 'номер ', 'контейнер', 'заявка ', 'бумага ', 'город '))} - sides  # «погрузка переносится на 11 апреля, остальное без изменений»: своей перевозки в письме нет
+            about, answer = topic(x['name'], x['text'])
+            thread = [u for u in units if answer and len(about) > 3 and any(topic(n, t)[0] == about for n, t in u['docs'])]
+            if not number and CHANGE.search(low(x['text'])) and (len(thread) == 1 or hollow and len(units) == 1):
+                give((thread or units)[0], x['name'], x['text'])
+                continue
             if near and (i := best(near, 4.5)) is not None:
                 give(units[i], x['name'], x['text'])
                 continue

@@ -6,6 +6,7 @@ import uuid
 from datetime import datetime
 from xml.sax.saxutils import escape, quoteattr
 
+import gotovyj
 from check import COUNTRIES, container_ok, inn_ok, numbers_in, to_date, to_number
 from fields import NAMES
 from output import fixed
@@ -170,8 +171,9 @@ def full_name(s):
     return dict(zip(('Фамилия', 'Имя', 'Отчество'), (*words[:2], ' '.join(words[2:])))) if len(words) > 1 and not re.search(r'[\d.]', ''.join(words)) else None
 
 
-def build(values, numbers, signer='', transport='4', ids=None, version='', now=None, gaps=False):
+def build(values, numbers, signer='', transport='4', ids=None, version='', now=None, gaps=False, base=None, unsigned=False):
     """Собирает файл. ids: {ИНН: идентификатор в ЭДО}. Возвращает name и xml, stop: чего не хватает (тогда файла нет), notes: что программа подставила сама.
+    base: (готовый файл, поля из него, контейнеры из него): всё, что с тех пор не меняли, остаётся в файле как было. unsigned: можно без подписанта, как в черновике Контура.
     gaps: собрать файл с пропусками, для черновика, который допишут в Контуре. Тогда stop это список пропусков."""
     v, stop, notes, now, known = {k: clean(x, 5000) for k, x in values.items()}, [], [], now or datetime.now(), ids or {}
 
@@ -288,7 +290,9 @@ def build(values, numbers, signer='', transport='4', ids=None, version='', now=N
             'АдрГруз': {'МестоПрием': '1', 'АдрПриемГруз': {'Адрес': address(from_land, need('sender_address'))}}, 'АдрПунктНазн': target,
             'СвУсл': [{'НаимУсл': service[:2000].strip(), 'ХарактУсл': service[2000:].strip(), **({'ОКЕИ_Усл': '796', 'НаимЕдИзм': 'Штука', 'КолУсл': str(count)} if count else {})}] if service else []}
     who = full_name(signer)
-    if not who:
+    if not who and unsigned and not clean(signer):
+        notes.append('Кто подписывает, не вписано: в черновиках, которые выгружает сам Контур, этого тоже нет. Если при загрузке Контур попросит подписанта, впишите его здесь и скачайте файл ещё раз.')
+    elif not who:
         stop.append('Кто подписывает: фамилия, имя и отчество полностью')
     if stop and not gaps:
         return {'name': '', 'xml': None, 'stop': list(dict.fromkeys(stop)), 'notes': []}
@@ -304,17 +308,27 @@ def build(values, numbers, signer='', transport='4', ids=None, version='', now=N
         'СодИнфКлнт': {'СодОпер': 'представление электронного поручения экспедитору', 'НомДок': order_number, 'ДатаДок': order_date, 'ДокГруз': '0', 'СвГруз': [load],
                        'СвКлнт': client, 'СвЭксп': forwarder, 'ДогТрЭксп': contract and {'РеквНаимДок': contract[0], 'РеквНомерДок': contract[1], 'РеквДатаДок': contract[2].strftime('%d.%m.%Y')}},
         'ПодпИнфКлнт': {'СпосПодтПолном': '2', 'ФИО': who}}})  # доверенность Контур приложит при подписании
-    bad = errors(data)
+    if base:
+        old = gotovyj.tree(base[0])['Документ']['СодИнфКлнт']
+        was = build(base[1], base[2], signer, next((x['ВидТС'] for x in old['СвГруз'][0].get('СвТС', []) if x.get('ВидТС') in TRANSPORT), '4'), {}, version, now, gaps=True)
+        data['Документ']['СодИнфКлнт'] = _full(gotovyj.keep(old, was['data']['Документ']['СодИнфКлнт'], data['Документ']['СодИнфКлнт']))
+        notes = [x for x in notes if x.startswith(('Номер контейнера', 'Кто подписывает')) or 'контрольная цифра' in x] + ['Всё, чего вы не меняли, осталось в файле как было.']
+    if not who and unsigned:
+        data['Документ'].pop('ПодпИнфКлнт', None)
+    bad = [x for x in errors(data) if not (unsigned and not who and 'ПодпИнфКлнт' in x[0])]
     if bad and not gaps:
         return {'name': '', 'xml': None, 'stop': list(dict.fromkeys(human(*x) for x in bad)), 'notes': []}
     for path, value, why in bad:
         if value:  # неподходящее значение в черновик не идёт, его впишут в Контуре
             _drop(data, path, value)
             stop.append(human(path, value, why))
-    notes.append('Подставлено по образцу ваших поручений: ' + '; '.join(f'{a.lower()}: {b}' for a, b in fixed(empty)) + f'; транспорт: {TRANSPORT[transport].lower()}.')
+    if not base:
+        notes.append('Подставлено по образцу ваших поручений: ' + '; '.join(f'{a.lower()}: {b}' for a, b in fixed(empty)) + f'; транспорт: {TRANSPORT[transport].lower()}.')
     if ids is None:
         notes.append('Идентификаторы участников в ЭДО не вписаны, в имени файла стоят временные.')
-    return {'name': name, 'xml': text(_full(data)), 'stop': list(dict.fromkeys(stop)), 'notes': notes}
+    elif base and (lost := [clean(x['ИдСв'].get('СвЮЛУч', {}).get('НаимОрг') or 'предприниматель') for x in (client, forwarder) if x.get('ИдСв') and not any(y in known for y in next(iter(x['ИдСв'].values())).values() if isinstance(y, str))]):
+        notes.append(f'Идентификатор в ЭДО неизвестен, в имени файла стоит временный: {", ".join(dict.fromkeys(lost))}.')
+    return {'name': name, 'data': data, 'xml': text(_full(data)), 'stop': list(dict.fromkeys(stop)), 'notes': notes}
 
 
 def _drop(x, path, value):

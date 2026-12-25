@@ -151,14 +151,14 @@ def folder(root, values):
 
 
 def saved(root, partner, number=''):
-    """Папки договоров с этой компанией, новые первыми. Если номер договора известен и такая папка есть, только она."""
+    """Папки договоров с этой компанией, новые первыми. Если номер договора известен и такая папка есть, только она. Без названия ищет по одному номеру."""
     out = []
     for name in os.listdir(root) if root and os.path.isdir(root) else ():
         m = re.fullmatch(r'(.+), (.+?)(?: от (\d\d\.\d\d\.\d{4}))?', name)
-        if m and similar(m[1], partner) and os.path.isdir(os.path.join(root, name)):
+        if m and (similar(m[1], partner) if partner else number) and os.path.isdir(os.path.join(root, name)):
             out.append((to_date(m[3] or '') or datetime.date.min, number_key(m[2]), os.path.join(root, name)))
     named = [x for x in out if number and x[1] == number_key(number)]
-    return [path for *_, path in sorted(named or out, reverse=True)[:3]]
+    return [path for *_, path in sorted(named or (out if partner else ()), reverse=True)[:3]]
 
 
 def keep(root, values, files):

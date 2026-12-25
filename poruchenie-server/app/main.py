@@ -24,9 +24,11 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import bot  # noqa: E402
 import epe  # noqa: E402
 import komputer  # noqa: E402
+import gotovyj  # noqa: E402
 import kontur  # noqa: E402
 import llm  # noqa: E402
 import output  # noqa: E402
+import partner  # noqa: E402
 import pachka  # noqa: E402
 import pamyat  # noqa: E402
 import perenos  # noqa: E402
@@ -39,9 +41,10 @@ import spisok  # noqa: E402
 import stroki  # noqa: E402
 import sverka  # noqa: E402
 import um  # noqa: E402
+import voprosy  # noqa: E402
 from fields import FIELDS, LONG  # noqa: E402
 
-VERSION = '0.10'
+VERSION = '0.11'
 MAX_BODY, MAX_DOCS = 200 * 1024 * 1024, 100  # архив может быть больше одного файла
 QUIT_SECONDS = 10 * 60  # страницу закрыли, программа завершается сама
 FORGET_SECONDS = 10 * 60  # поручение выдано, документы и ответ забываются
@@ -83,6 +86,7 @@ class App:
 
     def reset(self):
         self.docs, self.orders, self.job, self.error, self.issued = [], [], None, '', 0  # orders: поручения по этим документам
+        self.partner = None  # кто заказчик. None: программа определит сама, False: мы, строка: партнёр, пустая строка: искать его в документах
         self.where, self.deals, self.single, self.grouped = {}, {}, False, (None, None)  # как человек велел разложить документы, какой договор к какой перевозке и как всё разложено
 
     def forget(self):
@@ -97,10 +101,10 @@ class App:
         d, o = self.download, next((o for o in self.orders if o['id'] == id), None) or self.order()
         if o:
             o['seen'] = True
-        return {'version': VERSION, 'docs': [{'name': x['name'], 'folder': x['folder'], 'scan': x['scan'], 'past': bool(x['past'])} for x in self.docs],
+        return {'version': VERSION, 'docs': [{'name': x['name'], 'folder': x['folder'], 'scan': x['scan'], 'past': bool(x['past']), 'ready': x in self.finished()} for x in self.docs],
                 'forget': self.issued and max(1, round((self.issued + FORGET_SECONDS - time.time()) / 60)),
-                'company': self.company, 'signer': self.signer, 'transport': self.transport, 'transports': epe.TRANSPORT, 'job': self.job, 'error': self.error,
-                'plan': self.layout(), 'orders': [self.brief(x) for x in self.orders] if len(self.orders) > 1 else [], 'open': o['id'] if o else '', 'result': o and o['result'], 'edit': o and o['edit'],
+                'company': self.company, 'partner': self.partner, 'signer': self.signer, 'transport': self.transport, 'transports': epe.TRANSPORT, 'job': self.job, 'error': self.error,
+                'plan': self.layout(), 'orders': [self.brief(x) for x in self.orders] if len(self.orders) > 1 else [], 'open': o['id'] if o else '', 'result': o and o['result'], 'edit': o and o['edit'], 'asks': [{**q, 'options': [x[0] for x in q['options']]} for q in self.asks(o)],
                 'model': model and model['title'], 'spare': spare and spare['title'], 'ai': self.engine.remote.state(), 'data': llm.data_dir(), 'models_dir': llm.models_dir(),
                 'free_gb': round(shutil.disk_usage(llm.data_dir()).free / 1e9),
                 'models': [{k: m[k] for k in ('id', 'title', 'about', 'size', 'url', 'file')} for m in llm.MODELS],
@@ -125,10 +129,49 @@ class App:
     def group(self):
         """Какие документы к какой перевозке относятся. Считается заново, когда изменились документы или решения человека."""
         with self.lock:
-            key = (self.company, self.single, [x['no'] for x in self.docs], dict(self.where), dict(self.deals))
+            key = (self.company, self.partner, self.single, [x['no'] for x in self.docs], dict(self.where), dict(self.deals))
             if self.grouped[0] != key:
-                self.grouped = key, pachka.whole(self.docs) if self.single else pachka.lay(self.docs, self.company, self.where, self.deals, self.memory.past())
+                self.grouped = key, pachka.whole(self.docs) if self.single else pachka.lay(self.docs, side := self._side(), self.where, self.deals, partner.View(self.memory, self.company, side if side != self.company else None).past())
             return self.grouped[1]
+
+    def _side(self):
+        """Чьими глазами смотреть на пачку документов: клиент в поручениях"""
+        try:
+            return self.customer([(x['name'], x['text']) for x in self.docs if not x['past']]) or self.company
+        except partner.Unknown:
+            return self.company
+
+    def customer(self, docs):
+        """Название партнёра, если заказчик он, а экспедитор мы. None: клиент наша компания. Пока человек не выбрал сам, это видно по договору."""
+        if self.partner is False or self.partner is None and not partner.sells(docs, self.company):
+            return None
+        return partner.who(self.partner or '', docs, self.company, self.contracts.saved, self.memory.past()).split(', ИНН')[0]
+
+    def finished(self):
+        """Готовые поручения в XML, если кроме них дали только договоры: тогда ИИ не нужен, данные берутся из файла."""
+        ready = [x for x in self.docs if x.get('xml')]
+        return ready if ready and all(x['past'] or pachka.kind(x['text'], x['name']) == 'договор' for x in self.docs) else []
+
+    def rework(self, x):
+        """Поручение из готового файла. Если заказчик партнёр, он становится клиентом, а мы экспедитором."""
+        old, docs, them = x['past'], [(y['name'], y['text']) for y in self.docs if not y['past']], None
+        numbers, r = gotovyj.boxes(x['xml']), gotovyj.result(old, x['name'])
+        r['containers'] = numbers
+        theirs = self.partner is not False and (self.partner is not None or partner.mine(old.get('forwarder_details'), self.company))  # экспедитор в файле мы: значит, заказчик партнёр
+        if theirs:
+            put = lambda k, v, note, status='ok': r['fields'][k].update(value=v, status=status if v else 'missing', note=note, line='', file='')
+            us = next((old[k] for k in ('forwarder_details', 'client') if partner.mine(old.get(k), self.company)), self.company)
+            put('forwarder_name', us.split(', ИНН')[0], 'экспедитор мы')
+            put('forwarder_details', us, 'экспедитор мы')
+            put('forwarder_inn', epe.split_party(us).get('inn', ''), 'экспедитор мы')
+            try:
+                them = partner.who(self.partner or '', docs, self.company, self.contracts.saved, self.memory.past(), old)
+                put('client', them, 'заказчик это партнёр, сверьте реквизиты', 'ok' if epe.split_party(them).get('inn') else 'check')
+            except partner.Unknown as e:
+                put('client', '', str(e))
+        values = {k: f['value'] for k, f in r['fields'].items()}
+        r['remarks'] = [*gotovyj.doubts(x['xml'], values), *um.check.remarks(values, numbers)]
+        return {**r, 'partner': (them or 'партнёр').split(', ИНН')[0] if theirs else None, 'seconds': 0}
 
     def layout(self):
         """Раскладка для страницы. where: {документ: номера перевозок по порядку}, todo: сколько поручений ещё не готово."""
@@ -153,7 +196,7 @@ class App:
         """Текст документа. Готовое поручение из Контура не читается как заявка: программа его запоминает и берёт за основу."""
         if old := proshlye.sample(name, data):
             self.memory.add(*old)
-            return {'text': '', 'scan': False, 'past': old[1]}
+            return {'text': '', 'scan': False, 'past': old[1], 'xml': data if name.lower().endswith('.xml') else None}
         text, scan = reader.read(name, data)
         return {'text': text, 'scan': scan, 'past': None}
 
@@ -176,10 +219,10 @@ class App:
             raise reader.ReadError('сначала заполните поручение по документам.')
         return sverka.compare(o['result']['fields'], proshlye.read(data)[1], self.memory.past())
 
-    def infer(self, model, docs, progress, cancelled, samples=(), batch=(), note=''):
+    def infer(self, model, docs, progress, cancelled, samples=(), batch=(), note='', client=None):
         """Поручение по документам одной перевозки из программы или бота: ИИ, выводы, память и сохранённые договоры. samples: поручения за образец, batch: поля других поручений пачки, note: сомнение в экспедиторе."""
         self.engine.by.names = []
-        r = um.fill(self.engine, model, docs, self.company, progress, cancelled, memory=self.memory, samples=samples, library=self.contracts.saved, batch=batch, note=note)
+        r = um.fill(self.engine, model, docs, client or self.company, progress, cancelled, memory=partner.View(self.memory, self.company, client), samples=samples, library=self.contracts.saved, batch=batch, note=note)
         reserve = [n for n in self.engine.by.names if n != model['title']]
         return {**r, 'ai': ' и '.join(dict.fromkeys(self.engine.by.names)), 'reserve': reserve and f'{self.engine.remote.problem} Работала запасная модель {reserve[0]} на этом компьютере.' or ''}
 
@@ -191,10 +234,24 @@ class App:
         with open(self.settings_path, 'w', encoding='utf-8') as f:
             json.dump({'company': self.company, 'signer': self.signer, 'transport': self.transport, 'list': self.contracts.path, 'folder': self.contracts.chosen}, f, ensure_ascii=False)
 
-    def xml(self, values, numbers, signer, transport):
+    def xml(self, values, numbers, signer, transport, o=None):
         """Файл поручения для Контура. Кто подписывает и транспорт запоминаются до следующего раза."""
         self.remember(signer, transport)
-        return epe.build(values, numbers, self.signer, self.transport, version=VERSION)
+        return self._built(values, numbers, self.signer, self.transport, o)
+
+    def _built(self, values, numbers, signer, transport, o):
+        x = o and o.get('xml')
+        r = epe.build(values, numbers, signer, transport, {**self.memory.facts['members'], **(gotovyj.members(x) if x else {})} or None, VERSION, base=(x, o['source'], gotovyj.boxes(x)) if x else None, unsigned=bool(o and o['result'].get('partner')))
+        return {k: r[k] for k in ('name', 'xml', 'stop', 'notes')}
+
+    def partner_xml(self, values, numbers, signer, transport, o=None):
+        """Файл поручения для партнёра: подписывает его сотрудник, поэтому нашего подписанта программа не меняет."""
+        r = self._built(values, numbers, ' '.join(signer.split())[:200], transport if transport in epe.TRANSPORT else '4', o)
+        if partner.mine(values.get('client', ''), self.company):
+            r = {'name': '', 'xml': None, 'stop': ['Клиент: здесь стоит наша компания, а нужен партнёр', *r['stop']], 'notes': []}
+        elif self.company and values.get('forwarder_details') and not partner.mine(values['forwarder_details'], self.company):
+            r['notes'].insert(0, 'Экспедитором в поручении стоит не наша компания, проверьте.')
+        return r
 
     def draft(self, place, values, numbers, signer, transport):
         """Черновик поручения сразу в Контуре."""
@@ -205,15 +262,30 @@ class App:
         """Человек проверил поручение и забирает его: поля запоминаются для похожих перевозок. Когда забраны все, идёт отсчёт до забывания документов."""
         if o:
             o.update(issued=True, edit={**(o['edit'] or {}), **{k: data[k] for k in ('values', 'containers', 'remarks') if k in data}})
-            self.memory.add(o['id'], data['values'], o['result']['fields'], o['docs'])
+            self.memory.add(o['id'], data['values'], None if o.get('xml') else o['result']['fields'], o['docs'])  # правка готового файла не ошибка ИИ, учиться на ней нечему
         if all(x['issued'] for x in self.orders if x['state'] == 'ready'):
             self.issued = time.time()
+
+    def asks(self, o):
+        """Вопросы к сотруднику по открытому поручению. Ответ может снять вопрос, поэтому они каждый раз считаются заново."""
+        return voprosy.ask(o, current(o)['values'], o.get('deal') or o['docs'], self.memory.facts) if o and o['state'] == 'ready' and o['result'] else []
+
+    def answer(self, id, question, reply):
+        o = self.order(id)
+        q = next((x for x in self.asks(o) if x['id'] == question), None)
+        if q:
+            now = current(o)
+            change, fact = voprosy.answer(q, reply, now['values'])
+            if fact:
+                self.memory.note(fact)
+            self.remarks(o['id'], {**now['values'], **change}, now['containers'])
+            o['answered'].add(question)
 
     def remarks(self, id, values, numbers):
         """Замечания после исправления. Исправленное держит программа, поэтому между поручениями пачки можно переходить."""
         self.issued = self.issued and time.time()  # черновик ещё правят, отсчёт начинается заново
         o = self.order(id)
-        out = um.remarks(o and o['result']['fields'], values, numbers, o['docs'] if o else [], self.company, o['result']['notes'] if o else ())
+        out = [*gotovyj.doubts(o['xml'], values), *um.check.remarks(values, numbers)] if o and o.get('xml') else um.remarks(o and o['result']['fields'], values, numbers, o['docs'] if o else [], o and o['result'].get('partner') or self.company, o['result']['notes'] if o else ())
         if o:
             o['edit'] = {'values': values, 'containers': numbers, 'remarks': out}
         return out
@@ -240,6 +312,11 @@ class App:
     def fill(self, again=''):
         """Готовит поручения. В пачке готовые остаются, кроме того, которое просят прочитать заново."""
         with self.lock:
+            if (ready := self.finished()) and not self.job:
+                self.orders = [{'id': secrets.token_hex(8), 'title': f'Поручение № {x["past"].get("number", "")}', 'docs': [], 'note': '', 'state': 'ready', 'result': self.rework(x), 'error': '', 'edit': None,
+                                'place': {}, 'issued': False, 'seen': False, 'xml': x['xml'], 'source': x['past'], 'deal': [(y['name'], y['text']) for y in self.docs if not y['past']]} for x in ready]
+                self.error, self.issued = '', 0
+                return
             model, units = self.engine.model(), self.group()['units'] or [{'title': '', 'docs': [], 'note': ''}]  # без документов: только прошлое поручение за образец
             if self.job or not self.docs or not model:
                 return
@@ -264,11 +341,12 @@ class App:
             self.job.update(stage='Запускаю ИИ', part=0, no=i, of=len(todo))
             try:
                 batch = [current(x)['values'] for x in orders if x['state'] == 'ready']
-                result = {**self.infer(model, o['docs'], progress, lambda: self.cancel, samples, batch, o['note']), 'seconds': round(time.time() - start)}
+                them = self.customer(o['docs'])
+                result = {**self.infer(model, o['docs'], progress, lambda: self.cancel, samples, batch, o['note'], them), 'partner': them, 'seconds': round(time.time() - start)}
                 with self.lock:
                     o['result'], o['state'], failed = result, 'ready', 0
             except Exception as e:
-                text = str(e) if isinstance(e, llm.AIError) else f'Внутренняя ошибка: {type(e).__name__}. Попробуйте ещё раз.'
+                text = str(e) if isinstance(e, (llm.AIError, partner.Unknown)) else f'Внутренняя ошибка: {type(e).__name__}. Попробуйте ещё раз.'
                 failed += 1
                 o['state'], o['error'] = ('wait', '') if self.cancel else ('error', text)
                 if len(orders) == 1 or self.cancel or failed > 1:  # два раза подряд: дело не в документах
@@ -367,6 +445,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 app.single, app.where, app.deals = bool(data['on']), {}, {}
             elif path == '/api/company':
                 app.set_company(data['company'])
+            elif path == '/api/partner':
+                if not app.job:
+                    app.partner = {'мы': False, 'партнёр': ' '.join(str(data.get('name') or '').split())[:300]}.get(data.get('who'))
+            elif path == '/api/answer':
+                try:
+                    app.answer(data.get('order', ''), data['question'], data['reply'])
+                except voprosy.Wrong as e:
+                    return self.reply({'error': str(e)}, status=422)
             elif path == '/api/fill':
                 app.fill(data.get('order', ''))
             elif path == '/api/cancel':
@@ -393,12 +479,15 @@ class Handler(http.server.BaseHTTPRequestHandler):
             elif path == '/api/bundle':
                 return self.reply(app.bundle(), 'application/zip')
             elif path == '/api/xml':
-                r = app.xml(data['values'], data['containers'], data['signer'], data['transport'])
+                o = app.order(data.get('order', ''))
+                r = (app.partner_xml if o and o['result'].get('partner') else app.xml)(data['values'], data['containers'], data['signer'], data['transport'], o)
                 if r['xml']:
                     app.issue(app.order(data.get('order', '')), data)
                 return self.reply({**r, 'xml': r['xml'] and r['xml'].decode()})
             elif path == '/api/draft':
                 o = app.order(data.get('order', ''))
+                if o and o['result'].get('partner'):
+                    return self.reply({'error': 'Это поручение партнёра. Скачайте XML и отправьте ему: черновик в нашем Контуре здесь не подходит.'}, status=409)
                 r = app.draft(o['place'] if o else {}, data['values'], data['containers'], data['signer'], data['transport'])
                 app.issue(o, data)
                 return self.reply(r)

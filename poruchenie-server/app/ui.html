@@ -59,6 +59,8 @@ summary{cursor:pointer}
 <div id="plan" class="notes" style="margin-top:14px" hidden></div><ul id="docs"></ul><div id="fileErr" class="err" hidden></div>
 <div style="margin-top:14px"><label for="company">Наша компания (чтобы ИИ не путал нас с экспедитором)</label>
 <input type="text" id="company" placeholder="Например: ООО «Название»"></div>
+<div style="margin-top:14px"><label for="side">Кто заказчик в этом поручении</label><select id="side"><option value="">Программа определит сама</option><option value="мы">Мы заказчик, экспедитор другая компания</option><option value="партнёр">Партнёр заказчик, экспедитор мы (XML для партнёра)</option></select></div>
+<div id="pBox" style="margin-top:14px" hidden><label for="pName">Партнёр (можно не заполнять, программа найдёт его в договоре)</label><input type="text" id="pName" placeholder="Например: ООО «Партнёр»" maxlength="200"></div>
 <div class="row"><button class="main" id="fill">Заполнить поручение</button><button id="reset">Начать заново</button></div>
 <div id="job" hidden><div class="bar"><i></i></div><span id="jobText"></span> <button class="link" id="cancel">Остановить</button></div>
 <div id="err" class="err" role="alert" hidden></div></section>
@@ -67,12 +69,12 @@ summary{cursor:pointer}
 <div class="row"><button id="zip">Скачать все Excel одним архивом</button></div></section>
 
 <section class="card" id="resultCard" hidden><h2 id="rTitle"></h2>
-<p id="summary" class="noprint"></p><div id="notes" class="notes noprint" hidden></div><div id="form"></div>
+<div id="asks" class="notes noprint" role="group" aria-label="Вопрос по поручению" hidden></div><p id="summary" class="noprint"></p><div id="notes" class="notes noprint" hidden></div><div id="form"></div>
 <h3>Контейнеры <span class="soft" id="ccount"></span></h3>
 <div class="soft small noprint">По одному в строке: номер и, если известен, вес груза в кг.</div><textarea id="cont" rows="6" aria-label="Контейнеры"></textarea>
 <div class="row noprint"><button class="main" id="xlsx">Скачать Excel</button><button id="print">Печать или PDF</button><button id="next">Следующее поручение</button><button class="link" id="again">Прочитать документы ещё раз</button></div>
 <div class="noprint"><h3>Электронное поручение в Контуре</h3>
-<div class="f"><label for="kWho">Кто подписывает</label><input type="text" id="kWho" placeholder="Фамилия Имя Отчество"></div>
+<div class="f"><label for="kWho" id="kWhoL">Кто подписывает</label><input type="text" id="kWho" placeholder="Фамилия Имя Отчество"></div>
 <div class="f"><label for="kBy">Транспорт</label><select id="kBy"></select></div>
 <div class="row"><button class="main" id="draft">Создать черновик в Контуре</button><button id="xml">Скачать XML для Контура</button></div>
 <div class="small soft" id="kHow" style="margin-top:8px">Чтобы черновик появлялся в Контуре сам, подключите его на вкладке «Контур».</div>
@@ -172,6 +174,7 @@ timer=setTimeout(tick,S.job||S.list&&S.list.now||S.download&&S.download.active?1
 function draw(){document.title=(S.job&&S.job.of>1?`${S.job.no} из ${S.job.of}: `:'')+'Поручение экспедитору';$('ver').textContent=S.version;$('ddir').textContent=S.data;$('mdir').textContent=S.models_dir;$('mname').textContent=S.model||'не установлен';
 for(const i of['company','company2'])if(document.activeElement!==$(i))$(i).value=S.company;
 if(!$('kBy').length){$('kBy').append(...Object.entries(S.transports).map(([k,v])=>el('option',{value:k,textContent:v})));$('kBy').value=S.transport;$('kWho').value=S.signer}
+$('side').value=S.partner===null?'':S.partner===false?'мы':'партнёр';$('side').disabled=$('pName').disabled=!!S.job;show('pBox',typeof S.partner==='string');if(document.activeElement!==$('pName'))$('pName').value=S.partner||'';
 const need=!S.model||tab===5&&!S.spare;show('modelCard',tab<6&&need||S.download.active);$('modelHead').textContent=S.model?'Запасная модель ИИ':'Нужен ИИ';$('modelWhy').textContent=S.model?'Скачайте её, чтобы программа работала и тогда, когда сервер с ИИ не отвечает.':'Скачайте модель на этот компьютер. Если ИИ уже работает на сервере компании, подключите его на вкладке «Настройки».';
 if(!$('modelList').children.length)for(const m of S.models){
  $('modelList').append(el('div',{className:'row'},el('button',{className:$('modelList').children.length?'':'main',textContent:'Скачать '+gb(m.size),onclick:()=>post('/api/download',{id:m.id}).then(tick)}),el('span',{},m.title+'. '+m.about)));
@@ -179,15 +182,15 @@ if(!$('modelList').children.length)for(const m of S.models){
 const d=S.download;show('modelList',!d.active);show('dl',d.active);show('dlErr',d.error);$('dlErr').textContent=d.error;
 $('dl').querySelector('i').style.width=100*d.done/(d.total||1)+'%';$('dlText').textContent=(d.stage||'начинаю')+': '+gb(d.done)+' из '+gb(d.total)+'. Свободно на диске '+S.free_gb+' ГБ.';
 drawDocs();const many=S.plan.units.length>1&&!busy;$('fill').textContent=many?!S.plan.todo?'Все поручения готовы':S.plan.todo<S.plan.units.length?'Заполнить ещё '+plural(S.plan.todo,'поручение','поручения','поручений'):'Заполнить поручения: '+S.plan.units.length:'Заполнить поручение';
-$('fill').disabled=!S.docs.length||!S.model||!!S.job||busy>0||many&&!S.plan.todo;$('reset').disabled=!!S.job;
+$('fill').disabled=!S.docs.length||!S.model&&!S.docs.some(x=>x.ready)||!!S.job||busy>0||many&&!S.plan.todo;$('reset').disabled=!!S.job;
 show('job',S.job||busy);if(S.job){const j=S.job,s=Math.round(Date.now()/1000-j.started),done=j.no-1+j.part;$('job').querySelector('i').style.width=100*done/j.of+'%';
 $('jobText').textContent=(j.of>1?`Поручение ${j.no} из ${j.of}: `:'')+j.stage+(j.part?' '+Math.round(100*j.part)+'%':'')+', прошло '+Math.floor(s/60)+' мин '+s%60+' с'+(j.no>1?', осталось примерно '+Math.max(1,Math.round(s/60/(j.no-.5)*(j.of-done)))+' мин':'')}else if(busy)$('jobText').textContent='Читаю файлы, сканы читаются дольше';show('cancel',S.job);
 show('err',S.error);$('err').textContent=S.error;show('forget',S.forget);$('forget').textContent=`${S.orders.length?'Поручения выданы':'Поручение выдано'}. Через ${S.forget} мин программа забудет документы и ${S.orders.length?'эти черновики':'этот черновик'}. Забыть сейчас: кнопка «Начать заново».`;
-drawOrders();drawList();drawBot();drawKontur();drawMemory();drawLearned();drawAi();drawGift();drawFind();const id=S.result?opened+JSON.stringify(S.result):'';if(id!==shown){shown=id;S.result?result(S.result):show('resultCard',0)}}
+drawOrders();drawAsks();drawList();drawBot();drawKontur();drawMemory();drawLearned();drawAi();drawGift();drawFind();const id=S.result?opened+JSON.stringify(S.result):'';if(id!==shown){shown=id;S.result?result(S.result):show('resultCard',0)}}
 
 // Документы и поручения пачки
 let listed='';function drawDocs(){const p=S.plan,many=p.units.length>1&&!busy,now=JSON.stringify([S.docs,p,!!S.job,many]);if(now===listed)return;listed=now;
-const off=!!S.job,line=(x,c)=>el('li',{},el('span',{},x.name,el('span',{className:'soft small',textContent:(x.folder?'  папка «'+x.folder+'»':'')+(x.past?'  прошлое поручение, возьму его за основу':x.scan?'  скан, возможны ошибки чтения':'')})),c);
+const off=!!S.job,line=(x,c)=>el('li',{},el('span',{},x.name,el('span',{className:'soft small',textContent:(x.folder?'  папка «'+x.folder+'»':'')+(x.ready?'  готовое поручение, данные возьму прямо из файла':x.past?'  прошлое поручение, возьму его за основу':x.scan?'  скан, возможны ошибки чтения':'')})),c);
 const drop=x=>line(x,el('button',{className:'link',textContent:'Убрать',disabled:off,onclick:()=>post('/api/remove',{name:x.name}).then(tick)}));
 const put=x=>{const w=p.where[x.name],all=p.chosen[x.name]==='всем',s=el('select',{disabled:off,ariaLabel:'Куда отнести: '+x.name},...(w.length===1||all?[]:[el('option',{value:'',textContent:w.length?'к нескольким: '+w.map(i=>i+1).join(', '):'выберите'})]),
 ...p.units.map((u,i)=>el('option',{value:u.key,textContent:`${i+1}. ${u.title}`})),el('option',{value:'новое',textContent:'отдельное поручение'}),el('option',{value:'всем',textContent:'ко всем'}),el('option',{value:'-',textContent:'убрать'}));
@@ -210,7 +213,16 @@ const openOrder=async id=>{await flush();opened=id;shown='';await tick()};
 $('next').onclick=()=>{const x=S.orders.filter(o=>o.state==='ready');openOrder(x[(x.findIndex(o=>o.id===opened)+1)%x.length].id)};
 $('again').onclick=()=>post('/api/fill',{order:opened}).then(tick);$('zip').onclick=async()=>{await flush();save(await(await post('/api/bundle')).blob(),'Поручения.zip');tick()};
 
-function result(r){show('resultCard',1);const was=S.edit||{};$('form').replaceChildren();let sec='',n={ok:0,thought:0,past:0,check:0,missing:0};
+// Вопросы по одному: программа спрашивает только то, чего нет в документах или что в них противоречит само себе
+let asked='';function drawAsks(){const q=(S.asks||[])[0],now=JSON.stringify([opened,S.asks]);show('asks',q);if(now===asked)return;asked=now;if(!q)return;
+const bad=el('div',{className:'err',role:'alert',hidden:true}),reply=async v=>{await flush();const a=await post('/api/answer',{order:opened,question:q.id,reply:v});if(!a.ok){bad.textContent=(await a.json()).error;bad.hidden=false;return}asked='';shown='';await tick()};
+const box=el('input',{type:'text',placeholder:q.hint,ariaLabel:q.text}),go=()=>reply(box.value);box.onkeydown=e=>{if(e.key==='Enter')go()};
+$('asks').replaceChildren(el('b',{textContent:S.asks.length>1?`Вопрос, всего их ${S.asks.length}`:'Вопрос'}),el('div',{textContent:q.text,style:'margin:6px 0 10px'}),
+...(q.hint||!q.options.length?[el('div',{style:'display:flex;gap:8px;margin-bottom:8px'},box,el('button',{className:'main',textContent:'Ответить',onclick:go}))]:[]),el('div',{className:'row',style:'margin:0'},...q.options.map((t,i)=>el('button',{textContent:t,onclick:()=>reply(i)}))),bad)}
+let theirs=false,signs=['',''];function result(r){show('resultCard',1);if(theirs!==!!r.partner){signs[+theirs]=$('kWho').value;theirs=!!r.partner;$('kWho').value=signs[+theirs]}
+$('kWhoL').textContent=theirs?'Кто подписывает у партнёра':'Кто подписывает';show('draft',!theirs);$('xml').textContent=theirs?'Скачать XML для партнёра':'Скачать XML для Контура';$('xml').classList.toggle('main',theirs);
+$('kHow').textContent=theirs?`Клиент в этом поручении: ${r.partner}. Файл не подписан и никуда не отправляется: партнёр загрузит его в свой Контур, проверит и подпишет сам.`:'Чтобы черновик появлялся в Контуре сам, подключите его на вкладке «Контур».';
+const was=S.edit||{};$('form').replaceChildren();let sec='',n={ok:0,thought:0,past:0,check:0,missing:0};
 const T={ok:'есть в документе',thought:'додумано',past:'из прошлых поручений',check:'проверить',missing:'не найдено'};
 for(const f of S.fields){const v=r.fields[f.key],now=was.values?.[f.key]??v.value;n[v.status]++;if(f.section!==sec)$('form').append(el('h3',{textContent:sec=f.section}));
 const i=f.long?el('textarea',{rows:Math.min(8,1+Math.floor(now.length/75))}):el('input',{type:'text'});i.value=now;i.id='f_'+f.key;
@@ -231,7 +243,8 @@ async function send(files){if(tab===2)return sendList(files);show('fileErr',0);$
 $('pick').onclick=()=>$('file').click();$('file').onchange=e=>{send([...e.target.files]);e.target.value=''};
 for(const t of['dragover','dragleave','drop'])document.addEventListener(t,e=>{e.preventDefault();for(const i of['drop','lDrop'])$(i).classList.toggle('over',t==='dragover');if(t==='drop'&&(tab===2||tab===1&&!S.job))send([...e.dataTransfer.files])});
 for(const i of['company','company2'])$(i).onchange=()=>post('/api/company',{company:$(i).value});
-$('fill').onclick=async()=>{await post('/api/company',{company:$('company').value});await post('/api/fill');tick()};
+const side=()=>post('/api/partner',{who:$('side').value,name:$('pName').value});$('side').onchange=()=>side().then(tick);$('pName').onchange=side;
+$('fill').onclick=async()=>{await post('/api/company',{company:$('company').value});await side();await post('/api/fill');tick()};
 $('reset').onclick=()=>post('/api/reset').then(tick);$('cancel').onclick=()=>post('/api/cancel').then(tick);$('dlStop').onclick=()=>post('/api/download-stop').then(tick);
 onbeforeprint=()=>{const on=tab===1&&S.result;document.body.classList.toggle('paper',!!on);if(!on)return;const v=values(),c=conts(),p=$('paper');let sec='',t;
 p.replaceChildren(el('h1',{textContent:['Поручение экспедитору',v.number&&'№ '+v.number,v.date&&'от '+v.date].filter(Boolean).join(' ')}));
@@ -242,7 +255,7 @@ $('xlsx').onclick=async()=>{const r=await post('/api/excel',{order:opened,values
 const order=()=>({order:opened,values:values(),containers:conts(),signer:$('kWho').value,transport:$('kBy').value});
 $('xml').onclick=async()=>{const r=await(await post('/api/xml',order())).json();show('kErr',0);show('kBad',r.stop.length);show('kOk',r.xml);
 $('kBad').replaceChildren(...points('Файла пока нет. Впишите или исправьте:',r.stop));if(r.xml)save(new Blob([r.xml],{type:'text/xml'}),r.name+'.xml');
-$('kOk').replaceChildren(...points('Файл скачан. Проверьте в нём:',r.notes),el('div',{textContent:'В Контур.Логистике откройте «Новый документ», «Поручение экспедитору», «За свою организацию» и нажмите «Загрузить XML». Проверьте все поля и только потом подписывайте.'}));tick()};
+$('kOk').replaceChildren(...points('Файл скачан. Проверьте в нём:',r.notes),el('div',{textContent:theirs?'Отправьте файл партнёру. Он в своём Контур.Логистике откроет «Новый документ», «Поручение экспедитору», «За свою организацию», нажмёт «Загрузить XML», проверит поля и подпишет.':'В Контур.Логистике откройте «Новый документ», «Поручение экспедитору», «За свою организацию» и нажмите «Загрузить XML». Проверьте все поля и только потом подписывайте.'}));tick()};
 $('draft').onclick=async e=>{const b=e.target;b.disabled=true;b.textContent='Передаю в Контур…';for(const i of['kBad','kOk','kErr'])show(i,0);
 try{const a=await post('/api/draft',order()),r=await a.json();if(!a.ok){$('kErr').textContent=r.error;show('kErr',1)}else{show('kBad',r.stop.length);show('kOk',1);
 $('kBad').replaceChildren(...points('В черновике не хватает:',r.stop),'Впишите здесь и нажмите «Обновить черновик в Контуре» или допишите прямо в Контуре.');
@@ -347,7 +360,7 @@ $('bAdd').onclick=e=>wait(e.target,async()=>{if(await ask('/api/bot/on',{token:$
 $('bOff').onclick=e=>wait(e.target,()=>ask('/api/bot/off',{},'bErr'));$('bForget').onclick=e=>wait(e.target,()=>ask('/api/bot/off',{forget:true},'bErr').then(()=>change=false));
 
 // Контур
-let picking=false;function drawKontur(){const k=S.kontur;show('draft',k.on);show('kHow',!k.on);if(!$('draft').disabled)$('draft').textContent=S.draft?'Обновить черновик в Контуре':'Создать черновик в Контуре';$('xml').className=k.on?'link':'';
+let picking=false;function drawKontur(){const k=S.kontur;show('draft',k.on&&!theirs);show('kHow',!k.on||theirs);if(!$('draft').disabled)$('draft').textContent=S.draft?'Обновить черновик в Контуре':'Создать черновик в Контуре';$('xml').className=k.on?'link':'';
 $('cInfo').textContent=k.ask?'Осталось разрешить доступ.':k.problem||(k.on?`Подключено: ${k.org.name}, ИНН ${k.org.inn}${k.org.test?', тестовая организация':''}. Черновик создаёт кнопка на вкладке «Поручение», а Telegram-бот делает это сам.`:k.orgs.length?'Доступ получен, выберите организацию.':'Подключите Контур один раз, и готовое поручение будет появляться там черновиком.');
 show('cAsk',k.ask);if(k.ask)$('cAsk').replaceChildren(el('a',{href:k.ask.url,target:'_blank',rel:'noreferrer',textContent:'Откройте страницу Контура'}),`, войдите и нажмите «Разрешить». Код ${k.ask.code} должен совпасть. На это есть 5 минут.`);
 const choose=!k.ask&&k.orgs.length>1&&(!k.org||picking);show('cOrgs',choose);if(choose)$('cOrgs').lastChild.replaceChildren(...k.orgs.map(o=>el('button',{textContent:`${o.name}, ИНН ${o.inn}${o.test?' (тестовая)':''}`,onclick:()=>ask('/api/kontur/org',{box:o.box},'cErr').then(()=>{picking=false;drawKontur()})})));

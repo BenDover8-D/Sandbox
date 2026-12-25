@@ -489,3 +489,16 @@ def test_old_buttons_and_replies(talk, ai):
     tg.write(ANNA, 'Вес нетто, кг: 78000', reply=file['id'])
     tg.wait(ANNA, 'Это поручение я уже забыл')
     assert not app.bot.chats[ANNA].docs
+
+
+def test_follow_up_letter_joins_its_request():
+    ask = {'name': 'Заявка на плитку.txt', 'folder': '', 'past': None, 'text': 'Тема: Заявка на плитку\nПросим организовать перевозку.\nГрузоотправитель: ООО «Керамика Волги Тест», ИНН 9900082820, г. Самара\nГрузополучатель: ТОО «Астана Плитка Тест», г. Астана\n'
+           'Груз: плитка керамическая, 2 контейнера 20 футов, нетто 43 200 кг\nМаршрут: Безымянка – Петропавловск – Сороковая. Погрузка 6 апреля.'}
+    other = {'name': 'б.txt', 'folder': '', 'past': None, 'text': A}
+    for text in ('Тема: Re Заявка на плитку\nПогрузка переносится с 6 на 11 апреля, остальное без изменений.', 'Тема: RE: Заявка на плитку\nПросим вместо 6 апреля погрузить 11 апреля.', 'Тема: Уточнение\nПросим уточнить дату: погрузка переносится на 11 апреля.'):
+        late = {'name': 'Re Заявка на плитку.txt' if 'Re ' in text else 'письмо.txt', 'folder': '', 'past': None, 'text': text}
+        for docs in ([ask, late], [late, ask]):
+            assert [sorted(n for n, _ in u['docs']) for u in pachka.lay(docs, OUR)['units']] == [sorted((ask['name'], late['name']))], text
+    late['text'], late['name'] = 'Тема: Re: Заявка на плитку\nПогрузка переносится на 11 апреля.', 'в.txt'
+    units = pachka.lay([other, late, ask], OUR)['units']
+    assert len(units) == 2 and next(u for u in units if any(n == ask['name'] for n, _ in u['docs']))['docs'][-1][0] == 'в.txt'

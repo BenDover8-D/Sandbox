@@ -28,6 +28,8 @@ def show():
     s, yes = call('GET', '/api/state')[1], lambda x: 'да' if x else 'нет'
     print(f'версия {s["version"]} | файл ИИ: {yes(s["model"])} | наша компания вписана: {yes(s["company"])} | список выбран: {yes(s["list"].get("titles"))} | '
           f'ИИ сейчас занят: {yes(s["job"] or s["list"].get("now"))} | документов в поручении: {len(s["docs"])} | строк ждут подтверждения: {len(s["list"].get("items", []))}')
+    m, rows = s.get('memory') or {}, s['list'].get('rows') or {}
+    print(f'в памяти поручений: {m.get("orders", 0)} | правок: {m.get("fixes", 0)} | строк в списке договоров: {len(rows)}')
     if b := s.get('bot'):
         print(f'бот включён: {yes(b["on"])} | имя: @{b["name"]} | замечание: {b["problem"] or "нет"} | доступ открыт людям: {len(b["people"])} | просят доступ: {len(b["asks"])}')
     return s

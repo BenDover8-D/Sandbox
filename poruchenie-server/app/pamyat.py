@@ -59,12 +59,28 @@ class Memory:
         except (OSError, ValueError):
             saved = {}
         self.orders, self.fixes, self.scores = (list(saved.get(k, [])) for k in ('orders', 'fixes', 'scores'))
+        self.facts = {'members': {}, 'prolonged': []}  # постоянные ответы сотрудника: идентификаторы компаний в ЭДО по ИНН и номера продлённых договоров
+        self.recall(saved.get('facts'))
 
     def save(self):
         part = self.path + '.part'
         with open(os.open(part, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), 'w', encoding='utf-8') as f:
-            json.dump({'orders': self.orders, 'fixes': self.fixes, 'scores': self.scores}, f, ensure_ascii=False)
+            json.dump({'orders': self.orders, 'fixes': self.fixes, 'scores': self.scores, 'facts': self.facts}, f, ensure_ascii=False)
         os.replace(part, self.path)
+
+    def recall(self, facts):
+        facts = facts if isinstance(facts, dict) else {}
+        self.facts = {'members': {**{str(k): str(v) for k, v in dict(facts.get('members') or {}).items()}, **self.facts['members']},
+                      'prolonged': list(dict.fromkeys([*self.facts['prolonged'], *map(str, facts.get('prolonged') or [])]))}
+
+    def note(self, fact):
+        """Ответ, который не придётся давать второй раз."""
+        with self.lock:
+            if fact[0] == 'members':
+                self.facts['members'][fact[1]] = fact[2]
+            elif fact[1] and fact[1] not in self.facts['prolonged']:
+                self.facts['prolonged'].append(fact[1])
+            self.save()
 
     def past(self):
         return [o['fields'] for o in self.orders]
@@ -106,7 +122,7 @@ class Memory:
             key = lambda f: tuple(squash(str(f.get(k, ''))) for k in ('number', 'date', 'forwarder_inn'))
             ids, known = {o['id'] for o in self.orders}, {key(o['fields']) for o in self.orders if o['fields'].get('number')}
             new = [{'id': str(o['id']), 'fields': {k: str(v) for k, v in o['fields'].items()}} for o in orders if o['id'] not in ids and key(o['fields']) not in known]
-            sign = lambda f: (f['key'], *(squash(str(f.get(k, ''))) for k in ('was', 'good', 'bad')))
+            sign = lambda f: (f['key'], *(squash(str(f.get(k, ''))) for k in ('was', 'good', 'bad', 'client')))
             mine, seen = {sign(f) for f in self.fixes}, {s['id'] for s in self.scores}
             self.orders = (new + self.orders)[-MAX_ORDERS:]
             self.fixes = ([f for f in fixes if f['key'] in FIELDS and ('now' in f or 'good' in f) and sign(f) not in mine] + self.fixes)[-MAX_ORDERS:]
@@ -116,7 +132,7 @@ class Memory:
 
     def clear(self):
         with self.lock:
-            self.orders, self.fixes, self.scores = [], [], []
+            self.orders, self.fixes, self.scores, self.facts = [], [], [], {'members': {}, 'prolonged': []}
             self.save()
 
     def correct(self, found, docs=(), last=True):

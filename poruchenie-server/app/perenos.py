@@ -67,7 +67,7 @@ def save(app, path, version, setup=''):
         with zipfile.ZipFile(path + '.part', 'a' if setup else 'w', zipfile.ZIP_DEFLATED, strict_timestamps=False) as z:
             z.writestr('perenos.json', json.dumps({
                 'program': 'Поручение экспедитору', 'version': version, 'made': f'{datetime.datetime.now():%d.%m.%Y %H:%M}', 'company': app.company, 'signer': app.signer, 'transport': app.transport,
-                'orders': app.memory.orders, 'fixes': app.memory.fixes, 'scores': app.memory.scores, 'people': {str(k): v for k, v in app.bot.people.items()}}, ensure_ascii=False))
+                'orders': app.memory.orders, 'fixes': app.memory.fixes, 'scores': app.memory.scores, 'facts': app.memory.facts, 'people': {str(k): v for k, v in app.bot.people.items()}}, ensure_ascii=False))
             if book.path:
                 z.writestr(LIST + os.path.splitext(book.path)[1].lower(), spisok.load(book.path))
             for f in files:
@@ -137,5 +137,6 @@ def load(app, path, folder=''):
         out.update(list=target, files=len(names) - 1)
     app.company, app.signer = app.company or str(about.get('company', '')), app.signer or str(about.get('signer', ''))
     app.remember(app.signer, str(about.get('transport', '4')))
+    app.memory.recall(about.get('facts'))
     out.update(orders=app.memory.join(about.get('orders', []), about.get('fixes', []), about.get('scores', [])), people=app.bot.join(about.get('people', {})))
     return out

@@ -204,11 +204,11 @@ def learn(fixes, id, values, before, docs, stable, title):
     where = {f['uid']: f for f in out if 'uid' in f}
 
     def add(key, **what):
-        same = next((f for f in out if f['key'] == key and all(squash(str(f.get(k, ''))) == squash(str(v)) for k, v in what.items())), None)
+        same = next((f for f in out if f['key'] == key and squash(f.get('client') or values.get('client', '')) == squash(values.get('client', '')) and all(squash(str(f.get(k, ''))) == squash(str(v)) for k, v in what.items())), None)
         if same:
             same.update(ids=[*same.get('ids', []), id][-20:], who=[w for w in same.get('who', []) if w != who][-4:] + [who], uid=same.get('uid') or secrets.token_hex(4))
         else:
-            out.append({'key': key, **what, 'from': title, 'ids': [id], 'no': [], 'who': [who], 'uid': secrets.token_hex(4)})
+            out.append({'key': key, **what, 'client': values.get('client', ''), 'from': title, 'ids': [id], 'no': [], 'who': [who], 'uid': secrets.token_hex(4)})
 
     def against(f):
         f['no'] = [*f.get('no', []), id]
