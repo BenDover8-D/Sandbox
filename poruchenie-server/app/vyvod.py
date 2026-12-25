@@ -161,11 +161,13 @@ def _sides(found, docs, value, sure, literal):
             literal(key, *next(iter(hits.items())))
 
 
-def counted(n, docs, count):
+def counted(n, docs, count, deep=False):
     """Получается ли вес из чисел документа: одно на другое, одно на число контейнеров или сумма весов контейнеров, стоящих подряд."""
     text = '\n'.join(t for _, t in docs)
     known = {x for y in numbers_in(text) | {count or 1} for x in (y, y * 1000 if y < 100 else y)}
     if n in known or any(b > 1 and b == int(b) and n / b in known for b in known if b <= 5000):
+        return True
+    if deep and any(b > 1 and b == int(b) and n % b == 0 and n / b / c in known for b in known if b <= 5000 for c in known if 1 < c <= 5000 and c == int(c)):  # паллеты × коробки × кг
         return True
     row = [amount(m[0]) for m in re.finditer(uliki.NUMBER, text)]
     row = [x * 1000 if x < 40 and x != int(x) else x for x in row]
@@ -176,12 +178,26 @@ def counted(n, docs, count):
 HEAVY = 32500  # больше груза, кг, в один контейнер не положить
 
 
+def _split(one, piece, batch, whole):
+    """Число контейнеров не названо, но сказано, сколько всего груза и сколько входит в один: (число, расчёт, файл, строка) или None"""
+    out = []
+    if 'places' in one and one['places'][0] > 1:
+        out += [(n, one['places'][0], 'мест', *place) for n, *place in whole.values() if n > one['places'][0]]
+        for k, x in piece.items():
+            out += [(n, one['places'][0] * x[0], 'кг', *place) for some in (k, 'cargo_kg') for n, *place, _ in batch.get(some, {}).values()]
+    for k in ('net_kg', 'gross_kg', 'cargo_kg'):
+        if k in one:
+            out += [(n, one[k][0], 'кг', *place) for some in ({k, 'cargo_kg'} if k != 'cargo_kg' else ('net_kg', 'gross_kg', k)) for n, *place, _ in batch.get(some, {}).values()]
+    out = {round(n / m): (round(n / m), f'{human(n)} {what} / {human(m)} {what} в одном контейнере', *place) for n, m, what, *place in out if 1.5 < n / m <= 200 and abs(n / m - round(n / m)) < 0.005}
+    return next(iter(out.values())) if len(out) == 1 else None
+
+
 def _cargo(found, docs, numbers, value, number, sure, literal):
     """Контейнеры, места, веса"""
     def settle(key, n, why, place, wrong=()):
         """Ставит посчитанное. Если в документе прямо названо другое число, оно остаётся, но с пометкой."""
         now, count = number(key), number('containers')
-        if key != 'places' and now and count and n and now not in wrong and 1.9 * n <= now <= HEAVY * count and value('empty') != 'Да' and counted(now, docs, count):
+        if key != 'places' and now and count and n and now not in wrong and 1.9 * n <= now <= HEAVY * count and value('empty') != 'Да' and counted(now, docs, count, True):
             return  # ИИ насчитал в несколько раз больше, и это выходит из документов: программа, скорее всего, взяла вес одного места или контейнера
         if now == n:
             if not sure(key):
@@ -203,6 +219,11 @@ def _cargo(found, docs, numbers, value, number, sure, literal):
         literal('containers', said[0], said[1:])
     elif not numbers and not value('containers') and (said := uliki.single(docs)):
         put(found, 'containers', 1, 'назван один контейнер, о других в документах не сказано: сверьте', 'check', said)
+    if not numbers and not boxed and not uliki.boxes(docs) and not uliki.single(docs) and (n := _split(one, piece, batch, uliki.packages(docs))):  # «156 тонн, в контейнер по 26 биг-бэгов по тонне»: значит, контейнеров шесть
+        if (number('containers') or 1) == 1 or not sure('containers'):
+            put(found, 'containers', n[0], n[1], place=n[2:])
+        elif number('containers') != n[0]:
+            found['containers'].update(status='check', note=f'{n[1]}: выходит {n[0]}, сверьте')
     count = number('containers')
 
     said = uliki.empty(docs)
@@ -270,6 +291,10 @@ def _cargo(found, docs, numbers, value, number, sure, literal):
             ways.append((total[0], f'сумма весов {human(count)} контейнеров', total[1:3]))
         if key == 'gross_kg' and count and tare and not ways and len(only := list(batch.get('with_box', {}).values())) == 1:
             ways.append((only[0][0] - tare * count, f'{human(only[0][0])} кг с контейнерами минус тара {human(tare)} кг × {human(count)}', only[0][1:3]))
+        fresh = next((x for n in news if (x := [*(b := uliki.weights([n])[2]).get(key, {}).values(), *([] if key != 'net_kg' or 'net_kg' in b or 'gross_kg' in b else b.get('cargo_kg', {}).values())])), []) if key != 'places' else []
+        if len(fresh) == 1 and key not in late[0] and key not in late[1] and (fresh[0][3] or (count or 1) == 1 or fresh[0][0] > 30500 or counted(fresh[0][0], news, count)) and fresh[0][0] <= HEAVY * (count or 1):  # «меняем: нетто 150 тонн»
+            literal(key, fresh[0][0], fresh[0][1:3])
+            continue
         told = list(batch.get(key, {}).values())
         heavy = list(batch.get('gross_kg', {}))
         if key == 'net_kg' and not ways and not told and len(heavy) == 1 and 'net_kg' not in one and len(only := [x for n, x in batch.get('cargo_kg', {}).items() if 0.8 * heavy[0] < n < heavy[0]]) == 1 and not sure(key):  # «рис 130 тонн, вес брутто 130,6 т»
@@ -344,7 +369,8 @@ def _money(found, docs, value, number, sure):
         if only(ours):
             put(found, 'route', ' - '.join(ours[0][0]), '', 'ok', ours[0][1:])
             now = ours[0][0]
-    if full := [next((s for w in sorted(ways, key=lambda w: w[1] not in deals) for s in w[0] if re.search(rf'-{re.escape(low(x))}$', low(s))), x) if re.fullmatch(BARE, low(x)) else x for x in now]:
+    whole = {low(s) for w in ways if w[1] in deals for s in w[0]}  # порт Восточный так и называется
+    if full := [next((s for w in sorted(ways, key=lambda w: w[1] not in deals) for s in w[0] if re.search(rf'-{re.escape(low(x))}$', low(s))), x) if re.fullmatch(BARE, low(x)) and low(x) not in whole else x for x in now]:
         if full != now:
             found['route']['value'], now = ' - '.join(full), full
     if len(now) > 2 and not again:
@@ -409,14 +435,17 @@ def _money(found, docs, value, number, sure):
             found['rate']['note'] = ''
     if hollow(value('service')):
         put(found, 'service', '', '', 'missing')
-    if str(r['sum']) not in re.sub(r'[ \u00a0\u202f]', '', value('service')) or len(re.findall('[а-яa-z]{3,}', low(value('service')))) < 4:
+    if (bare := str(r['sum']) not in re.sub(r'[ \u00a0\u202f]', '', value('service')) or len(re.findall('[а-яa-z]{3,}', low(value('service')))) < 4) or not re.search(INCLUDES, low(value('service'))):
         lines, clean = dict(docs)[r['file']].split('\n'), lambda x: re.sub(r'^\W*\d{1,2}(\.\d{1,2})*[.)]\s+', '', x.replace(' | ', ' ')).strip()
         at = lines.index(r['line'])
         part = lambda some: list(itertools.takewhile(lambda x: not uliki.HEADING.match(low(x)), some))
         told = value('service') if len(re.findall('[а-яa-z]{3,}', low(value('service')))) > 3 and not re.search(r'\d[\d \u00a0\u202f]{3,}', value('service')) else ''  # ИИ списал, что входит, но без самой ставки
         more = r.get('given') and f'Включено: {r["given"]}.' or sure('service') and found['service']['file'] in {*deals, r['file']} and told or next((clean(x) for x in [*part(lines[at + 1:]), *part(reversed(lines[:at]))] if re.search(r'включ|вход[ия]т|в том числе|учтен|ставк\w* (?:сквозн|под ключ)', low(x)) and not re.search('реестр|именуем', low(x)) and not re.fullmatch(r'.*\|\W*(включ\w*|входит|услови\w*)\W*', low(x))), '')
         more = more or told
-        if ' | ' in r['line'] or ';' in r['line'] or more and more == told:  # ставка из таблицы, а условия отдельным абзацем
+        if not bare:  # ставка в услуге есть, а что в неё входит, не списано
+            if more and squash(more) not in squash(value('service')):
+                found['service']['value'] = f'{value("service").rstrip(" .;")}. {more}'
+        elif ' | ' in r['line'] or ';' in r['line'] or r['many'] and not re.search(INCLUDES, low(r['line'])) or more and more == told:  # ставка из таблицы, а условия отдельным абзацем
             size = f' {min(r["sizes"])} футов' if len(r['sizes']) == 1 else ''
             tax = {True: ', с НДС', False: ', без НДС'}.get(r['tax'], '')
             put(found, 'service', f'Ставка {human(r["sum"])} рублей за контейнер{size}{tax}. {more}'.strip(), 'ставка из таблицы и условия из того же документа', place=place)
@@ -440,6 +469,9 @@ def _priced(found, value, number):
     n, text, line = number('rate'), value('service'), low(found['rate']['line'])
     if n and text and found['service']['status'] != 'past' and not re.search(r'\d[\d \u00a0\u202f]{3,}', text) and (re.search(RUB, line) or not re.search(CURRENCY, line)):
         found['service']['value'] = f'Ставка {human(n)} рублей за контейнер. {text}'
+
+
+INCLUDES = r'включ|вход[ия]т|в том числе|учтен|тариф|платформ'
 
 
 def _dates(found, docs, value, day, sure):
@@ -481,17 +513,20 @@ def _dates(found, docs, value, day, sure):
 def rate(found, docs, ways=()):
     """Ставка экспедитора, которая действует для этой перевозки: (запись из rates, почему) или None. Смотрит только документы с экспедитором."""
     value = lambda k: found[k]['value']
-    ours = [squash(x) for x in (value('forwarder_inn'), re.sub(r'\b(ООО|АО|ПАО|ТОО)\b', '', value('forwarder_name')), next(iter(re.findall(r'№\s*(\S+)', value('contract'))), '')) if len(squash(x)) > 3]
+    number, day = (re.findall(r'№\s*(\S+)(?:\s+от\s+(\S+))?', value('contract')) or [('', '')])[0]
+    if len(squash(number)) <= 3 and day:  # короткий номер «СТ-5» ищется вместе с датой
+        number = f'{number} от {day}'
+    ours = [squash(x) for x in (value('forwarder_inn'), re.sub(r'\b(ООО|АО|ПАО|ТОО)\b', '', value('forwarder_name')), number) if len(squash(x)) > 3]
     if not ours:
         return None
     names, ready = {n for n, t in docs if any(x in squash(t) for x in ours)}, to_date(value('ready_from')) if value('ready_from') else None
     some = [r for r in uliki.rates(docs) if r['file'] in names and not r['dead'] and r['sum'] < 5_000_000]
     now = to_number(value('rate')) if value('rate') else None
     boxes = {s for n, t in docs if n not in names for s in uliki.feet(t)} or uliki.feet(value('cargo') + ' ' + value('containers'))
-    way, why = stations(value('route')), []
+    way, why, whose = stations(value('route')), [], {uliki.owner(low(t)) for n, t in docs if n not in names} - {None}
     for reason, fits in (('размер контейнера', lambda r: not boxes or not r['sizes'] or r['sizes'] & boxes), ('порожние или гружёные', lambda r: r['empty'] is None or r['empty'] == (value('empty') == 'Да')),
                          ('срок действия', lambda r: not ready or not r['span'] or (r['span'][0] or ready) <= ready <= (r['span'][1] or ready)),
-                         ('маршрут', lambda r: not elsewhere(r['about'], way, ways))):
+                         ('чей контейнер', lambda r: len(whose) != 1 or r['whose'] in (None, *whose)), ('маршрут', lambda r: not elsewhere(r['about'], way, ways))):
         left = [r for r in some if fits(r)]
         if reason == 'маршрут' and not left and found['route']['status'] == 'past':  # остались тарифы на другие пути
             return None

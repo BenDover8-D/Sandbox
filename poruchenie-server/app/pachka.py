@@ -17,7 +17,7 @@ from strany import CHINA, cities, low
 NEW, ALL, NOBODY = 'новое', 'всем', 'никому'  # что человек может решить о документе, кроме ключа поручения
 MAX_UNITS = 60
 CONTRACT = re.compile(r'\W*(?:договор|контракт|дополнительное соглашение|доп\.? ?соглашение|приложени[ея]|протокол|соглашение|дс \d|contract|agreement|annex|appendix|addendum)\b')
-PARTIES = re.compile(r'именуем\w+\s+(?:в дальнейшем|дал[ие]е|как\b)|именуем\w+\s*[«"“]|\(\s*(?:в )?дал(?:[ие]е|ьнейшем)\b|с одной стороны|предмет договора|hereinafter|referred to as')
+PARTIES = re.compile(r'именуем\w+\s+(?:в дальнейшем|дал[ие]е|как\b)|именуем\w+\s*[«"“]|\(\s*(?:в )?дал(?:[ие]е|ьнейшем)\b|с одной стороны|предмет договора|hereinafter|referred to as|[»"”]\s*\(\W*(?:экспедитор|клиент|заказчик|исполнитель|перевозчик)\W*\)')
 REQUEST = re.compile(r'\W*(?:транспортн\w+ |shipping |transport(?:ation)? |delivery )?(?:заявк[аи]|заказ(?! клиент| покупател| поставщик)|поручение|инструкци[яи]|запрос на|форма (?:на |для )?(?:перевоз|заяв|достав)|докладная|служебная записка|'
                      r'обращение|request|order|booking|instructions?|si \d)')
 PAPER = re.compile(r'\W*(?:commercial |proforma |pro-forma |про?форма[- ])?(?:invoice|inv\b|ci \w*\d|pl \w*\d|packing|proforma|pro-forma|инвойс|упаковочн|сч[её]т|накладн|смгс|cmr|сертификат|certificate|декларац|declaration|паспорт|реестр|список|'
@@ -271,6 +271,9 @@ def our_role(text, ours):
         if any(len(x) > 3 and x in squash(text[start:m.start()]) for x in ours):
             return ENGLISH.get(m[1] or m[2], m[1] or m[2])
         start = m.end()
+    for m in re.finditer(r'\b(?:ооо|ао|пао|зао|тоо|ип|осоо)\s+([^()\n]{3,60}?)\s*\(\W*(экспедитор|клиент|заказчик|исполнитель|перевозчик)\W*\)', text):  # «ООО «Наша» (Клиент)»
+        if any(len(x) > 3 and x in squash(m[1]) for x in ours):
+            return m[2]
     for m in re.finditer(r'(?m)^\W*(?:\w+\s*/\s*)?(клиент|заказчик|экспедитор|исполнитель)\b\W{0,4}([^\n]*(?:\n[^\n]*)?)', text):  # подписи в конце: «Клиент:», под ним наша компания
         if any(len(x) > 3 and x in squash(m[2]) for x in ours):
             return m[1]

@@ -220,10 +220,14 @@ def parties(found, docs, company):
     f = next(iter(deals.values())) if len(deals) == 1 else deals.get(name) or deals and pachka.payees(docs, company)[1]
     if f and name != f['who']:
         if full := uliki.company(whole, f['name']):
-            for k in PAYEE:  # остальное про чужую компанию тоже неверно
-                found[k] = {'value': '', 'status': 'missing', 'file': '', 'line': '', 'note': ''}
+            mine = {n for n, _ in f['docs']}
+            for k in PAYEE:  # остальное про чужую компанию тоже неверно, кроме цены и договора из документов этого экспедитора
+                if not (k in ('contract', 'rate', 'service') and found[k]['file'] in mine):
+                    found[k] = {'value': '', 'status': 'missing', 'file': '', 'line': '', 'note': ''}
             vyvod.put(found, 'forwarder_name', re.split(r',\s*(?:ИНН|БИН|КПП|УНП|ОГРН|адрес|\d{6})', full[0])[0], '', 'ok', full[1:])
             vyvod.put(found, 'forwarder_details', full[0], '', 'ok', full[1:])
+        elif not name and f['name'] and (place := next(((n, x) for n, t in f['docs'] for x in t.split('\n') if f['name'] in x), None)):  # в договоре только название, без ИНН и адреса
+            vyvod.put(found, 'forwarder_name', f['name'], '', 'ok', place)
     for k in ('number', 'date'):
         if found[k]['value'] and any(n == found[k]['file'] and pachka.to_us(t, ours) for n, t in whole):
             found[k] = {'value': '', 'status': 'missing', 'file': '', 'line': '', 'note': f'в документах есть поручение № {found[k]["value"]}, но его прислал нам заказчик' if k == 'number' else ''}
