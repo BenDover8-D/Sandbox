@@ -554,7 +554,12 @@ FEET = r"(?:20|40|45)(?:\s*['’](?:\s?(?:hc|hq|dc|dv|gp)\b)?|\s*-?\s*(?:ти|х
 NOT_BOXES = rf'(?!\s*(?:-?(?:ти|х)\s*)?(?:фут|ф\b|hc|hq|dc|dv|gp|ft|кг|kg|т\b|тонн|%|сут|дн|час|руб|₽|x\s?\d|м3|м³|м2|куб|литр|экз|[а-я]*(?:январ|феврал|март|апрел|ма[йя]\b|июн|июл|август|сентябр|октябр|ноябр|декабр))|\s+(?:[а-я]+\s+)?{PIECE})'
 
 
-REMOVED = r'\bсним|отмен[яи]|отказ|\bубира|\bубер|\bубра|исключ|\bминус\b|вычерк|не нуж[енн]|не поед|не ед[еу]т|аннулир'
+MORE_NTH = r'(?:перв|втор|четверт|пят|шест|седьм|восьм|девят|десят)ый|третий|последний'
+PLEASE = re.compile(r',?\s*(?:пожалуйста|плиз|please)(?![а-яa-z])\s*,?\s*')
+NEWLY = rf'\b(?:не|из)\s+(?:\d|(?:{"|".join(COUNT)})\b)|->|→|на самом деле|\bа\s+(?:нужн|надо)|(?:{MORE_NTH})\b[^.;,]{{0,20}}(?:отпал|позже|не\s)|' r'только|всего|итого|итог|теперь|стало|станет|будет|остал(?!ьн)|остав|уменьш|увелич|сокра|исправ|коррект|вместо|меньше|больше|а не\b|хватил|понадоб|правильн|верн|измен|поменя|\bonly\b|\btotal\b|\bnow\b|instead|reduc|increas'  # так говорят о новом числе контейнеров
+GOES = r'(?:всего|итого|итог|стало|станет|остал[а-я]+|теперь(?:\s+их)?|их(?:\s+теперь)?|будет|то есть|нужно|надо|нужны|total|reduced|increased|меньше|больше|(?:исправ|измен|поменя|замен)[а-я]+\s+на|увелич[а-я]+(?:\s+до)?|уменьш[а-я]+(?:\s+до)?|сокра[а-я]+(?:\s+до)?)'  # «один снимаем, всего четыре»: число без слова «контейнер»
+MORE = r'(?:добав|прибав|докин|плюс|ещ[её]|дополнительн)[а-я]*'
+REMOVED = r'\bсним|отмен[яи]|отказ|\bубира|\bубер|\bубра|исключ|\bминус\b|вычерк|не нуж[енн]|не поед|не ед[еу]т|аннулир|\bcancel|\bremov|\bdrop'
 LOTS = r'(?:парти|отправк|отправлени|платформ|вагон|рейс|этап|состав|поезд|сцепк)[а-я]*'  # «две партии по 2 контейнера»
 SECTION = r'(?:труб|профил|угол[ок]|швеллер|балк|брус|доск|плит|лист|сечени|размер|кабел|полос|квадрат|сет[кч]|рейк|раскладк|формат)[а-я]*\W{1,3}(?:[а-я]+\W{1,2}){0,3}$'
 
@@ -582,9 +587,10 @@ def boxes(docs):
     for name, text in docs:
         kind, about = False, re.search('контейнер|ктк|container', low(text))
         for line in (x for part in text.split('\n') for x in re.split(r'(?:(?<=[а-яёa-zA-Z\d»)][а-яёa-zA-Z\d»)][.;!])|(?<=\s\d[.;!]))\s+(?=[А-ЯЁA-Z][а-яёa-z])' if re.search(r'\bставк|стоимост|' + RUB, low(part)) else r'(?<=[.;])\s+(?=[А-ЯЁA-Z][^\W\d][\w ,-]{1,40}:)', part)):
-            t = re.sub(r'(?<![а-яa-z])(?:ктк|конт|cntrs?|containers?)(?![а-яa-z])\.?', 'контейнер', soft(low(line)))
+            t = PLEASE.sub(' ', re.sub(r'(?<![а-яa-z])(?:ктк|конт|cntrs?|containers?)(?![а-яa-z])\.?', 'контейнер', soft(low(line))))
             t = re.sub(r'(?<![а-яa-z])(?:единиц\w*|ед|штук\w*|units?(?: of)?|pcs)(?![а-яa-z])\.?', 'шт', t)
             t = re.sub(rf'(?:\bвместо|\bа не|instead of)\s+(?:[а-яa-z]+\s+){{0,2}}{SOME}(?![а-я\d])', ' ', latest(t))
+            whole = re.sub(r'(?<![а-яa-z])(?:ктк|конт|cntrs?|containers?)(?![а-яa-z])\.?', 'контейнер', soft(low(line)))
             last, kind = kind, bool(re.match(rf'\W*(?:\d{{1,2}}[.)]\s*)?(?:тип|вид|размер|типоразмер)\w*(?:\s+контейнер[^|:]*[|:]|\s*[|:]\s*{FEET})', t))  # «Тип контейнера | 40HC», строкой ниже «Количество | 4»
             if re.search(RUB, t) or re.search(r'\bставк|стоимост', t) and (deal(text) or re.search(r'\d{2,3}\s?\d{3}(?!\d)', t)):  # но не «просим дать ставку и принять 4 контейнера»
                 continue
@@ -593,17 +599,21 @@ def boxes(docs):
                 out.setdefault(a * b, (a * b, name, line))
                 continue
             found = [m for rx in forms for m in rx.finditer(t)] + (list(re.finditer(rf'(?:едут|поедут|оста[её]тся|остаются|останется|останутся|отправляем|вез[её]м)\s+(?:только\s+|всего\s+)?{SOME}(?=\s*(?:[.,;!)]|$))', t)) if 'контейнер' in t else [])
+            if 'контейнер' in whole and not re.search(rf'{PIECE}|\bвес|\bмасс|нетто|брутто|\bкг|тонн|сут|дн[яе]|руб', t):
+                found += [*re.finditer(rf'(?<![а-я]){GOES}\W{{1,3}}{SOME}(?=\s*(?:[.,;!)]|$))', t), *re.finditer(rf'{SOME}\s+(?:remain|left)', t)]
             if m := re.match(rf'\W*(?:\d{{1,2}}[.)]\s*)?(?:количество|кол-во|qty|quantity)(?:\W{{1,3}}шт)?\W{{0,2}}[|:]\s*{SOME}\s*(?:шт)?\W*$', t) if last else re.search(rf'количеств\w*[^\d|]{{0,30}}\|?\s*{SOME}\s*шт', t) if about else None:
                 found.append(m)
             for m in found:
                 n = int(m[1]) if m[1].isdigit() else COUNT[m[1]]
-                if re.search(r'№\s*$|(?:не менее|не более|от|до|более|свыше|минимум|максимум|около)\s*$', t[:m.start()]) or n > 200:
+                if re.search(r'№\s*$|(?:не менее|не более|от|до|более|свыше|минимум|максимум|около)\s*$', re.sub(r'((?:увелич|уменьш|сокра[тщ]|сниж|сниз)[а-я]*(?:\s+[а-я]+){0,3}\s+)до\s*$', r'\1', t[:m.start()])) or n > 200:
                     continue
                 if re.fullmatch(r'\d{1,3}\s*[xх×*]\s*(?:20|40|45)', m[0]) and (re.match(r'\s*(?:[xх×*]\s*\d|мм|см|м\b)', t[m.end():]) or re.search(SECTION, t[:m.start()])
                                                                                 or n >= 20 and 'контейнер' not in t and not re.match(r"\s*(?:hc|hq|dc|dv|gp|фут|ф\b|['’])", t[m.end():])):
                     continue  # «труба профильная 40х20х2», «уголок 45х45»: это размер товара
                 if m[0].startswith('контейнер') and (re.fullmatch(r'контейнер[а-я]*\s*', t[m.start():m.start(1)]) and n in (20, 40, 45) or re.fullmatch(r'контейнер\s*', t[m.start():m.start(1)]) and re.match(r'\s*[:.)–—|]\s*\S', t[m.end(1):]) or re.search(rf'(?:{PIECE}|\bвес|\bмасс|нетто|брутто|загрузк|груза)[^.;,|]{{0,30}}$|(?:в|на|за)\s+(?:одн\w+|кажд\w+|1)\s*(?:\([^)]*\)\s*)?$', t[:m.start()])):
                     continue  # «контейнер 40, нетто …», «контейнер 2: 14 мест», «мест в одном контейнере: 18»
+                if re.search(r'^\s*(?:more|additional|extra)\s', t[m.end(1):]) and 'total' not in m[0] or re.search(rf'(?<![а-я]){MORE}\s+$', t[:m.start()]) or re.search(r'(?<![а-я])на\s+$', t[:m.start()]) and re.search('меньше|больше|уменьш|увелич|сокра', t):
+                    continue  # «добавьте ещё два контейнера», «на один контейнер меньше»: это разница, а не сколько всего
                 if re.search(REMOVED, re.split(r'[.,;]', t[:m.start()])[-1] + m[0] + re.split(r'[.,;]', t[m.end():])[0]):  # «один контейнер снимаем, едут три»
                     continue
                 if n > 1 or n and not re.search(r'(за|в|на|с|для|вес|тара)\s*$', t[:m.start()]) and not re.search(EACH, t) and not re.search(r'одн(?:ого|ому|ом|ой)\b', m[0]):
@@ -644,12 +654,61 @@ def boxes(docs):
 BOX_COLUMN = re.compile(r'\W*(?:(?:кол|qty|quantity|number|no\.? of|числ)[^|:\d]{0,30}(?:контейнер|ктк|container|cntr)|(?:контейнер|ктк|container|cntr)\w*\W{0,3}(?:шт|кол|qty|pcs))')
 
 
+def spoken(news, n, thing='контейнер|ктк|container'):
+    """Число от ИИ, которое стоит в поправке к заявке, хотя сама фраза программе не поддалась: (файл, строка) или None. Спорить с ним по старой заявке нельзя."""
+    for name, text in news if n else ():
+        for line in re.split(r'\n|(?<=[а-яёa-z\d»)][а-яёa-z\d»)])[.;!]\s+', text):
+            if re.search(thing, t := soft(low(line))) and any((int(x) if x.isdigit() else COUNT[x]) == n for x in re.findall(SOME + NOT_BOXES, latest(t))):
+                return name, line
+    return None
+
+
+NTH = r'(?:' + '|'.join(sorted(sroki.ORDINALS, key=len, reverse=True)) + r'|(?:перв|втор|четверт|пят|шест|седьм|восьм|девят|десят)(?:ый|ой)|третий|последн(?:ий|его)|крайн(?:ий|его))'
+OUT = REMOVED + r'|не\s+будет|отпал|отпада|не\s+(?:по)?гру[зж]|не\s+успе'
+
+
+def _rank(word):
+    """«Шестой» → 6, «последний» → 0"""
+    if re.match('последн|крайн', word):
+        return 0
+    return sroki.ORDINALS.get(word) or next(n for n, w in enumerate('перв втор трет четверт пят шест седьм восьм девят десят'.split(), 1) if word.startswith(w))
+
+
+def changed(news, had):
+    """На сколько контейнеров стало больше или меньше, если новое число не названо: «добавьте ещё один», «на контейнер меньше», «пятый контейнер не поедет». had: сколько было в заявке. (сколько было, разница, файл, строка) или None."""
+    number = lambda x: 1 if not x else int(x) if x.isdigit() else COUNT[x]
+    for name, text in news:
+        for line in re.split(r'\n|(?<=[а-яёa-z\d»)][а-яёa-z\d»)])[.;!]\s+', text) if not deal(text) else ():
+            t = PLEASE.sub(' ', re.sub(r'(?<![а-яa-z])(?:ктк|конт|containers?)(?![а-яa-z])\.?', 'контейнер', soft(low(line))))
+            to = re.search(rf'\bк\s+{SOME}\s+контейнер', t)
+            if 'контейнер' not in t or re.search(PAST, t) or not to and boxes([(name, line)]):
+                continue
+            was = number(to[1]) if to else had
+            if not was:
+                continue
+            if m := re.search(rf'(?<![а-я])на\s+(?:{SOME}\s+)?контейнер[а-я]*\s+(меньше|больше)', t):
+                return was, number(m[1]) * (1 if m[2] == 'больше' else -1), name, line
+            if m := re.search(rf'(увелич|уменьш|сокра)[а-я]*(?:\s+[а-я]+){{0,3}}?\s+(?:на\s+(?:{SOME}\s+)?контейнер|контейнер[а-я]*\s+на\s+{SOME}(?=\s*(?:[.,;!)]|$)))', t):
+                return was, number(m[2] or m[3]) * (1 if m[1] == 'увелич' else -1), name, line
+            if m := re.search(rf'(?<![а-я]){MORE}\s+(?:{MORE}\s+)?(?:{SOME}(?:\s+[а-я]+)?\s+контейнер|контейнер|{SOME}(?=\s*(?:[.,;!)]|$)))|{SOME}\s+(?:more|additional|extra)\s+контейнер|\b(?:another|additional|extra)\s+контейнер', t):
+                return was, number(m[1] or m[2] or m[3]), name, line
+            if m := re.search(rf'(?<![а-я])({NTH})\s+контейнер', t):
+                n = _rank(m[1])
+                if n == was + 1 and re.search(r'добав|понадоб|нуж[ен]|появил|прибав|докуп|будет', t):
+                    return was, 1, name, line
+                if n in (0, was) and re.search(OUT, t):
+                    return was, -1, name, line
+            if m := re.search(rf'{SOME}\s+контейнер[а-я]*\s+(?:не\s+будет|отпал|отпада)', t):
+                return was, -number(m[1]), name, line
+    return None
+
+
 def fewer(docs):
     """«Из пяти контейнеров два отменяем», «один контейнер снимаем»: (сколько было или None, сколько убрали, файл, строка) или None."""
     number = lambda x: int(x) if x.isdigit() else COUNT[x]
     for name, text in docs:
         for line in re.split(r'\n|(?<=[а-яёa-z\d»)][а-яёa-z\d»)])[.;!]\s+', text) if not deal(text) else ():
-            t = re.sub(r'(?<![а-яa-z])(?:ктк|конт)(?![а-яa-z])\.?', 'контейнер', soft(low(line)))
+            t = PLEASE.sub(' ', re.sub(r'(?<![а-яa-z])(?:ктк|конт|containers?)(?![а-яa-z])\.?', 'контейнер', soft(low(line))))
             for part in re.split(r'[,:]\s+', t) if 'контейнер' in t else ():
                 if not re.search(REMOVED, part) or re.search(PIECE + r'|\bвес|нетто|брутто', part):
                     continue

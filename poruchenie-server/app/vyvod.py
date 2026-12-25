@@ -8,7 +8,7 @@ from math import ceil
 import bukvy
 import sroki
 import uliki
-from check import date_in, misread, normal, numbers_in, squash, to_date, to_number
+from check import NUMERALS, date_in, misread, normal, numbers_in, squash, to_date, to_number
 from strany import COUNTRIES, RUB, alike, country, low, stop
 from uliki import amount, human
 
@@ -75,7 +75,9 @@ def complete(found, docs, numbers):
     read = {k: value(k) for k in ('sender_name', 'sender_address', 'receiver_name', 'receiver_address', 'route')}
     _codes(found, docs, value, sure, literal)
     _sides(found, docs, value, sure, literal)
+    first = {k: (value(k), number(k)) for k in WHOLE}
     _cargo(found, docs, numbers, value, number, sure, literal)
+    _newer(found, docs, first, number)
     _places(found, value, sure)
     _money(found, docs, value, number, sure)
     for key, mine in read.items():
@@ -85,6 +87,37 @@ def complete(found, docs, numbers):
     if value('rate') and (m := re.search(CURRENCY, line)) and not re.search(RUB, line):
         found['rate'].update(status='check', note=f'в документе ставка не в рублях, а «{m[0]}»: пересчитайте')
     _dates(found, docs, value, day, sure)
+
+
+WHOLE = {'places': uliki.PIECE + r'|\bмест', 'net_kg': r'нетто|\bnet\b', 'gross_kg': r'брутто|\bgross\b'}
+
+WORDY = re.compile(rf'(?<![а-яa-z\d-])({"|".join(sorted(NUMERALS, key=len, reverse=True))})(?=\s*(?:[.,;!)]|$))')  # «поддонов получилось тридцать шесть.»
+
+
+def _newer(found, docs, first, number):
+    """В ответном письме места или вес уже другие. Если новое число назвал ИИ, программа ему не мешает, а если его нет ни у кого, поле помечается."""
+    for name, text in sroki.corrections(docs, replies=r'нетто|брутто|\bвес|\bмасс|\bмест|' + uliki.PIECE):
+        for line in re.split(r'\n|(?<=[а-яёa-z\d»)][а-яёa-z\d»)])[.;!]\s+', text):
+            t = uliki.latest(uliki.soft(WORDY.sub(r'\1 мест', low(line))))
+            if re.search(rf'{uliki.EACH}|{uliki.PAST}|\bодн[аоиу]|кажд|остальн|из них|\bтар[аыу]\b', t):
+                continue
+            for key, words in WHOLE.items():
+                now, said = number(key), set()
+                if not now or found[key]['file'] == name:
+                    continue
+                if key == 'places':
+                    if re.search(words, uliki.soft(low(line))):
+                        said = {uliki.amount(m[1]) for m in re.finditer(rf'(?<![\w.,/№-])(?<!\d )({uliki.INTEGER})(?=\s+(?:[а-яa-z]+\s+)?{uliki.PIECE}|\s*(?:мест\w*\s*)?(?:[.,;!)]|$))', t)}
+                else:
+                    for m in re.finditer(rf'(?:{words})[^\d|;]{{0,40}}?({uliki.NUMBER})\s*({uliki.TONS}|кг|kg)?', t):
+                        said.add(uliki.amount(m[1], True) * 1000 if m[2] and not re.match('к|k', m[2]) else uliki.amount(m[1]))
+                said = {x for x in said if x and 0.3 * now < x < 3 * now}
+                if not said or now in said:
+                    continue
+                if first[key][1] in said:
+                    found[key].update(value=first[key][0], status='ok', note='', file=name, line=line.strip()[:300])
+                elif found[key]['status'] != 'check' and (key != 'places' or re.search(uliki.NEWLY + r'|получил|набрал|едут|отправ|груз', f'{low(line)} {t}')):
+                    found[key].update(status='check', note=f'в письме названо другое число, {human(min(said))}: сверьте', file=name, line=line.strip()[:300])
 
 
 def from_contract(found, docs, saved):
@@ -273,7 +306,7 @@ def _cargo(found, docs, numbers, value, number, sure, literal):
         else:
             found[key].update(status='check', note=f'в документе {human(now)}, а {why} получается {human(n)}: сверьте')
 
-    news = sroki.corrections(docs)
+    news = sroki.corrections(docs, replies='контейнер|ктк|container')
     mixed = next((x for d in ([[n] for n in news] or []) + [docs] if (x := uliki.mixed(d))), {})
     given = {k: number(k) for k in mixed}
     many, (one, piece, batch), late = uliki.tables(docs), uliki.weights(docs), uliki.loads(news)  # сказанное в поправке важнее заявки, новые поправки впереди
@@ -282,6 +315,11 @@ def _cargo(found, docs, numbers, value, number, sure, literal):
     lone = None if (told := uliki.boxes(docs)) and told[0] > 1 and re.search(r'\b(?:всего|итого|общ\w+|total)\b', low(told[2])) else uliki.single(docs)  # «… 1 контейнер … Всего 3 контейнера»
     per = r'\b(?:в|на|за|для)\s+(?:один|одном|одного|1)\s+(?:[а-я]+\s+)?(?:(?:20|40|45)\S*\s+(?:фут\w*\s+)?)?(?:контейнер\w*|ктк)\W{0,3}(?:[|:–—-]|\d|по\s|\w+\s+(?:по\s+)?\d)'  # «в одном контейнере 20 биг-бэгов» говорит о каждом, а не о том, что он один
     firm = lambda: sure('containers') and (number('containers') != 1 or lone and not re.search(per, low(lone[1])))  # единица есть почти в любом тексте: «за 1 контейнер»
+    amends = sroki.corrections(docs)
+    named = [(x, n) for x in news if (n := uliki.boxes([x]))]
+    told = next((n for x, n in named if x in amends or number('containers') in (None, n[0]) or re.search(uliki.NEWLY, low(n[2])) and not re.search(uliki.PAST, low(n[2]))), None)  # новое число контейнеров
+    hint = next((n for _, n in named if n[0] > 1 and not re.search(uliki.PAST, low(n[2]))), None)
+    had = (uliki.boxes([(n, t) for n, t in docs if n not in {x[0] for x in news}]) or [0])[0]
     if numbers and number('containers') != len(numbers) and not firm():
         put(found, 'containers', len(numbers), 'посчитаны номера контейнеров в документах')
     elif numbers and number('containers') == len(numbers) and not sure('containers'):
@@ -291,7 +329,16 @@ def _cargo(found, docs, numbers, value, number, sure, literal):
     elif not numbers and (gone := uliki.fewer(docs)) and not uliki.boxes([(n, t) for n, t in docs if n == gone[2]]) and (was := gone[0] or (uliki.boxes([(n, t) for n, t in docs if n != gone[2]]) or [0])[0]) > gone[1]:
         if number('containers') != was - gone[1]:  # «из пяти контейнеров два отменяем»
             put(found, 'containers', was - gone[1], f'было {was}, из них {gone[1]} отменили', place=gone[2:])
-    elif not numbers and (said := next((n for x in news if (n := uliki.boxes([x]))), None) or not firm() and uliki.boxes(docs)):
+    elif not numbers and (more := uliki.changed(news, had)) and (was := more[0]) + more[1] > 0:
+        if number('containers') != was + more[1]:
+            put(found, 'containers', was + more[1], f'было {was}, ' + (f'добавили {more[1]}' if more[1] > 0 else f'убрали {-more[1]}'), place=more[2:])
+        else:
+            found['containers'].update(status='ok', note='', file=more[2], line=more[3])
+    elif not numbers and not told and hint and number('containers') and hint[0] != number('containers'):  # в ответе названо другое число, но не сказано, что это всё
+        found['containers'].update(status='check', note=f'в письме названо другое число контейнеров, {hint[0]}: сверьте', file=hint[1], line=hint[2])
+    elif not numbers and not told and (said := uliki.boxes(docs)) and said[0] != number('containers') and (place := uliki.spoken(news, number('containers'))):
+        found['containers'].update(status='ok', note='', file=place[0], line=place[1])
+    elif not numbers and (said := told or not firm() and uliki.boxes(docs)):
         literal('containers', said[0], said[1:])
     elif not numbers and not value('containers') and (said := uliki.single(docs)):
         put(found, 'containers', 1, 'назван один контейнер, о других в документах не сказано: сверьте', 'check', said)
@@ -352,7 +399,7 @@ def _cargo(found, docs, numbers, value, number, sure, literal):
             literal('places', n[0], whole[n[0]][1:])
         else:
             found['places'].update(status='check', note=f'в документах они стоят на {human(n[0])} паллетах или в упаковках: местом обычно считают паллету', quiet=True)
-    if len(anew := next((x for n in news if (x := {k: p for k, p in uliki.packages([n]).items() if not re.search(r'\bещ[её]\b|добав|дополнит|\bплюс|минус|убира|из них|из которых', low(p[2]))})), {})) == 1 and number('places') not in anew:  # «везём 5 контейнеров, мешков 2 200»
+    if len(anew := next((x for n in news if (x := {k: p for k, p in uliki.packages([n]).items() if not re.search(r'\bещ[её]\b|добав|дополнит|\bплюс|минус|убира|из них|из которых|остальн|забраков|\bбрак|\bуже на\b', low(p[2]))})), {})) == 1 and number('places') not in anew:  # «везём 5 контейнеров, мешков 2 200»
         n, *place = next(iter(anew.values()))
         literal('places', n, place)
         whole = anew
