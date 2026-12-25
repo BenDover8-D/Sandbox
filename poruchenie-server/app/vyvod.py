@@ -316,7 +316,7 @@ def _cargo(found, docs, numbers, value, number, sure, literal):
     per = r'\b(?:в|на|за|для)\s+(?:один|одном|одного|1)\s+(?:[а-я]+\s+)?(?:(?:20|40|45)\S*\s+(?:фут\w*\s+)?)?(?:контейнер\w*|ктк)\W{0,3}(?:[|:–—-]|\d|по\s|\w+\s+(?:по\s+)?\d)'  # «в одном контейнере 20 биг-бэгов» говорит о каждом, а не о том, что он один
     firm = lambda: sure('containers') and (number('containers') != 1 or lone and not re.search(per, low(lone[1])))  # единица есть почти в любом тексте: «за 1 контейнер»
     amends = sroki.corrections(docs)
-    named = [(x, n) for x in news if (n := uliki.boxes([x]))]
+    named = [(x, n) for x in news if (n := uliki.boxes([x], True))]
     told = next((n for x, n in named if x in amends or number('containers') in (None, n[0]) or re.search(uliki.NEWLY, low(n[2])) and not re.search(uliki.PAST, low(n[2]))), None)  # новое число контейнеров
     hint = next((n for _, n in named if n[0] > 1 and not re.search(uliki.PAST, low(n[2]))), None)
     had = (uliki.boxes([(n, t) for n, t in docs if n not in {x[0] for x in news}]) or [0])[0]

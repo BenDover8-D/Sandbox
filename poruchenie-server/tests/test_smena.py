@@ -159,3 +159,10 @@ def test_changed_places_and_weights(letter):
     docs = [('Заявка.eml', TILES), ('Re Заявка.eml', f'От: Роман\nДата: 01.03.2028 17:40\nТема: Re: Заявка\nДобрый день! {text[0].upper() + text[1:]}.\nРоман')]
     f = um.rules({**right, 'containers': '2', 'cargo': 'плитка керамическая'}, docs, 'ООО «Наша Логистика Тест»', [], None)['fields']
     assert {k: f[k]['value'].replace(' ', '') for k in right} == right
+
+
+@pytest.mark.parametrize('text, n', [('Просим поставить ещё 3 контейнера 20DC на Минск.', '3'), ('Давай ещё 5 сороковок на Ташкент', '5'), ('Нужны дополнительно 4 контейнера 40HC', '4')])
+def test_more_containers_in_a_new_order_is_the_whole_order(text, n):
+    """«Ещё 5 контейнеров» в письме с поправкой это прибавка, а в новой заявке весь заказ"""
+    found = um.rules({'containers': '1'}, [('Письмо.txt', text)], 'ООО «Наша Логистика Тест»', [], None)['fields']['containers']
+    assert found['value'] == n or found['status'] == 'check'

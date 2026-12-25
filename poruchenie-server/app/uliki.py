@@ -564,8 +564,9 @@ LOTS = r'(?:парти|отправк|отправлени|платформ|ва
 SECTION = r'(?:труб|профил|угол[ок]|швеллер|балк|брус|доск|плит|лист|сечени|размер|кабел|полос|квадрат|сет[кч]|рейк|раскладк|формат)[а-я]*\W{1,3}(?:[а-я]+\W{1,2}){0,3}$'
 
 
-def boxes(docs):
-    """Сколько контейнеров, если это сказано словами или как «4х40HC»: (число, файл, строка) или None, когда в документах названы разные числа."""
+def boxes(docs, whole_only=False):
+    """Сколько контейнеров, если это сказано словами или как «4х40HC»: (число, файл, строка) или None, когда в документах названы разные числа.
+    whole_only: это поправка к заявке, и «ещё 5 контейнеров» в ней прибавка, а в новой заявке это весь заказ."""
     out = {}
     every = []
     many = rf'{SOME}\s*(?:шт\.?\s*)?'
@@ -612,7 +613,7 @@ def boxes(docs):
                     continue  # «труба профильная 40х20х2», «уголок 45х45»: это размер товара
                 if m[0].startswith('контейнер') and (re.fullmatch(r'контейнер[а-я]*\s*', t[m.start():m.start(1)]) and n in (20, 40, 45) or re.fullmatch(r'контейнер\s*', t[m.start():m.start(1)]) and re.match(r'\s*[:.)–—|]\s*\S', t[m.end(1):]) or re.search(rf'(?:{PIECE}|\bвес|\bмасс|нетто|брутто|загрузк|груза)[^.;,|]{{0,30}}$|(?:в|на|за)\s+(?:одн\w+|кажд\w+|1)\s*(?:\([^)]*\)\s*)?$', t[:m.start()])):
                     continue  # «контейнер 40, нетто …», «контейнер 2: 14 мест», «мест в одном контейнере: 18»
-                if re.search(r'^\s*(?:more|additional|extra)\s', t[m.end(1):]) and 'total' not in m[0] or re.search(rf'(?<![а-я]){MORE}\s+$', t[:m.start()]) or re.search(r'(?<![а-я])на\s+$', t[:m.start()]) and re.search('меньше|больше|уменьш|увелич|сокра', t):
+                if whole_only and (re.search(r'^\s*(?:more|additional|extra)\s', t[m.end(1):]) or re.search(rf'(?<![а-я]){MORE}\s+$', t[:m.start()])) or re.search(r'(?<![а-я])на\s+$', t[:m.start()]) and re.search('меньше|больше|уменьш|увелич|сокра', t):
                     continue  # «добавьте ещё два контейнера», «на один контейнер меньше»: это разница, а не сколько всего
                 if re.search(REMOVED, re.split(r'[.,;]', t[:m.start()])[-1] + m[0] + re.split(r'[.,;]', t[m.end():])[0]):  # «один контейнер снимаем, едут три»
                     continue
@@ -681,7 +682,7 @@ def changed(news, had):
         for line in re.split(r'\n|(?<=[а-яёa-z\d»)][а-яёa-z\d»)])[.;!]\s+', text) if not deal(text) else ():
             t = PLEASE.sub(' ', re.sub(r'(?<![а-яa-z])(?:ктк|конт|containers?)(?![а-яa-z])\.?', 'контейнер', soft(low(line))))
             to = re.search(rf'\bк\s+{SOME}\s+контейнер', t)
-            if 'контейнер' not in t or re.search(PAST, t) or not to and boxes([(name, line)]):
+            if 'контейнер' not in t or re.search(PAST, t) or not to and boxes([(name, line)], True):
                 continue
             was = number(to[1]) if to else had
             if not was:
