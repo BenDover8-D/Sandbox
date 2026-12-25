@@ -36,7 +36,7 @@ def load(name):
     docs = []
     for n in files:
         with open(os.path.join(folder, n), 'rb') as f:
-            docs.append((n, reader.read(n, f.read())[0]))
+            docs += [(title, reader.read(title, got)[0]) for title, got, _ in reader.unpack(n, f.read())[0]]
     return want, docs
 
 
@@ -102,7 +102,7 @@ def other(name):
 def main():
     if sys.argv[1] == '--log':
         lines = [json.loads(x.split('##', 1)[1]) for p in sys.argv[2:] for x in open(p, encoding='utf-8') if '##{' in x]
-        return report([(x['model'], x['set'], x['fields']) for x in lines], quiet='u')
+        return report([(x['model'], x['set'], x['fields']) for x in lines], quiet='t')
     if far := sys.argv[1].startswith('http'):
         server = remote.Remote()
         server.check(sys.argv[1], '')
@@ -135,7 +135,7 @@ def main():
         print(f'{model["id"]}{how} {name}: {seconds} с', flush=True)
         results.append((model['id'] + how, name, r['fields']))
     engine.stop()
-    report(results, quiet='u')
+    report(results, quiet='t')
 
 
 if __name__ == '__main__':

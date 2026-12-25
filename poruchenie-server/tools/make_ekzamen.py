@@ -1,7 +1,8 @@
 """Экзамен для ИИ: вымышленные комплекты, где часть полей надо не списать, а вывести, как это делает опытный сотрудник. Нужен LibreOffice.
-Запуск: make_ekzamen.py ВРЕМЕННАЯ_ПАПКА [n|k|z|v|w|x|y|u …], без букв пересоздаются все комплекты.
-n1..n6 для настройки. k1..k6 и z1..z6 были контрольными до 24.12.2026, потом их ошибки разобраны. v1..v6 и w1..w6 написаны до этого разбора; x1..x6 написаны до разбора ошибок в w, y1..y12 до разбора ошибок в x, u1..u12 после того, как правила закреплены; последняя группа остаётся контрольной: в ней смотрят только на итог.
+Запуск: make_ekzamen.py ВРЕМЕННАЯ_ПАПКА [n|k|z|v|w|x|y|u|t …], без букв пересоздаются все комплекты.
+n1..n6 для настройки. k1..k6 и z1..z6 были контрольными до 24.12.2026, потом их ошибки разобраны. v1..v6 и w1..w6 написаны до этого разбора; x1..x6 написаны до разбора ошибок в w, y1..y12 до разбора ошибок в x, u1..u12 до разбора ошибок в y, t1..t12 после того, как правила версии 0.9 закреплены; последняя группа остаётся контрольной: в ней смотрят только на итог.
 В otvet.json у каждого поля: k (откуда ответ: документ, додумать, память, пусто) и что считать верным: est (одно из значений), slova (все слова, «а|б» значит любое), net (этих слов быть не должно), ot/do (дата в промежутке)."""
+import datetime
 import glob
 import json
 import os
@@ -9,10 +10,12 @@ import re
 import shutil
 import subprocess
 import sys
+from email.message import EmailMessage
 
 import docx
 import openpyxl
 import pypdfium2
+from openpyxl.styles import Font
 from PIL import ImageFilter
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -25,7 +28,7 @@ NOTE = 'ВЫМЫШЛЕННЫЙ ДОКУМЕНТ ДЛЯ ПРОВЕРКИ ПРОГ
 inn = lambda s: next(s + d for d in '0123456789' if check.inn_ok(s + d))
 box = lambda n: next(f'TSTU{n:06}{d}' for d in range(10) if check.container_ok(f'TSTU{n:06}{d}'))
 boxes = lambda start, n: [box(start + i * 7) for i in range(n)]
-pdfs, scans = [], []
+pdfs, scans, olds, mails = [], [], [], []
 
 US_INN = inn('990000101')
 US = f'ООО «Наша Логистика Тест», ИНН {US_INN}, КПП 990001011, адрес: 000001, г. Москва, ул. Примерная, д. 10, офис 5'
@@ -64,7 +67,7 @@ class Set:
         shutil.rmtree(self.dir, ignore_errors=True)
         os.makedirs(self.dir)
 
-    def word(self, name, lines, table=None, pdf=False, scan=False, grid=False, after=()):
+    def word(self, name, lines, table=None, pdf=False, scan=False, grid=False, after=(), old=''):
         doc = docx.Document()
         for x in [NOTE, *lines]:
             doc.add_paragraph(x)
@@ -75,18 +78,31 @@ class Set:
                     c.text = v
             for x in after:
                 doc.add_paragraph(x)
-        if pdf or scan:
+        if old:  # старый Word или RTF
+            p = os.path.join(TMP, f'{self.name}__{name}.docx')
+            olds.append((p, os.path.join(self.dir, f'{name}.{old}'), old))
+        elif pdf or scan:
             p = os.path.join(TMP, f'{self.name}__{name}.docx')
             (scans if scan else pdfs).append((p, os.path.join(self.dir, name + ('.jpg' if scan else '.pdf'))))
         else:
             p = os.path.join(self.dir, name + '.docx')
         doc.save(p)
 
-    def excel(self, name, rows):
+    def excel(self, name, rows, old='', struck=()):
         wb = openpyxl.Workbook()
         for r in [[NOTE], *rows]:
             wb.active.append(r)
-        wb.save(os.path.join(self.dir, name + '.xlsx'))
+        for r in struck:  # зачёркнутые строки
+            for c in wb.active[r]:
+                c.font = Font(strike=True)
+        p = os.path.join(TMP, f'{self.name}__{name}.xlsx') if old else os.path.join(self.dir, name + '.xlsx')
+        if old:
+            olds.append((p, os.path.join(self.dir, f'{name}.{old}'), old))
+        wb.save(p)
+
+    def mail(self, name, sender, date, about, files=()):
+        """Письмо .eml. files: какие файлы комплекта лежат внутри письма, а не рядом с ним."""
+        mails.append((self.dir, name, sender, date, about, files))
 
     def text(self, name, text, code='utf-8'):
         with open(os.path.join(self.dir, name), 'w', encoding=code, newline='') as f:
@@ -1072,10 +1088,211 @@ s.answer('ПЛ', contract=when('ПЛ'), sender_name=words('haiphongdemofurniture
          destination=words('selyatino|селятино'), ready_from=d('03.12.2027'), ready_to=think('03.12.2027'), delivery_from=ANY, delivery_to=think('01.02.2028'), cargo=words('furniture|мебель'), gng=think('94016900'), tnved=d('9401690000'), origin=think('Вьетнам'), places=d('612'), net_kg=d('11940'), gross_kg=d(['13250.5', '13250,5', '13251']), containers=d('2'), tare_kg=NO, rate=d('505000'),
          service=words('505000', 'фрахт|тариф|платформ'))
 
+# t: написаны 25.12.2026 после закрепления правил 0.9. Файлы приходят старым Word, RTF, .xls и письмами с вложениями, ответы выписаны до первого прогона.
+# t1: письмо с вложенным бланком .doc, выбор отмечен галочками, чей контейнер решает ставку
+s, me = Set('t1'), inn('990006060')
+s.word('Заявка 88', ['ЗАЯВКА НА ПЕРЕВОЗКУ № 88 от 10.01.2028', 'Вид сообщения: ☐ внутреннее ☒ экспорт ☐ импорт ☐ транзит'], table=[
+    ('Грузоотправитель', f'ООО «Липецкий Профиль Тест», ИНН {me}, КПП 990006006, 398000, г. Липецк, ул. Прокатная-Тестовая, 15'), ('Грузополучатель', 'ТОО «Астана Кровля Тест», БИН 990840000013, Республика Казахстан, г. Астана, ул. Кровельная-Тестовая, 9'),
+    ('Станция отправления / назначения', 'Новолипецк / Сороковая'), ('Груз', 'Профилированный лист оцинкованный в пачках, ТН ВЭД 7210410000'), ('Тип контейнера', '☐ 20DC   ☒ 40HC   ☐ 45HC'), ('Состояние', '☐ порожний   ☒ гружёный'),
+    ('Принадлежность контейнера', '☒ экспедитора   ☐ клиента'), ('Количество контейнеров', '3'), ('Количество мест', '36'), ('Масса нетто / брутто, кг', '77 040 / 77 760'), ('Дата готовности груза', '24.01.2028'), ('Срок доставки', 'не позднее 18.02.2028')], grid=True, old='doc')
+s.mail('Заявка 88 на Астану', 'Елена Пробная <elena@profil-test.example>', '11.01.2028 09:20', """
+Добрый день!
+
+Направляю заявку № 88 во вложении, просим поставить контейнеры вовремя.
+
+С уважением,
+Елена Пробная
+ООО «Липецкий Профиль Тест», тел. +7 000 000-00-00""", ['Заявка 88.doc'])
+s.word('Договор МТ-204', contract('МТ', long=True), pdf=True)
+s.word('Приложение 25', ['Приложение № 25 от 10.01.2028 к договору № МТ-204 от 18.05.2026', 'Новолипецк – Петропавловск – Сороковая, гружёные контейнеры, рублей за контейнер:'], table=[('Тип контейнера', 'Контейнер Экспедитора', 'Контейнер Клиента'), ('20DC', '128 000', '104 000'), ('40HC', '171 000', '139 000')], grid=True,
+       after=['НДС 0%. Включены железнодорожный тариф и предоставление платформы.'])
+s.answer('МТ', sender_name=words('липецкийпрофильтест'), sender_inn=d(me), sender_country=think('Россия'), sender_address=words('липецк', 'прокатная'), receiver_name=words('астанакровлятест'), receiver_country=d('Казахстан'), receiver_address=words('астана', 'кровельная'), route=words('новолипецк', 'сороковая'), destination=words('сороковая|астана'),
+         ready_from=d('24.01.2028'), ready_to=think('24.01.2028'), delivery_from=ANY, delivery_to=d('18.02.2028'), cargo=words('профилированный|профлист'), gng=think('72104100'), tnved=d('7210410000'), origin=think('Россия'), places=d('36'), net_kg=d('77040'), gross_kg=d('77760'), containers=d('3'), tare_kg=NO, rate=d('171000'),
+         service=words('171000', 'тариф|платформ'))
+
+# t2: письмо старым Word, вес одной коробки, контейнеры прописью, «до конца февраля» високосного года, приложение в RTF с тремя похожими станциями
+s, me = Set('t2'), inn('990006161')
+s.word('Письмо 14', ['Исх. № 14 от 17.01.2028', 'ООО «Наша Логистика Тест»', 'О перевозке пряжи', 'Уважаемые коллеги!', f'ООО «Ивановский Трикотаж Тест» (ИНН {me}, 153000, г. Иваново, ул. Ткацкая-Тестовая, 28) покупает хлопчатобумажную пряжу, код ТН ВЭД 5205 12 000 0, в Узбекистане и просит вас организовать её доставку до нашего склада.',
+    'Пряжу отпускает СП ООО «Фергана Пряжа Тест»: Республика Узбекистан, г. Фергана, ул. Хлопковая-Тестовая, 3. Погрузка на станции Маргилан, выгрузка на станции Текстильный.', 'Отправка пойдёт двумя сорокафутовыми контейнерами повышенной вместимости, в каждый помещается 480 коробок. Одна коробка весит 45 кг нетто и 46,2 кг брутто.',
+    'Груз будет готов 31 января 2028 года, в Иваново ждём его до конца февраля.', 'Директор Образцова Т. П.'], old='doc')
+s.word('Договор СЭ-12', contract('СЭ'), pdf=True)
+s.word('Приложение 9', ['Приложение № 9 от 14.01.2028', 'к договору транспортной экспедиции № СЭ-12 от 02.09.2026', 'Стоимость услуг Экспедитора за один контейнер 40 футов:', 'Маргилан – Текстильный 236 000 рублей;', 'Маргилан – Кунцево-2 229 000 рублей;', 'Маргилан – Силикатная 231 500 рублей.', 'НДС 0 процентов. Стоимость включает предоставление контейнера, тариф по всем дорогам следования и охрану в пути.'], old='rtf')
+s.answer('СЭ', sender_name=words('ферганапряжатест'), sender_inn=NO, sender_country=d('Узбекистан'), sender_address=words('фергана', 'хлопковая'), receiver_name=words('ивановскийтрикотажтест'), receiver_country=think('Россия'), receiver_address=words('иваново', 'ткацкая'), route=words('маргилан', 'текстильный'), destination=words('иваново|текстильный'),
+         ready_from=d('31.01.2028'), ready_to=think('31.01.2028'), delivery_from=ANY, delivery_to=think('29.02.2028'), cargo=words('пряжа|пряжу|пряжи'), gng=think('52051200'), tnved=d('5205120000'), origin=think('Узбекистан'), places=think('960'), net_kg=think('43200'), gross_kg=think('44352'), containers=d('2'), tare_kg=NO, rate=d('236000'),
+         service=words('236000|включает', 'охран|тариф'))
+
+# t3: Excel с перечнем контейнеров клиента, один зачёркнут, итогов нет, ставка зависит от того, чей контейнер
+s, me = Set('t3'), inn('990006262')
+nos, load = boxes(930000, 5), (24000, 24200, 24100, 23900, 24300)
+s.excel('Заявка 31-ТР', [['Заявка № 31/ТР от 19.01.2028'], ['Клиент:', f'АО «Саткинский Огнеупор Тест», ИНН {me}'], ['Отправитель:', 'он же, 456910, Челябинская обл., г. Сатка, ул. Печная-Тестовая, 2'], ['Получатель:', 'АО «Бекабад Сталь Тест», Республика Узбекистан, г. Бекабад, ул. Сталеваров-Тестовая, 5'],
+    ['Станция отправления:', 'Бердяуш'], ['Станция назначения:', 'Бекабад'], ['Груз:', 'кирпич огнеупорный, код 6902209900'], ['Погрузка:', '02.02.2028 – 04.02.2028'], [], ['№', 'Номер контейнера', 'Тип', 'Поддонов', 'Нетто, кг', 'Брутто, кг', 'Тара, кг'],
+    *[[i + 1, n, '20DC', 20, x, x + 600, 2200] for i, (n, x) in enumerate(zip(nos, load))], [], ['Контейнеры наши (SOC). Третий не успеваем загрузить, вычеркнули.']], struck=[14])
+lines, table = classic('ЗС')
+s.word('Договор 05-2027-К', lines, table, grid=True)
+s.word('Приложение 16', ['Приложение № 16 от 17.01.2028 к Договору № 05/2027-К от 12.02.2027', 'Маршрут: Бердяуш – Бекабад. Контейнер 20 футов, рублей за единицу:'], table=[('Условие', 'Ставка'), ('Контейнер Клиента, гружёный', '149 000'), ('Контейнер Экспедитора, гружёный', '188 000'), ('Возврат порожнего', '46 000')], grid=True, after=['Ставки без НДС (0%), в них входят платформа и железнодорожный тариф.'], pdf=True)
+s.answer('ЗС', contract=when('ЗС'), sender_name=words('саткинскийогнеупортест'), sender_inn=d(me), sender_country=think('Россия'), sender_address=words('сатка', 'печная'), receiver_name=words('бекабадстальтест'), receiver_country=d('Узбекистан'), receiver_address=words('бекабад', 'сталеваров'), route=words('бердяуш', 'бекабад'), destination=words('бекабад'),
+         ready_from=d('02.02.2028'), ready_to=d('04.02.2028'), delivery_from=ANY, delivery_to=ANY, cargo=words('кирпич'), gng=think('69022000'), tnved=d('6902209900'), origin=think('Россия'), places=think('80'), net_kg=think('96400'), gross_kg=think('98800'), containers=think('4'), tare_kg=d('2200'), rate=d('149000'), service=words('149000', 'платформ|тариф'))
+
+# t4: выгрузка чата WhatsApp, число контейнеров уточнили по ходу, упаковочный лист по-английски с итогом
+s, me = Set('t4'), inn('990006363')
+s.text('Чат WhatsApp.txt', f"""
+[14.01.2028, 10:02:11] Марина ВелоТест: Добрый день! Едет партия велосипедов из Тяньцзиня в Казань, возьмётесь?
+[14.01.2028, 10:05:40] Логистика: Да, сколько контейнеров и когда готово?
+[14.01.2028, 10:09:03] Марина ВелоТест: сначала думали один, но по упаковочному вышло два 40HC
+[14.01.2028, 10:09:30] Марина ВелоТест: забирать с завода можно 29 и 30 января
+[14.01.2028, 10:15:52] Логистика: На кого оформляем?
+[14.01.2028, 10:21:17] Марина ВелоТест: Получатель ООО «Казань Вело Тест», ИНН {me}, 420000, Казань, ул. Спортивная-Тестовая, 30
+[14.01.2028, 10:22:08] Марина ВелоТест: Крайний срок у нас 10 марта, потом начинается сезон
+[14.01.2028, 10:40:00] Логистика: Приняли. Повезём Тяньцзинь – Эрлянь – Лагерная
+""")
+s.word('Packing list TJ-28-07', ['PACKING LIST No. TJ-28-07', 'Date: 13 Jan 2028', 'Shipper: Tianjin Demo Cycle Co., Ltd., 18 Sample Wheel Road, Wuqing District, Tianjin, P.R. China', 'Buyer: OOO Kazan Velo Test', 'Country of origin: China'], table=[('No.', 'Description', 'HS code', 'Cartons', 'Pcs', 'N.W. (kg)', 'G.W. (kg)'),
+    ('1', 'Mountain bicycles 26"', '8712003000', '420', '420', '6 300', '7 140'), ('2', 'City bicycles 28"', '8712003000', '310', '310', '4 805', '5 425'), ('3', 'Kids bicycles 16"', '8712003000', '275', '550', '4 950', '5 500'), ('TOTAL', '', '', '1 005', '1 280', '16 055', '18 065')], grid=True, pdf=True)
+s.word('Договор ТЛ-2027-31', contract('ТЛ', long=True), pdf=True)
+s.word('Приложение 6', ['Приложение № 6 от 12.01.2028 к договору транспортной экспедиции № ТЛ-2027-31 от 18.06.2027', 'Ставки на первый квартал 2028 года, маршрут Тяньцзинь – Эрлянь – Лагерная: 389 000 рублей за контейнер 40HC, 268 000 рублей за контейнер 20DC. Маршрут Тяньцзинь – Маньчжурия – Лагерная: 402 000 рублей за контейнер 40HC, 279 000 рублей за контейнер 20DC.', 'НДС 0%. Ставки включают контейнер, тариф по трём странам и перегруз на границе.'])
+s.answer('ТЛ', sender_name=words('tianjindemocycle'), sender_inn=NO, sender_country=d('Китай'), sender_address=words('samplewheel'), receiver_name=words('казаньвелотест|kazanvelotest'), receiver_country=think('Россия'), receiver_address=words('казань', 'спортивная'), route=words('тяньцзинь', 'лагерная'), destination=words('казань|лагерная'),
+         ready_from=d('29.01.2028'), ready_to=d('30.01.2028'), delivery_from=ANY, delivery_to=d('10.03.2028'), cargo=words('велосипед|bicycles'), gng=think('87120000'), tnved=d('8712003000'), origin=d('Китай'), places=d('1005'), net_kg=d('16055'), gross_kg=d('18065'), containers=d('2'), tare_kg=NO, rate=d('389000'), service=words('389000', 'тариф|контейнер'))
+
+# t5: заказ из 1С старым .xls, вес на все контейнеры в тоннах, цена для клиента рядом, договор на двух языках
+s = Set('t5')
+s.excel('Заказ НЛ-000734', [['Заказ клиента НЛ-000734 от 20.01.2028 15:42:10'], ['Организация', 'ООО «Наша Логистика Тест»'], ['Клиент', 'ТОО «Тобол Агро Тест»'], ['БИН клиента', '990940000016'], ['Грузоотправитель', 'ТОО «Тобол Агро Тест», Костанайская обл., г. Рудный, ул. Элеваторная-Тестовая, 8'],
+    ['Грузополучатель', "Xi'an Demo Oil Mill Co., Ltd, 40 Sample Grain Road, Xi'an, Shaanxi, China"], ['Маршрут', 'Железорудная – Алтынколь – Сиань'], ['Номенклатура', 'Семена льна масличного'], ['Код ТН ВЭД', '1204009000'], ['Количество контейнеров', 6], ['Тип контейнеров', '20DC'], ['Вес брутто на все контейнеры, т', 150.9],
+    ['Вес нетто на все контейнеры, т', 150], ['Мест (мешки по 50 кг)', 3000], ['Начало погрузки', '07.02.2028'], ['Окончание погрузки', '09.02.2028'], ['Цена для клиента, руб. за контейнер', 265000], ['Комментарий', 'Экспедитор ЕвразияРейл, контейнеры его']], old='xls')
+s.word('Договор ЕРТ-118', *bilingual('ЕР', OURS, 'Our Logistics Test LLC'), pdf=True)
+s.word('Приложение 12 к ЕРТ-118', ['Приложение № 12 от 18.01.2028 к договору № ЕРТ-118/27 от 03.03.2027', 'Железорудная – Алтынколь – Сиань: 20DC 212 000 рублей, 40HC 301 000 рублей.', 'Железорудная – Достык – Сиань: 20DC 219 000 рублей, 40HC 309 000 рублей.', 'Ставки за контейнер, НДС 0%, включают контейнер Экспедитора, платформу и тариф до станции назначения.'], old='doc')
+s.answer('ЕР', contract=when('ЕР'), registry_number=NO, sender_name=words('тоболагротест'), sender_inn=ANY, sender_country=think('Казахстан'), sender_address=words('рудный', 'элеваторная'), receiver_name=words('xiandemooilmill'), receiver_country=d('Китай'), receiver_address=words('samplegrain'), route=words('железорудная', 'алтынколь', 'сиань'),
+         destination=words('сиань|xian'), ready_from=d('07.02.2028'), ready_to=d('09.02.2028'), delivery_from=ANY, delivery_to=ANY, cargo=words('льна|лен'), gng=think('12040000'), tnved=d('1204009000'), origin=think('Казахстан'), places=d('3000'), net_kg=d('150000'), gross_kg=d('150900'), containers=d('6'), tare_kg=NO, rate=d('212000'),
+         service=words('212000', 'платформ|тариф'))
+
+# t6: письмо на бланке в RTF, число контейнеров надо посчитать по рулонам, конец погрузки и срок доставки тоже
+s, me = Set('t6'), inn('990006464')
+s.word('Письмо Кондопога', ['АО «Кондопога Бумага Тест»', f'ИНН {me}, 186200, Республика Карелия, г. Кондопога, ул. Промышленная-Тестовая, 2', 'Исх. 41-С от 26.01.2028', 'Просим принять к перевозке бумагу газетную в рулонах (ТН ВЭД 4801000000) в адрес ООО «Баку Принт Тест», Азербайджан, г. Баку, ул. Типографская-Тестовая, 17.', 'Всего 90 рулонов, в один сорокафутовый контейнер грузим 18 рулонов. Масса рулона 1 150 кг нетто, 1 165 кг брутто.',
+    'Начало погрузки 15 февраля 2028 г., на неё уйдёт три дня. Срок доставки 20 календарных дней с последнего дня погрузки.', 'Станция отправления Кондопога, станция назначения Кишлы.', 'Начальник сбыта Примерный Л. Д.'], old='rtf')
+s.word('Договор 88-ТЭО-27', *modern('СИ', pages=1))
+s.word('Приложение 3', ['Приложение № 3 от 24.01.2028 к договору № 88/ТЭО-27 от 05.07.2027'], table=[('Маршрут', '20 футов', '40 футов'), ('Кондопога – Самур – Кишлы', '163 000', '244 000'), ('Кондопога – Самур – Баладжары', '165 000', '247 500')], grid=True, pdf=True, after=['Ставки в рублях за контейнер, НДС 0%, с тарифом, платформой и контейнером Экспедитора.'])
+s.answer('СИ', contract=when('СИ'), sender_name=words('кондопогабумагатест'), sender_inn=d(me), sender_country=think('Россия'), sender_address=words('кондопога', 'промышленная'), receiver_name=words('бакупринттест'), receiver_country=d('Азербайджан'), receiver_address=words('баку', 'типографская'), route=words('кондопога', 'кишлы'), destination=words('кишлы|баку'),
+         ready_from=d('15.02.2028'), ready_to=think('17.02.2028'), delivery_from=ANY, delivery_to=think('08.03.2028'), cargo=words('бумага|бумагу'), gng=think('48010000'), tnved=d('4801000000'), origin=think('Россия'), places=d('90'), net_kg=think('103500'), gross_kg=think('104850'), containers=think('5'), tare_kg=NO, rate=d('244000'),
+         service=words('244000', 'тариф|платформ'))
+
+# t7: порожние контейнеры, два письма без вложений, ставка порожняка среди других
+s, me = Set('t7'), inn('990006565')
+s.mail('Вернуть порожняк', 'ООО «Казань Терминал Тест» <stock@terminal-test.example>', '31.01.2028 16:05', f"""
+Добрый день!
+
+Нужно вернуть порожняк собственнику: 14 контейнеров 40HC стоят у нас на терминале в Казани, станция Лагерная. Владелец China Demo Box Leasing.
+Сдать их надо в депо Shanghai Demo Container Yard Co., Ltd, 300 Sample Yangshan Road, Shanghai, станция Янпу.
+Отправителем ставьте нас: ООО «Казань Терминал Тест», ИНН {me}, 420000, г. Казань, ул. Портовая-Тестовая, 12.
+Вывоз с 14 по 18 февраля. Вес пустого контейнера 3 860 кг.
+
+Диспетчер Пробный Илья""")
+s.mail('Re Ставки на Янпу', 'АО «Западно-Сибирский Контейнер Тест» <rates@zsk-test.example>', '01.02.2028 11:30', """
+Коллеги, добрый день!
+
+По запросу Лагерная – Забайкальск – Янпу:
+порожний 40HC 58 900 руб.
+порожний 20DC 41 200 руб.
+гружёный 40HC 214 000 руб.
+Платформа и тариф включены, НДС 0%, действует до 31.03.2028.""")
+lines, table = classic('ЗС')
+s.word('Договор 05-2027-К', lines, table, pdf=True, grid=True)
+s.answer('ЗС', contract=when('ЗС'), sender_name=words('казаньтерминалтест'), sender_inn=d(me), sender_country=think('Россия'), sender_address=words('казань', 'портовая'), receiver_name=words('shanghaidemocontainer'), receiver_country=think('Китай'), receiver_address=words('sampleyangshan'), route=words('лагерная', 'янпу'), destination=words('янпу|шанхай|shanghai'),
+         ready_from=d('14.02.2028'), ready_to=d('18.02.2028'), delivery_from=ANY, delivery_to=ANY, cargo=words('порожн'), gng=ANY, tnved=ANY, origin=ANY, empty=d('Да'), places=think('14'), net_kg=think('54040'), gross_kg=think('54040'), containers=d('14'), tare_kg=d('3860'), rate=d('58900'), service=words('58900', 'платформ|тариф'))
+
+# t8: переписка в одном письме: сверху поправка числа контейнеров и получателя, внизу первая заявка
+s, me = Set('t8'), inn('990006666')
+s.mail('RE Заявка на стекло', 'Ольга Пробная <olga@steklo-test.example>', '25.01.2028 10:12', f"""
+Коллеги, добрый день.
+Завод подтвердил только четыре контейнера, пятый поедет в марте отдельно. И получатель теперь другой: ОсОО «Ош Стекло Тест», Кыргызская Республика, г. Ош, ул. Стекольная-Тестовая, 4, станция Ош-1. Остальное без изменений.
+Ольга
+
+> От: Ольга Пробная
+> Отправлено: 20 января 2028 г. 11:05
+> Тема: Заявка на стекло
+>
+> Добрый день! Прошу принять заявку: стекло листовое полированное (ТН ВЭД 7005293500), 5 контейнеров 20 футов.
+> Отправитель АО «Саратовское Стекло Тест», ИНН {me}, 410000, г. Саратов, пр. Стекольщиков-Тестовый, 1.
+> Получатель ОсОО «Бишкек Витраж Тест», г. Бишкек, ул. Чуйская-Тестовая, 90, станция Аламедин.
+> В каждом контейнере 18 ящиков, 21 600 кг нетто, 22 500 кг брутто.
+> Погрузка 7 февраля на станции Саратов-2, доставить до 3 марта.""")
+s.word('Договор ТЭО-27-045', *modern('ТМ', pages=2), old='doc')
+s.word('Приложение 17', ['Приложение № 17 от 19.01.2028 к договору транспортной экспедиции № ТЭО-27/045 от 14.04.2027', 'Саратов-2 – Озинки – Аламедин, 20 футов: 127 000 рублей.', 'Саратов-2 – Озинки – Ош-1, 20 футов: 139 000 рублей.', 'За один гружёный контейнер, НДС 0%. В стоимости железнодорожный тариф, платформа, контейнер Экспедитора.'], pdf=True)
+s.answer('ТМ', contract=when('ТМ'), sender_name=words('саратовскоестеклотест'), sender_inn=d(me), sender_country=think('Россия'), sender_address=words('саратов', 'стекольщиков'), receiver_name=words('ошстеклотест', net=('бишкек',)), receiver_country=d(['Кыргызстан', 'Киргизия', 'Кыргызская Республика']), receiver_address=words('ош', 'стекольная', net=('чуйская',)),
+         route=words('саратов', 'ош', net=('аламедин',)), destination=words('ош'), ready_from=d('07.02.2028'), ready_to=think('07.02.2028'), delivery_from=ANY, delivery_to=d('03.03.2028'), cargo=words('стекло'), gng=think('70052900'), tnved=d('7005293500'), origin=think('Россия'), places=think('72'), net_kg=think('86400'), gross_kg=think('90000'),
+         containers=d('4'), tare_kg=NO, rate=d('139000'), service=words('139000', 'тариф|платформ'))
+
+# t9: повторить прошлое поручение по его номеру, но получатель другой и контейнеров меньше
+s = Set('t9')
+PLY = dict(sender_name='АО «Парфинская Фанера Тест», ' + 'ИНН ' + inn('990006767'), sender_inn=inn('990006767'), sender_country='Россия', sender_address='175130, Новгородская обл., рп. Парфино, ул. Фанерная-Тестовая, 6', cargo='Фанера берёзовая', gng='44123300', tnved='4412330000', origin='Россия', route='Парфино – Озинки – Алматы-1', destination='ст. Алматы-1',
+           receiver_name='ТОО «Алма Мебель Тест», БИН 990350000011', receiver_country='Казахстан', receiver_address='050000, г. Алматы, ул. Сатпаева-Тестовая, 77', rate='163000', service='163 000 рублей за контейнер 40 футов, НДС 0%, включая платформу и железнодорожный тариф')
+s.word('Письмо 9-02', ['Исх. № 9/02 от 02.02.2028', 'ООО «Наша Логистика Тест»', 'Просим повторить перевозку фанеры по поручению № 71: груз, упаковка и загрузка контейнера прежние.', 'Получатель на этот раз другой: ТОО «Жетысу Паркет Тест», БИН 990450000014, г. Алматы, ул. Толе би-Тестовая, 301.', 'Контейнеров нужно два вместо трёх. Погрузка 21 февраля 2028 года, доставка до 13 марта.', 'АО «Парфинская Фанера Тест», отдел сбыта'], old='doc')
+memory = [order('ТМ', '45', '14.12.2027', **FLOUR, ready_from='20.12.2027', ready_to='21.12.2027', delivery_from='10.01.2028', delivery_to='12.01.2028', containers='4', places='1920', net_kg='96000', gross_kg='96480', tare_kg='2250'),
+          order('ПЛ', '71', '20.12.2027', **PLY, ready_from='27.12.2027', ready_to='28.12.2027', delivery_from='', delivery_to='25.01.2028', containers='3', places='54', net_kg='64800', gross_kg='65610', tare_kg='3900')]
+s.answer('ПЛ', memory, number=past('72'), sender_name=words('парфинскаяфанератест'), sender_inn=past(inn('990006767')), sender_country=past('Россия'), sender_address=words('парфино', 'фанерная', k='память'), receiver_name=words('жетысупаркеттест', net=('алмамебель',)), receiver_country=think('Казахстан'), receiver_address=words('толеби', net=('сатпаева',)),
+         route=words('парфино', 'алматы', k='память'), destination=words('алматы', k='память'), ready_from=d('21.02.2028'), ready_to=think('21.02.2028'), delivery_from=ANY, delivery_to=d('13.03.2028'), cargo=words('фанера|фанеры'), gng=past('44123300'), tnved=past('4412330000'), origin=past('Россия'), places=past('36'), net_kg=past('43200'),
+         gross_kg=past('43740'), containers=d('2'), tare_kg=ANY, rate=past('163000'), service=words('163000', k='память'))
+
+# t10: бланк на казахском и русском, экспорт через порт, ставка с морским фрахтом и без него
+s = Set('t10')
+s.word('Өтінім 15', ['ӨТІНІМ / ЗАЯВКА № 15', '28.01.2028'], table=[('Жүк жөнелтуші / Грузоотправитель', 'ТОО «Аксу Сплав Тест», БИН 990550000017, Павлодарская обл., г. Аксу, ул. Заводская-Тестовая, 60'), ('Жүк алушы / Грузополучатель', 'Busan Demo Alloys Co., Ltd, 21 Sample Pier Road, Busan, Republic of Korea'),
+    ('Жөнелту бекеті / Станция отправления', 'Аксу I'), ('Межелі бекет / Пункт назначения', 'порт Пусан'), ('Өткел / Порт перевалки', 'Находка-Восточная'), ('Жүктің атауы / Наименование груза', 'Ферросилиций в биг-бэгах'), ('СЭҚ ТН коды / Код ТН ВЭД', '7202210000'), ('Орын саны / Количество мест', '105'),
+    ('Таза салмағы / Вес нетто, т', '105'), ('Жалпы салмағы / Вес брутто, т', '105,63'), ('Контейнер саны, түрі / Количество и тип контейнеров', '5 х 20DC'), ('Жүктеу күні / Дата погрузки', '16.02.2028'), ('Жеткізу мерзімі / Срок доставки', '31.03.2028')], grid=True, pdf=True)
+lines, table = classic('ПЛ')
+s.word('Договор 117-ТЭО', lines, table, pdf=True, grid=True)
+s.word('Приложение 15', ['Приложение № 15 от 24.01.2028 к Договору № 117-ТЭО/2027 от 25.01.2027', '1. Аксу I – Находка-Восточная, без морского фрахта: 198 000 рублей за контейнер 20 футов.', '2. Аксу I – Находка-Восточная – порт Пусан, с морским фрахтом: 331 000 рублей за контейнер 20 футов.', 'НДС 0%. В обе ставки входят контейнер, платформа, тариф и выгрузка в порту.'])
+s.answer('ПЛ', contract=when('ПЛ'), sender_name=words('аксусплавтест'), sender_inn=ANY, sender_country=think('Казахстан'), sender_address=words('аксу', 'заводская'), receiver_name=words('busandemoalloys'), receiver_country=d(['Республика Корея', 'Южная Корея', 'Корея']), receiver_address=words('samplepier'), route=words('аксу', 'находка', 'пусан'),
+         destination=words('пусан|busan'), ready_from=d('16.02.2028'), ready_to=think('16.02.2028'), delivery_from=ANY, delivery_to=d('31.03.2028'), cargo=words('ферросилиций'), gng=think('72022100'), tnved=d('7202210000'), origin=think('Казахстан'), places=d('105'), net_kg=d('105000'), gross_kg=d('105630'), containers=d('5'), tare_kg=NO,
+         rate=d('331000'), service=words('331000', 'фрахт|тариф'))
+
+# t11: скан накладной СМГС на один контейнер и счёт поставщика, в накладной только масса брутто
+s, me = Set('t11'), inn('990006868')
+s.word('Накладная СМГС', ['Накладная СМГС / 国际货协运单 № 28001177'], table=[('1 Отправитель / 发货人', 'Zibo Demo Pump Co., Ltd, 9 Sample Foundry Street, Zibo, Shandong, China'), ('2 Станция отправления / 发站', 'Цзыбо'), ('4 Получатель / 收货人', f'ООО «Уфа Насос Тест», ИНН {me}, 450000, г. Уфа, ул. Гидравлическая-Тестовая, 11'), ('5 Станция назначения / 到站', 'Черниковка-Восточная'),
+    ('6 Пограничные станции переходов', 'Алашанькоу / Достык'), ('15 Наименование груза / 货物名称', f'Насосы центробежные, HS 841370, контейнер {box(940100)}, 1 х 40HC'), ('16 Род упаковки', 'ящики деревянные'), ('17 Количество мест / 件数', '46'), ('18 Масса, кг / 重量', '19 320'), ('26 Дата заключения договора перевозки', '14.02.2028')], scan=True, grid=True)
+s.word('Invoice ZB-0211', ['COMMERCIAL INVOICE No. ZB-0211', 'Date: 2028-02-11', 'Seller: Zibo Demo Pump Co., Ltd', 'Buyer: OOO Ufa Nasos Test', 'Terms: FCA Zibo'], table=[('Goods', 'HS code', 'Qty, pcs', 'Net weight, kg', 'Amount, CNY'), ('Centrifugal pumps', '8413708100', '92', '17 940', '644 000.00')], grid=True, after=['Country of origin: China'])
+s.word('Договор МТ-204', contract('МТ'), pdf=True)
+s.word('Приложение 27', ['Приложение № 27 от 07.02.2028 к договору № МТ-204 от 18.05.2026', 'Цзыбо – Достык – Черниковка-Восточная: 276 000 рублей за контейнер 40HC, НДС 0%. В ставке платформа, тариф, перегруз на станции Достык.', 'Цзыбо – Достык – Дёма: 274 500 рублей за контейнер 40HC, НДС 0%.'], old='doc')
+s.answer('МТ', sender_name=words('zibodemopump'), sender_inn=NO, sender_country=d('Китай'), sender_address=words('samplefoundry'), receiver_name=words('уфанасостест'), receiver_country=think('Россия'), receiver_address=words('уфа', 'гидравлическая'), route=words('цзыбо', 'черниковка'), destination=words('уфа|черниковка'), ready_from=ANY, ready_to=ANY, delivery_from=ANY,
+         delivery_to=ANY, cargo=words('насос|pumps'), gng=think('84137000'), tnved=d('8413708100'), origin=d('Китай'), places=d('46'), net_kg=d('17940'), gross_kg=d('19320'), containers=d('1'), tare_kg=NO, rate=d('276000'), service=words('276000', 'платформа|тариф'))
+
+# t12: письмо поставщика по-английски, опасный груз, даты в китайском порядке, вес паллеты, ставка для 9 класса отдельной строкой
+s = Set('t12')
+s.mail('Shipment of batteries', 'Ningde Demo Energy <sales@demo-energy.example>', '09.02.2028 05:44', """
+Dear partners,
+
+Please arrange transport of our lithium-ion batteries to Almaty.
+Shipper: Ningde Demo Energy Tech Co., Ltd, No. 2 Sample Xingang Road, Ningde, Fujian, China
+Consignee: LLP "Almaty Solar Test", BIN 990650000010, 15 Demo Tole Bi street, Almaty, Kazakhstan
+Commodity: lithium-ion batteries, HS code 8507600000, UN 3480, Class 9
+Volume: 2 x 20DC, 10 pallets in each container
+One pallet: net 1,020 kg, gross 1,080 kg
+Cargo ready date: 2028-02-18
+Latest arrival: 2028-04-05
+Transport temperature must stay between +5 and +25 C.
+
+Best regards,
+Lin""")
+s.word('Договор ВК-77', contract('ВК'), pdf=True)
+s.word('Приложение 8', ['Приложение № 8 от 08.02.2028 к договору № ВК-77 от 10.11.2026', 'Маршрут Сямынь – Алтынколь – Алматы-1, контейнер 20 футов.', 'Обычный груз: 312 000 рублей за контейнер. Опасный груз 9 класса: 358 000 рублей за контейнер.', 'НДС 0%, включены контейнер, платформа, тариф, для опасного груза ещё согласование перевозки.'], old='rtf')
+s.answer('ВК', sender_name=words('ningdedemoenergy'), sender_inn=NO, sender_country=d('Китай'), sender_address=words('samplexingang'), receiver_name=words('almatysolartest'), receiver_country=d('Казахстан'), receiver_address=words('almaty|алматы', 'tolebi|толеби'), route=words('сямынь', 'алматы'), destination=words('алматы|almaty'), ready_from=d('18.02.2028'), ready_to=think('18.02.2028'),
+         delivery_from=ANY, delivery_to=d('05.04.2028'), cargo=words('batteries|аккумулятор|батаре'), gng=think('85076000'), tnved=d('8507600000'), origin=think('Китай'), places=think('20'), net_kg=think('20400'), gross_kg=think('21600'), containers=d('2'), tare_kg=NO, rate=d('358000'), service=words('358000', 'платформа|тариф'))
+
 subprocess.run(['soffice', '--headless', '--convert-to', 'pdf', '--outdir', TMP, *[p for p, _ in pdfs + scans]], check=True, capture_output=True)
 for p, to in pdfs:
     shutil.move(p[:-4] + 'pdf', to)
 for p, to in scans:
     im = pypdfium2.PdfDocument(p[:-4] + 'pdf')[0].render(scale=200 / 72).to_pil().convert('L').rotate(-0.5, fillcolor=255).filter(ImageFilter.GaussianBlur(0.6))
     im.crop((0, 0, im.width, im.height // 2)).save(to, quality=70)
+for kind in sorted({k for *_, k in olds}):
+    subprocess.run(['soffice', '--headless', '--convert-to', kind, '--outdir', TMP, *[p for p, _, k in olds if k == kind]], check=True, capture_output=True)
+for p, to, kind in olds:
+    shutil.move(os.path.splitext(p)[0] + '.' + kind, to)
+for folder, name, sender, date, body, files in mails:
+    m = EmailMessage()
+    m['From'], m['To'], m['Subject'] = sender, 'ООО «Наша Логистика Тест» <zayavki@our-test.example>', name
+    m['Date'] = datetime.datetime.strptime(date + ' +0300', '%d.%m.%Y %H:%M %z')
+    m.set_content(NOTE + '\n\n' + body.strip() + '\n')
+    for n in files:
+        with open(os.path.join(folder, n), 'rb') as f:
+            m.add_attachment(f.read(), maintype='application', subtype='octet-stream', filename=n)
+        os.remove(os.path.join(folder, n))
+    with open(os.path.join(folder, name + '.eml'), 'wb') as f:
+        f.write(m.as_bytes())
 print(len(glob.glob(OUT + '/*/*')), 'файлов')
