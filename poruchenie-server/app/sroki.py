@@ -4,9 +4,9 @@ import re
 from datetime import date, timedelta
 
 from check import MONTHS, to_date
-from strany import RUB, low
+from strany import ITEM, RUB, low
 
-READY = r'готов|заявк\w*\s+на\s+(?=\d{1,2}(?:\s*[-–—]\s*\d{1,2})?[.\s][\dа-я])|(?:парти|отправк)[а-я]*(?:\s*[:–-]|\s+(?=\d{1,2}(?:\s*(?:и|,)\s*\d{1,2})?\s+[а-я]{3,8}))|подать\s+(?:[а-я\d]+\s+){0,4}(?:контейнер|вагон|платформ|машин|порожн|под погруз)|(?:вагон|машин|контейнер|платформ)\w* нуж|предъявл|затарк|затарив|stuffing|dispatch|отгру[зж]|погру[зж]|грузи[мтл]|грузить|вывоз|вывез|подач|подад|загру[зж]к|загрузим|загружа|забра|забир|забер|забор\b|отправк|отправля|отправ(?:им|ить|ят)\b|отправлени|отда(?:ть|ст|дут|дим|ет|ют)\b|предоставлени\w* груз|постановк\w*(?: \w+)? под|(?:выход|уход|отход|отправлен)\w* (?:поезд|судн|состав)|(?:поезд|судно|состав) (?:уходит|уйдет|выходит|выйдет|отходит|отойдет)|лежит на складе|на складе с(?= \d)|ready|readiness|loading|shipment|pick ?-?up|\betd\b|\bcrd\b|departure|departs?\b|collect(?:ion|ed)|available from|ex-?works date'
+READY = r'готов|(?:дат[ауы]|срок\w*)\s+(?:[а-я]+\s+)?(?:сдвиг|сдвин|перен[ео]с|смещ|смест)\w*|(?:сдвигаемся|переносимся)\s+на(?=\s+\d)|заявк\w*\s+на\s+(?=\d{1,2}(?:\s*[-–—]\s*\d{1,2})?[.\s][\dа-я])|(?:парти|отправк)[а-я]*(?:\s*[:–-]|\s+(?=\d{1,2}(?:\s*(?:и|,)\s*\d{1,2})?\s+[а-я]{3,8}))|подать\s+(?:[а-я\d]+\s+){0,4}(?:контейнер|вагон|платформ|машин|порожн|под погруз)|(?:вагон|машин|контейнер|платформ)\w* нуж|предъявл|затарк|затарив|stuffing|dispatch|отгру[зж]|погру[зж]|грузи[мтл]|грузить|вывоз|вывез|подач|подад|загру[зж]к|загрузим|загружа|забра|забир|забер|забор\b|отправк|отправля|отправ(?:им|ить|ят)\b|отправлени|отда(?:ть|ст|дут|дим|ет|ют)\b|предоставлени\w* груз|постановк\w*(?: \w+)? под|(?:выход|уход|отход|отправлен)\w* (?:поезд|судн|состав)|(?:поезд|судно|состав) (?:уходит|уйдет|выходит|выйдет|отходит|отойдет)|лежит на складе|на складе с(?= \d)|ready|readiness|loading|shipment|pick ?-?up|\betd\b|\bcrd\b|departure|departs?\b|collect(?:ion|ed)|available from|ex-?works date'
 ARRIVE = r'(?<!пре)достав|прибы(?!\w* (?:порожн|пуст))|прибуд|привез|привоз|довез|довоз|выгруз|разгруз|получить (?:груз|товар|надо|нужно|хо[тч]|должн)|приед|придет|(?:груз|товар|контейнер|их|его|получател|покупател|склад|терминал)[а-я]*\s+(?:[а-я]+\s+){0,2}(?:жд[еу]т|ожида[ею]т)|(?:жд[еу]т|ждем|ожида[ею]т|ожидаем)\s+(?:груз|товар|контейнер|их\b|его\b)|(?:жд[еу]т|ждем|ожида[ею]т|ожидаем)\s+(?:не поз[а-я]+|до|к|максимум)\s+(?=\d)(?![^.;]*(?:ответ|ставк|предложен|подтвержд|счет|документ|договор|котиров|заявк))|срок\w* поставки|поставить|груз нужен|получател\w* (?:[а-я]+ )?(?:прим[еу]т|принима|готов принять)|(?:на|встать на|под) выгрузк|груз\w* (?:[а-я]+ )?(?:был|будет|быть|быть должен|должен быть|нужен) (?:уже )?(?:у|в|на)\b|успеть|deliver|arriv|\beta\b|\brad\b|\breach\b|due date'
 SOON = r'нуж[а-я]* (?:[а-я]+ ){0,3}(?:до|к) (?=\d|конц|начал)|получить|долж[а-я]+ быть|привезти'  # слабые слова: решают, если других нет
 DAYS = r'(?:сут|дн|ден|day)'
@@ -20,7 +20,7 @@ PERIODS = [  # в скобках: какие группы это день, ме�
     (re.compile(rf'(\d{{1,2}})\s+{MONTH}{YEAR}{TO}(\d{{1,2}})\s+{MONTH}{YEAR}'), (1, 2, 3, 4, 5, 6)),
     (re.compile(rf'(\d{{1,2}}){TO}(\d{{1,2}})\s+{MONTH}{YEAR}'), (1, 3, 4, 2, 3, 4)),
     (re.compile(rf'{MONTH}{YEAR}[^.;|\d]{{0,20}}(\d{{1,2}}){TO}(\d{{1,2}})\s+числ'), (3, 1, 2, 4, 1, 2)),
-    (re.compile(rf'(?<![\d.])(\d{{1,2}})(?:\s*,\s*\d{{1,2}})*\s*(?:,|и)\s*(\d{{1,2}})\s+{MONTH}{YEAR}'), (1, 3, 4, 2, 3, 4)),  # «14, 16 и 18 августа»
+    (re.compile(rf'(?<![\d.])(\d{{1,2}})(?:\s*,\s*\d{{1,2}})*\s*(?:,|или|либо|и)\s*(\d{{1,2}})\s+{MONTH}{YEAR}'), (1, 3, 4, 2, 3, 4)),  # «14, 16 и 18 августа», «20 или 21 сентября»
     (re.compile(rf'(\d{{1,2}})\s+{MONTH}{YEAR}'), (1, 2, 3, 1, 2, 3)),
     (re.compile(NUMERIC), (1, 2, 3, 1, 2, 3))]
 CASES = 'января февраля марта апреля мая июня июля августа сентября октября ноября декабря'.split()
@@ -59,6 +59,8 @@ def latest(t):
 ORDINALS = {w + e: n for n, w in enumerate('перв втор треть четверт пят шест седьм восьм девят десят одиннадцат двенадцат тринадцат четырнадцат пятнадцат шестнадцат семнадцат восемнадцат девятнадцат двадцат'.split(), 1) for e in ('ого', 'его', 'ое', 'ому', 'ым')} | {'тридцатого': 30, 'тридцатое': 30, 'тридцатому': 30}
 ORDINAL = re.compile(rf'(?<![а-я])(?:(двадцать|тридцать)\s+)?({"|".join(sorted(ORDINALS, key=len, reverse=True))})\s+(?={MONTH})')
 
+NTHS = {w: n for n, w in enumerate('first second third fourth fifth sixth seventh eighth ninth tenth eleventh twelfth thirteenth fourteenth fifteenth sixteenth seventeenth eighteenth nineteenth twentieth twenty-first twenty-second twenty-third twenty-fourth twenty-fifth twenty-sixth twenty-seventh twenty-eighth twenty-ninth thirtieth thirty-first'.split(), 1)}
+
 
 def _month(word):
     return next(i for i, x in enumerate(MONTHS, 1) if word.startswith(x))
@@ -81,6 +83,8 @@ def plain(text):
     t = re.sub(r'[«"“](\d{1,2})[»"”](?=\s+[а-я])|(?<!\d)(\d{1,2})-?(?:го|ого|е|ое|му|ому)\b(?=\s+(?:по|до|[а-я]{3,8}\b))', lambda m: m[1] or m[2], t)
     t = re.sub(r'(?<!\d)(\d{1,2})\s*[./ ]\s*(i{1,3}|iv|v|vi{1,3}|ix|x|xi{1,2})\s*[./ ]\s*(\d{4})(?!\d)', lambda m: f'{int(m[1]):02}.{"i ii iii iv v vi vii viii ix x xi xii".split().index(m[2]) + 1:02}.{m[3]}', t)  # «14.VIII.2027»
     if re.search(ENGLISH, t):
+        t = re.sub(rf'\b(?:the\s+)?({"|".join(sorted(NTHS, key=len, reverse=True))})\s+(?:of\s+)?(?={ENGLISH})', lambda m: f'{NTHS[re.sub(r"[ -]+", "-", m[1])]} ', t)  # «on the fourteenth of June»
+        t = re.sub(rf'({ENGLISH})\s+(?:the\s+)?({"|".join(sorted(NTHS, key=len, reverse=True))})\b', lambda m: f'{m[1]} {NTHS[re.sub(r"[ -]+", "-", m[3])]}', t)
         ru = lambda word: CASES['jan feb mar apr may jun jul aug sep oct nov dec'.split().index(word[:3])]
         year = lambda y: f' {y if len(y) == 4 else "20" + y}' if y else ''
         t = re.sub(rf'(?<!\d)(\d{{1,2}}){TH}\s*(?:[-–—]|to|and|till)\s*(\d{{1,2}}){TH}[\s-]+(?:of\s+)?{ENGLISH},?(?:[\s-]*(\d{{4}})(?!\d))?', lambda m: f'{m[1]}-{m[2]} {ru(m[3])}{year(m[4])}', t)
@@ -128,7 +132,7 @@ def _pieces(line):
     line = STAMP.sub('', line, count=1) if STAMP.match(line) else line
     line = re.sub(r'^\W*(?:\d|1\d)(?:\.\d){1,3}\.?(?=\s+[^\W\d])|^\W*(?:\d|1\d)(?:\.\d{1,2}){1,3}\.(?=\s+[^\W\d])', '', line)  # «2.4. Клиент обязан» это номер пункта, а не дата
     line = re.sub(r'(?<=\d)\s*(?:г|года?)\.\s+(?=[А-ЯЁA-Z])', ' г\n', re.sub(r'(?<=[\w.,/)-]\d)\.\s+(?=[А-ЯЁA-Z][а-яёa-z]{3,})', '\n', line))  # «14 августа 2027 г. Срок доставки…» это два предложения
-    t = LAST.sub(r'\1 - \3', SPAN.sub(r'\1 - \2', re.sub(r'(?<=\d)\s*(г|года?)\.', ' г', latest(plain(line)))))  # «начало 14.08.2027, конец 18.08.2027»
+    t = UNTIL.sub(r'\1 - \2', LAST.sub(r'\1 - \3', SPAN.sub(r'\1 - \2', re.sub(r'(?<=\d)\s*(г|года?)\.', ' г', latest(plain(line))))))  # «начало 14.08.2027, конец 18.08.2027»
     out = ['']
     for cell in t.split(' | '):
         if re.search(r'\d', out[-1]) and not re.search(r'\d', cell):
@@ -138,13 +142,18 @@ def _pieces(line):
 
 
 CUT = re.compile(r'\s*[,;]\s+(?=\D)|\s+(?:а|но|и)\s+(?=[а-яa-z]{3,})|\s+[-–—/]\s+(?=[а-яa-z])|\s+and\s+(?=[a-z]{3,})')
-FROM, TILL = r'(?:начал\w*|start\w*|begin\w*|(?<![а-яa-z])с|from)', r'(?:окончани\w*|кон(?:ец|ца|цом)|заверш\w*|крайн\w*|end\w*|finish\w*|(?<![а-яa-z])(?:по|до)|till|until|\bto)'
+FROM, TILL = r'(?:начал\w*|start\w*|begin\w*|(?<![а-яa-z])(?:с|после|не (?:ранее|раньше))|from)', r'(?:не (?:позднее|позже)|окончани\w*|кон(?:ец|ца|цом)|заверш\w*|крайн\w*|end\w*|finish\w*|(?<![а-яa-z])(?:по|до)|till|until|\bto)'
 ONE_DATE = r'(?:\d{1,2}[./]\d{1,2}(?:[./](?:\d{4}|\d{2}))?|\d{1,2}\s+[а-я]{3,8}(?:\s+\d{4})?)'
-LAST = re.compile(rf'({ONE_DATE})(?:\s*г\w*\.?)?((?:(?!{ARRIVE}|срок|вместо)[^.;|\d]){{0,90}}?\b(?:последн|законч|заканч|заверш)\w*(?:(?!{ARRIVE}|срок|вместо)[^.,;|\d]){{0,40}}?)\s({ONE_DATE})')  # «начнём грузить 6 декабря, последний контейнер отдадим 9 декабря»
-SPAN = re.compile(rf'({FROM}(?:\s+[а-я]+){{0,2}}\W{{0,4}}{ONE_DATE})(?:\s*г\w*\.?)?\W{{1,4}}(?:и\s+)?{TILL}(?:\s+[а-я]+){{0,2}}\W{{0,4}}({ONE_DATE})')
+LAST = re.compile(rf'({ONE_DATE})(?:\s*г\w*\.?)?((?:(?!{ARRIVE}|срок|вместо)[^.;|\d]){{0,90}}?\b(?:последн|законч|заканч|заверш|last\b|latest\b)\w*(?:(?!{ARRIVE}|срок|вместо)[^.,;|\d]){{0,40}}?)\s({ONE_DATE})')  # «начнём грузить 6 декабря, последний контейнер отдадим 9 декабря»
+UNTIL = re.compile(rf'({ONE_DATE})(?:\s*г\w*\.?)?\s*,\s*(?:погруз|загруз|отгруз|груз[ия]|забра|забир|забер|вывез|вывоз)[а-я]*(?:\s+(?:нужно|надо|можно|необходимо|просим))?\s+(?:до|по|не позднее|не позже)\s+(?:(?:понедельник|вторник|сред|четверг|пятниц|суббот|воскресень)[а-я]\s+)?({ONE_DATE})')  # «контейнеры подадим 17 мая, погрузка до 19 мая»
+SPAN = re.compile(rf'({FROM}(?:\s+[а-я]+){{0,2}}\W{{0,4}}{ONE_DATE})(?:\s*г\w*\.?)?\W{{1,4}}(?:(?:и|но)\s+)?{TILL}(?:\s+[а-я]+){{0,2}}\W{{0,4}}({ONE_DATE})')
 
 
 MONTHLY = re.compile(r'(кон(?:ец|це|ца|цу)|начал[оеау]|середин[а-я]*|(?:перв|втор|трет|последн)[а-я]+\s+(?:половин|декад|недел)[а-я]*)\s+(?:(этого|текущего|данного|сего|следующего|будущего)\s+(?:же\s+)?)?месяца(?!\s+(?:январ|феврал|март|апрел|ма[йя]|июн|июл|август|сентябр|октябр|ноябр|декабр))', re.I)
+
+
+NEAR = re.compile(r'(?<![а-яё])(сегодня|завтра|послезавтра)(?![а-яё])', re.I)
+BARE_DAY = re.compile(r'(?<![\d.,/№-])(\d{1,2})(?:-?(?:го|ого|му|ому|е|ое)(?![а-я])|\s+числ[оау]\b)(?!\s*(?:№|договор|приложени|контейнер|вагон|пункт|пут|этаж|склад|причал|заказ|поезд|цех|квартал|числ|дн|сут|груз|фут))')
 
 
 def _which(line, when):
@@ -153,6 +162,16 @@ def _which(line, when):
         seen = [int(a) if a else _month(b) for a, b in re.findall(rf'(?<![\d.,/])\d{{1,2}}(?:[./](\d{{1,2}})(?!\d)|\s+{MONTH})', low(line[:m.start()]))]
         n = when and when.month % 12 + 1 if low(m[2] or '') in ('следующего', 'будущего') else seen[-1] if seen else when and when.month
         return f'{m[1]} {CASES[n - 1]}' if n and 0 < n < 13 else m[0]
+
+    def soon(m):  # «груз готов 22-го»: ближайшее 22-е после даты письма
+        n = int(m[1])
+        return f'{n} {CASES[(when.month - 1 + (n < when.day)) % 12]}' if 0 < n < 32 else m[0]
+    if when and NEAR.search(low(line)):  # «груз готов завтра», но не «завтра пришлём договор»
+        parts = re.split(r'((?<=[а-яё\d»)])[,;.!]\s+)', line)
+        line = ''.join(NEAR.sub(lambda m: f'{(d := when + timedelta(days=("сегодня", "завтра", "послезавтра").index(low(m[1])))).day} {CASES[d.month - 1]}', x)
+                       if re.search(READY + r'|забра|забир|забер|вывез|вывоз|груз', low(x)) and not re.search(PAPERS + r'|пришл|направ|сообщ|подтверд|ответ|уточн|ставк|данны|позвон', low(x)) else x for x in parts)
+    if when and not re.search(rf'\d\s*[./]\s*\d|(?<![а-я]){MONTH}', low(line)):
+        line = BARE_DAY.sub(soon, line)
     return MONTHLY.sub(month, line)
 
 
@@ -207,16 +226,55 @@ def _nearest(part, words):
     return ''
 
 
+MONEY = r'\bставк|' + RUB
+PAPER = r'именуем|предмет договора|(?m:^\W*(?:договор|приложение|дополнительное соглашение|протокол|спецификация|тариф)\b)'
+
+
+def named(line):
+    """Какие дни названы в строке: {(день, месяц)}. «2 700 рулонов, готовность 10 декабря» это только 10 декабря, а «письмо от 1 марта» не в счёт."""
+    t, out = latest(plain(STAMP.sub('', line, count=1) if STAMP.match(line) else line)), set()  # время сообщения в чате это не срок
+    t = re.sub(rf'\bот\s+(?:\d{{1,2}}[./]\d{{1,2}}(?:[./]\d{{2,4}})?|\d{{1,2}}\s+{MONTH}(?:\s+\d{{4}})?)', ' ', t)
+    out |= {(int(a), int(b)) for a, b in re.findall(r'(?<![\d.,/])(\d{1,2})[./](\d{1,2})(?![\d/]|[.,]\d{1,2}(?!\d))(?:[./]\d{2,4})?', t)}
+    for m in re.finditer(rf'(?<![\d.,/])((?:\d{{1,2}}(?:-?(?:го|е|ого|ое))?\s*(?:,|и|-|–|—|по|до)\s*(?:и\s+|с\s+)?)*\d{{1,2}})(?:-?(?:го|е|ого|ое))?\s+{MONTH}', t):
+        out |= {(int(x), _month(m[2])) for x in re.findall(r'\d+', m[1])}
+    return out
+
+
+def stated(docs, day):
+    """Где в письмах и заявках стоит эта дата, если это не дата самого документа, не срок тарифа и не про бумаги и оплату: (файл, строка) или None"""
+    word = CASES[day.month - 1]
+    rx = re.compile(rf'(?<![\d.,/-])0?{day.day}(?:\s*[-–—]\s*\d{{1,2}})?(?:[./]0?{day.month}(?!\d)|\s+{word})(?:[./\s]+(\d{{4}}|\d{{2}}(?![\d.:])))?|(?<![\d.,/])\d{{1,2}}\s*[-–—]\s*0?{day.day}(?:[./]0?{day.month}(?!\d)|\s+{word})(?:[./\s]+(\d{{4}}|\d{{2}}(?![\d.:])))?')
+    for name, text in docs:
+        for line in text.split('\n'):
+            for part in _pieces(line):
+                for m in rx.finditer(part):
+                    year = m[1] or m[2]
+                    if (not year or int(year) % 100 == day.year % 100) and (re.search(r'(?:сдвиг|сдвин|перен[ео]с|смещ|смест)\w*\s+(?:[а-я]+\s+){0,2}на\s*$', part[:m.start()]) or not re.search(r'(?:\bот|\bдата|\bdated?|№\s*\S*|\bsent|отправлено|\bна)\W{0,4}$', part[:m.start()])) and not re.search(f'{MONEY}|{PAPERS}|действ|договор|заявк|приложени|письм', part):
+                        return name, line
+    return None
+
+
+DAYS = r'^\W*(?:даты?(?: (?:отправки|перевозки|рейса))?|период(?: (?:отправки|перевозки))?|сроки)\s*[:|]'  # «Даты: 15.11.2027 – 19.11.2027», а о погрузке и доставке ни слова
+
+
+def _turned(text):
+    """Столбец «Дата погрузки» с датой строкой ниже → «Дата погрузки: 07.06.2027»"""
+    rows = [[c.strip() for c in x.split(' | ')] for x in text.split('\n')]
+    return [f'{head}: {value}' for a, b in zip(rows, rows[1:]) if len(a) == len(b) > 2 and not any(re.search(r'\d{3}', c) for c in a)
+            for head, value in zip(a, b) if re.search(f'{READY}|{ARRIVE}|дат', low(head)) and re.fullmatch(r'\d{1,2}[./]\d{1,2}[./]\d{2,4}(?:\s*[-–—]\s*\d{1,2}[./]\d{1,2}[./]\d{2,4})?', value)]
+
+
 def periods(docs, words):
     """Сроки рядом с нужными словами: [(с, по, файл, строка, взят ли год из даты документа)]. «до 5 марта» это (None, дата)."""
     out, edges = [], []
     for name, text in docs:
-        dated = written(text)
-        for line in text.split('\n'):
+        dated, paper = written(text), re.search(PAPER, low(text))
+        for line in [*text.split('\n'), *([] if paper else _turned(text))]:
             when = dated or _full(line)
             for part in _pieces(_which(line, when)):
-                if re.search(r'\bставк|' + RUB, part) or not (part := _about(part, words)):
-                    continue
+                priced = re.search(MONEY, part)
+                if not (part := _about(part, words)) or re.search(MONEY, part) or priced and (paper or re.search(r'\bпри\b|\bдля\b|действ|услови', part)):
+                    continue  # «ставка 139 000 на отгрузку до 1 марта» это срок тарифа, а «ставка устраивает, отгружаем 1 марта» это срок груза
                 for rx, groups in PERIODS:
                     m = next((m for m in rx.finditer(part) if not re.search(r'(\bот|№\s*\S*)\s*$', part[:m.start()])), None)
                     if m:
@@ -224,7 +282,7 @@ def periods(docs, words):
                 else:
                     continue
                 end = m
-                while (gap := re.match(r'\s*(?:,|;|и\b|and\b)\s*(?:и\s+|and\s+)?', part[end.end():])) and groups[:3] == groups[3:] and (more := rx.match(part, end.end() + gap.end())):
+                while (gap := re.match(r'\s*(?:,|;|(?:и|или|либо|and|or)\b)\s*(?:(?:и|или|либо|and|or)\s+)?', part[end.end():])) and groups[:3] == groups[3:] and (more := rx.match(part, end.end() + gap.end())):
                     end = more  # «14 августа, 16 августа и 18 августа»: с первой даты по последнюю
                 days, guessed = [], False
                 for x, (d, mon, y) in ((m, groups[:3]), (end, groups[3:])):
@@ -251,6 +309,9 @@ def periods(docs, words):
         first, last = out if edges[0] == 'start' else out[::-1]
         if first[0] and first[0] <= last[1]:
             out = [(first[0], last[1], *first[2:4], first[4] or last[4])]
+    items = [x for x in out if re.match(ITEM, low(x[3]))]
+    if len(items) > 1 and len({x[2] for x in items}) == 1 and all(x[0] for x in items):  # «1-й контейнер: погрузка 15.02», «2-й контейнер: погрузка 16.02»
+        out = [x for x in out if x not in items] + [(min(x[0] for x in items), max(x[1] for x in items), *items[0][2:4], any(x[4] for x in items))]
     return out
 
 

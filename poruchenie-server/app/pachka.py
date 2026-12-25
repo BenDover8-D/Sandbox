@@ -17,7 +17,7 @@ from strany import CHINA, cities, low
 NEW, ALL, NOBODY = 'новое', 'всем', 'никому'  # что человек может решить о документе, кроме ключа поручения
 MAX_UNITS = 60
 CONTRACT = re.compile(r'\W*(?:договор|контракт|дополнительное соглашение|доп\.? ?соглашение|приложени[ея]|протокол|соглашение|дс \d|contract|agreement|annex|appendix|addendum)\b')
-PARTIES = re.compile(r'именуем\w+\s+(?:в дальнейшем|дал[ие]е|как\b)|именуем\w+\s*[«"“]|\(\s*(?:в )?дал(?:[ие]е|ьнейшем)\b|с одной стороны|предмет договора|hereinafter|referred to as|[»"”]\s*\(\W*(?:экспедитор|клиент|заказчик|исполнитель|перевозчик)\W*\)')
+PARTIES = re.compile(r'именуем\w+\s+(?:в дальнейшем|дал[ие]е|как\b)|именуем\w+\s*[«"“]|\(\s*(?:в )?дал(?:[ие]е|ьнейшем)\b|\bдал[ие]е\W{1,4}(?:экспедитор|клиент|заказчик|исполнитель|перевозчик)\b|с одной стороны|предмет договора|hereinafter|referred to as|[»"”]\s*\(\W*(?:экспедитор|клиент|заказчик|исполнитель|перевозчик)\W*\)')
 REQUEST = re.compile(r'\W*(?:транспортн\w+ |shipping |transport(?:ation)? |delivery )?(?:заявк[аи]|заказ(?! клиент| покупател| поставщик)|поручение|инструкци[яи]|запрос на|форма (?:на |для )?(?:перевоз|заяв|достав)|докладная|служебная записка|'
                      r'обращение|request|order|booking|instructions?|si \d)')
 PAPER = re.compile(r'\W*(?:commercial |proforma |pro-forma |про?форма[- ])?(?:invoice|inv\b|ci \w*\d|pl \w*\d|packing|proforma|pro-forma|инвойс|упаковочн|сч[её]т|накладн|смгс|cmr|сертификат|certificate|декларац|declaration|паспорт|реестр|список|'
@@ -267,7 +267,7 @@ ENGLISH = {'client': 'клиент', 'customer': 'заказчик', 'forwarder'
 def our_role(text, ours):
     """Кем договор называет нашу компанию: «клиент», «экспедитор» … или пусто."""
     text, start = low(text), 0
-    for m in re.finditer(r'\(\s*(?:в\s+)?дал(?:[ие]е|ьнейшем)\s*(?:по тексту\s*)?[–—:-]?\s*(\w+)\s*\)|(?:именуем\w+|\(\s*(?:в |именуем\w+ )?дал[ие]е|referred to as|hereinafter)[^«"“]{0,40}[«"“](\w+)', text):
+    for m in re.finditer(r'\(\s*(?:в\s+)?дал(?:[ие]е|ьнейшем)\s*(?:по тексту\s*)?[–—:-]?\s*(\w+)\s*\)|(?:именуем\w+|\(\s*(?:в |именуем\w+ )?дал[ие]е|\bдал[ие]е(?=\W{1,4}(?:экспедитор|клиент|заказчик|исполнитель|перевозчик)\b)|referred to as|hereinafter)[^«"“]{0,40}[«"“](\w+)', text):
         if any(len(x) > 3 and x in squash(text[start:m.start()]) for x in ours):
             return ENGLISH.get(m[1] or m[2], m[1] or m[2])
         start = m.end()

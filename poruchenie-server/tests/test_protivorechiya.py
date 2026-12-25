@@ -1,4 +1,5 @@
 """ИИ ошибся, а документы говорят другое: программа исправляет сама или помечает поле, но не пропускает молча. И наоборот: верный ответ ИИ она не портит. Письма вымышленные."""
+import json
 import re
 import sys
 from datetime import timedelta
@@ -52,6 +53,8 @@ c('ждём к дате другое', [('Письмо.txt','Дата: 04.11.202
 c('получатель сменился на прежнего', [('Письмо.txt','Дата: 20.11.2027\nПолучатель теперь другой: ООО «Новый Склад Тест», г. Омск, ул. Новая-Тестовая, 1, вместо ООО «Старый Склад Тест».\nОтправитель прежний, АО «Бумага Тест», г. Пермь, ул. Бумажная-Тестовая, 3.\nБумага офисная, 2 контейнера 40HC, 44 паллеты, нетто 40 000 кг, брутто 41 000 кг. Погрузка 1 декабря 2027.')],
   sender_name='АО «Бумага Тест»', receiver_name='ООО «Новый Склад Тест»', sender_address='г. Пермь, ул. Бумажная-Тестовая, 3', receiver_address='г. Омск, ул. Новая-Тестовая, 1', sender_country='Россия', receiver_country='Россия', containers='2', cargo='Бумага офисная', places='44', net_kg='40000', gross_kg='41000', ready_from='01.12.2027', ready_to='01.12.2027', empty='Нет')
 
+# Ещё письма, которых программа при настройке не видела: {название: [документы, верный ответ]}
+C.update({k: ([tuple(x) for x in docs], answer) for k, (docs, answer) in json.loads((Path(__file__).parent / 'pisma.json').read_text('utf-8')).items()})
 
 NUMBERS = ('rate', 'places', 'net_kg', 'gross_kg', 'tare_kg', 'containers')
 
@@ -77,7 +80,7 @@ def test_right_answer_is_kept(name):
 def mistakes(a):
     """Ошибки, которые ИИ делал на экзаменах"""
     us, two = US.split(',')[0], ('name', 'address', 'country')
-    yield 'стороны наоборот', {**{f'sender_{k}': a[f'receiver_{k}'] for k in two}, **{f'receiver_{k}': a[f'sender_{k}'] for k in two}}
+    yield 'стороны наоборот', {**{f'sender_{k}': a.get(f'receiver_{k}', '') for k in two}, **{f'receiver_{k}': a.get(f'sender_{k}', '') for k in two}}
     yield 'получатель мы', {'receiver_name': us}
     yield 'отправитель мы', {'sender_name': us}
     yield 'отправитель экспедитор', {'sender_name': a['forwarder_name']}
@@ -97,7 +100,7 @@ def test_mistake_is_not_missed(name):
     docs, answer = C[name]
     silent = []
     for kind, change in mistakes(answer):
-        change = {k: v for k, v in change.items() if not same(k, v, answer[k])}
+        change = {k: v for k, v in change.items() if k in answer and not same(k, v, answer[k])}
         found = rules({**answer, **change}, docs)
         silent += [(kind, k, found[k]['value'], found[k]['note']) for k in change if found[k]['value'] and found[k]['status'] != 'check' and not same(k, found[k]['value'], answer[k])]
     assert silent == []

@@ -99,6 +99,9 @@ def date_of_paper(d, line):
 MISREAD = str.maketrans('OОоoQDЗзБбlI|!ВSТ', '00000033661111857')
 
 
+THING = {'places': r'\s*(?:кг|kgs?\b|тн?\b|тонн|руб|₽|м3|м³|куб)', 'rate': rf'\s*(?:кг|kgs?\b|тн?\b|тонн|м3|м³|куб|{NEAR["places"]})'}  # числа с такими словами к этому полю не относятся
+
+
 def torn(key, value, docs):
     """ИИ иногда обрывает число: «2» вместо «2 230 кг». Возвращает целое число из строки, где стоит нужное слово: (число, файл, строка) или None."""
     near, hits = NEAR[key] + (r'|\d\s*(?:шт|pcs)' if key == 'places' else ''), {}
@@ -108,7 +111,8 @@ def torn(key, value, docs):
                 whole = re.findall(r'(?<![\d.,])(?:\d{1,3}(?:[ \u00a0\u202f,]\d{3})+|\d+)(?!\d)', line)
                 if value in whole:
                     return None
-                hits.update({re.sub(r'\D', '', x): (name, line) for x in whole if re.match(value + r'\D', x)})
+                alien = [re.sub(r'\D', '', m[1]) for m in re.finditer(r'(?<![\d.,])(\d{1,3}(?:[ \u00a0\u202f,]\d{3})+)(?=(.{0,12}))', line) if re.match(THING.get(key, rf'\s*(?:руб|₽|м3|м³|куб|{NEAR["places"]})'), m[2], re.I)]  # 34 места это не начало «34 100 кг»
+                hits.update({re.sub(r'\D', '', x): (name, line) for x in whole if re.match(value + r'\D', x) and re.sub(r'\D', '', x) not in alien})
     return (int(next(iter(hits))), *next(iter(hits.values()))) if len(hits) == 1 else None
 
 
