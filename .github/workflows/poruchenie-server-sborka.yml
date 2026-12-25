@@ -60,6 +60,9 @@ jobs:
         run: |
           Start-Process "$env:LOCALAPPDATA\Programs\Poruchenie\unins000.exe" -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES' -Wait; Start-Sleep 5
           foreach ($d in "$env:LOCALAPPDATA\Programs\Poruchenie","$env:LOCALAPPDATA\Poruchenie","$env:USERPROFILE\Desktop\Поручение экспедитору.lnk") { "$d осталось: $(Test-Path $d)" }
+      - name: Один файл для сервера, установщик вместе с переносом
+        run: python poruchenie-server/tools/priemka_odin.py
+        if: matrix.model == '4b'
   server2019:  # та же система, что на рабочем сервере: сборка 17763
     needs: sborka
     runs-on: windows-2022

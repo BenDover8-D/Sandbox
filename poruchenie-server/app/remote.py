@@ -17,7 +17,7 @@ import certifi
 import llm
 from llm import ANSWER, CONTEXT, AIError, Down
 
-PORTS = (11434, 8000, 8080, 30000, 1234, 80)  # Ollama, vLLM, llama.cpp, SGLang, LM Studio
+PORTS = (11434, 8000, 8080, 30000, 1234, 3000, 80)  # Ollama, vLLM, llama.cpp, SGLang, LM Studio, Open WebUI
 THINKING = 16000  # токенов на ответ, если модель сначала рассуждает
 # Просьбы отвечать по схеме и без рассуждений серверы понимают по-разному. При проверке связи берётся первый способ, на который сервер ответил как надо.
 WAYS = {'openai': (('schema', 'template', 'effort'), ('schema', 'template'), ('schema',), ('template',), ()), 'ollama': (('schema', 'think'), ('schema',), ())}

@@ -62,6 +62,22 @@ class App:
         self.reset()
         self.contracts = stroki.Contracts(self, str(saved.get('list', '')), str(saved.get('folder', '')))
         self.kontur, self.bot, self.exam = kontur.Kontur(), bot.Bot(self), proverka.Exam(self.engine)
+        self.gift_path = os.path.join(llm.data_dir(), 'perenos.txt')  # откуда поставили программу: в установщике может лежать перенос с другого компьютера
+        if '--perenos' in sys.argv[:-1]:
+            with open(self.gift_path, 'w', encoding='utf-8') as f:
+                f.write(sys.argv[sys.argv.index('--perenos') + 1])
+        try:
+            with open(self.gift_path, encoding='utf-8') as f:
+                self.gift = perenos.brought(f.read())
+        except (OSError, ValueError):
+            self.gift = None
+        if not self.gift:
+            self.unpacked()
+
+    def unpacked(self):
+        self.gift = None
+        if os.path.exists(self.gift_path):
+            os.remove(self.gift_path)
 
     def reset(self):
         self.docs, self.orders, self.job, self.error, self.issued = [], [], None, '', 0  # orders: поручения по этим документам
@@ -88,7 +104,7 @@ class App:
                 'models': [{k: m[k] for k in ('id', 'title', 'about', 'size', 'url', 'file')} for m in llm.MODELS],
                 'download': {'active': d.active, 'done': d.done, 'total': d.total, 'error': d.error, 'stage': d.stage},
                 'fields': [{'key': k, 'section': s, 'name': n, 'long': k in LONG} for k, (s, n, _) in FIELDS.items()],
-                'list': self.contracts.state(), 'bot': self.bot.state(), 'kontur': self.kontur.state(), 'draft': bool(o and o['place'].get('draft')), 'memory': self.memory.state(), 'exam': self.exam.state()}
+                'list': self.contracts.state(), 'bot': self.bot.state(), 'kontur': self.kontur.state(), 'draft': bool(o and o['place'].get('draft')), 'memory': self.memory.state(), 'exam': self.exam.state(), 'gift': self.gift}
 
     def add(self, name, data, folder=''):
         if len(self.docs) >= MAX_DOCS:
@@ -394,15 +410,28 @@ class Handler(http.server.BaseHTTPRequestHandler):
             elif path == '/api/computer':
                 return self.reply(komputer.look())
             elif path == '/api/move/save':
-                to = data.get('path') or choose('Куда сохранить файл для переноса', save=perenos.name())
-                return self.reply(perenos.save(app, to, VERSION) if to else {})
+                one = bool(data.get('one') or data.get('setup'))
+                to = data.get('path') or choose('Куда сохранить файл для переноса', kind='exe' if one else 'zip', save=perenos.name(one))
+                if not to:
+                    return self.reply({})
+                setup = data.get('setup') or one and perenos.installer(VERSION) or ''
+                done = perenos.save(app, to, VERSION, setup)
+                if setup and not data.get('setup'):
+                    os.remove(setup)  # он уже внутри собранного файла
+                return self.reply(done)
             elif path == '/api/move/load':
                 file = data.get('path') or choose('Выберите файл «Перенос программы»', kind='zip')
                 if not file:
                     return self.reply({})
                 need = any('/' not in n for n in perenos.look(file)[2]) and not app.contracts.path
                 folder = data.get('folder') or need and choose('Выберите папку, куда положить список договоров и сами договоры', folder=True) or ''
-                return self.reply(perenos.load(app, file, folder) if folder or not need else {})
+                if need and not folder:
+                    return self.reply({})
+                done = perenos.load(app, file, folder)
+                app.unpacked()
+                return self.reply(done)
+            elif path == '/api/move/skip':
+                app.unpacked()
             elif path == '/api/ai/check':
                 app.engine.remote.check(data['url'], data.get('key', ''), data.get('model', ''))
             elif path == '/api/ai/on':
@@ -463,7 +492,7 @@ def message(text):
 def choose(title, folder=False, kind='xlsx', save=''):
     """Обычное окно выбора файла Excel (или архива) либо папки. save: имя нового файла, тогда это окно «Сохранить как». Пустая строка: человек передумал."""
     if sys.platform == 'darwin':
-        types = {'xlsx': '"org.openxmlformats.spreadsheetml.sheet", "org.openxmlformats.spreadsheetml.sheet.macroenabled"', 'zip': '"public.zip-archive"'}[kind]
+        types = {'xlsx': '"org.openxmlformats.spreadsheetml.sheet", "org.openxmlformats.spreadsheetml.sheet.macroenabled"', 'zip': '"public.zip-archive", "com.microsoft.windows-executable"'}.get(kind)
         what = (f'folder with prompt "{title}"' if folder else f'file name with prompt "{title}" default name "{save}"' if save else f'file with prompt "{title}" of type {{{types}}}')
         return subprocess.run(['osascript', '-e', 'activate', '-e', f'POSIX path of (choose {what})'], capture_output=True, text=True).stdout.strip()
     if os.name != 'nt':
@@ -497,8 +526,8 @@ def choose(title, folder=False, kind='xlsx', save=''):
                 shell.SHGetPathFromIDListW(P(item), path)
                 ole.CoTaskMemFree(P(item))
             return path.value
-        kinds = ctypes.create_unicode_buffer('Архив ZIP\0*.zip\0\0' if save or kind == 'zip' else 'Excel\0*.xlsx;*.xlsm\0\0')
-        path.value, end = save, ctypes.create_unicode_buffer('zip')
+        kinds = ctypes.create_unicode_buffer('Программа\0*.exe\0\0' if kind == 'exe' else 'Архив ZIP\0*.zip\0\0' if save else 'Файл переноса\0*.zip;*.exe\0\0' if kind == 'zip' else 'Excel\0*.xlsx;*.xlsm\0\0')
+        path.value, end = save, ctypes.create_unicode_buffer('exe' if kind == 'exe' else 'zip')
         o = OpenFileName(size=ctypes.sizeof(OpenFileName), owner=owner, filter=ctypes.cast(kinds, P), file=ctypes.cast(path, P), max_file=4096, default=ctypes.cast(end, P) if save else None,
                          title=title, flags=0x8080E if save else 0x8180C)  # файл должен существовать, а при сохранении спросить о замене; рабочую папку не менять
         return path.value if (ctypes.windll.comdlg32.GetSaveFileNameW if save else ctypes.windll.comdlg32.GetOpenFileNameW)(ctypes.byref(o)) else ''

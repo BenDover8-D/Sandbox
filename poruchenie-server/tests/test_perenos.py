@@ -131,3 +131,69 @@ def test_computer(monkeypatch):
     assert [r['ok'] for r in rows[:4]] == [True, False, False, False] and 'порт 443' in rows[1]['text'] and rows[4]['name'] == 'Место на диске' and 'ядер' in rows[5]['text']
     monkeypatch.undo()
     assert komputer.site('127.0.0.1:1') == 'соединение закрыто сетью'
+
+
+# Один файл: установщик, к которому дописан перенос
+
+@pytest.fixture
+def setup(tmp_path):
+    file = tmp_path / 'Poruchenie-Setup.exe'
+    file.write_bytes(b'MZ' + os.urandom(300_000) + b'PK\x03\x04' + os.urandom(5000))  # установщик сжат, случайная подпись ZIP внутри возможна
+    return file
+
+
+def test_one_file_is_both_a_program_and_a_parcel(old, setup, monkeypatch, tmp_path):
+    r = perenos.save(old, str(tmp_path), '0.9.1', str(setup))
+    assert os.path.basename(r['path']) == perenos.name(True) and r['files'] == 1 and not os.path.exists(r['path'] + '.part')
+    with open(r['path'], 'rb') as f:
+        assert f.read(setup.stat().st_size) == setup.read_bytes()  # сам установщик не изменился
+    to = tmp_path / 'сервер'
+    to.mkdir()
+    monkeypatch.setattr('sys.argv', ['main.py', '--perenos', r['path']])
+    app = program(monkeypatch, tmp_path / 'new')
+    assert app.state()['gift'] == {'path': r['path'], 'made': app.gift['made'], 'orders': 1, 'people': 1, 'files': 1, 'list': True}
+    monkeypatch.setattr('sys.argv', ['main.py'])
+    app = main.App()  # закрыли, не поставив: предложит снова
+    assert app.gift
+    done = perenos.load(app, app.gift['path'], str(to))
+    app.unpacked()
+    assert (done['orders'], done['people'], done['files']) == (1, 1, 1) and app.company == 'ООО «Наша»' and not app.state()['gift'] and not main.App().gift
+
+
+def test_plain_installer_brings_nothing(setup, monkeypatch, tmp_path):
+    monkeypatch.setattr('sys.argv', ['main.py', '--perenos', str(setup)])
+    app = program(monkeypatch, tmp_path / 'new')
+    assert app.gift is None and not os.path.exists(app.gift_path)
+
+
+def test_only_a_clean_installer_is_taken(old, setup, tmp_path):
+    ready = perenos.save(old, str(tmp_path / 'раз.exe'), '0.9.1', str(setup))['path']
+    (tmp_path / 'x.exe').write_bytes(b'hello')
+    for wrong in (ready, str(tmp_path / 'x.exe'), str(tmp_path / 'нет.exe')):
+        with pytest.raises(spisok.ListError, match='не установщик'):
+            perenos.save(old, str(tmp_path / 'два.exe'), '0.9.1', wrong)
+
+
+def test_installer_is_checked_when_downloaded(monkeypatch, tmp_path):
+    import hashlib
+    import io
+    data = b'MZ' + os.urandom(5000)
+    asset = {'name': 'Poruchenie-Setup.exe', 'size': len(data), 'digest': 'sha256:' + hashlib.sha256(data).hexdigest(), 'browser_download_url': 'https://github.com/BenDover8-D/Sandbox/releases/download/x/Poruchenie-Setup.exe'}
+
+    class Answer(io.BytesIO):
+        status = 200
+    monkeypatch.setenv('PORUCHENIE_DATA', str(tmp_path))
+    asked = []
+
+    def fake(req, **k):
+        asked.append(req.full_url)
+        return Answer(json.dumps({'assets': [asset]}).encode() if 'api.github' in req.full_url else data)
+    monkeypatch.setattr('urllib.request.urlopen', fake)
+    assert open(perenos.installer('0.9.1'), 'rb').read() == data and asked[0].endswith('/poruchenie-0.9.1')
+    os.remove(tmp_path / 'Poruchenie-Setup-0.9.1.exe')
+    asset['digest'] = 'sha256:' + '0' * 64
+    with pytest.raises(spisok.ListError, match='не скачался'):
+        perenos.installer('0.9.1')
+    asset['browser_download_url'] = 'https://example.com/x.exe'
+    with pytest.raises(spisok.ListError, match='не скачался'):
+        perenos.installer('0.9.1')

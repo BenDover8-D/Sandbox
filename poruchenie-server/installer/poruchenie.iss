@@ -33,8 +33,17 @@ Name: "{userdesktop}\Поручение экспедитору"; Filename: "{app
 Name: "{userprograms}\Поручение экспедитору"; Filename: "{app}\python\pythonw.exe"; Parameters: """{app}\app\main.py"""; WorkingDir: "{app}"; IconFilename: "{app}\app\icon.ico"
 
 [Run]
-Filename: "{app}\python\pythonw.exe"; Parameters: """{app}\app\main.py"""; WorkingDir: "{app}"; Description: "Открыть программу"; Flags: postinstall nowait skipifsilent
+; К установщику мог быть дописан перенос с прежнего компьютера: программа посмотрит в нём сама
+Filename: "{app}\python\pythonw.exe"; Parameters: """{app}\app\main.py"" --perenos ""{srcexe}"""; WorkingDir: "{app}"; Description: "Открыть программу"; Flags: postinstall nowait skipifsilent
+Filename: "{app}\python\pythonw.exe"; Parameters: """{app}\app\main.py"" --perenos ""{srcexe}"" --no-browser"; WorkingDir: "{app}"; Flags: nowait; Check: Proba
 
 [UninstallDelete]
 Type: filesandordirs; Name: "{app}"
 Type: filesandordirs; Name: "{localappdata}\Poruchenie"
+
+[Code]
+{ Проверка сборки: установка без вопросов с ключом /proba=1 открывает программу без браузера }
+function Proba: Boolean;
+begin
+  Result := ExpandConstant('{param:proba|0}') = '1';
+end;
