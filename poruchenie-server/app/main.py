@@ -574,6 +574,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     app.search.add(folder)
             elif path == '/api/find/remove':
                 app.search.remove(data['path'])
+                app.bot.closed_folder(data['path'])
             elif path == '/api/find/share':
                 app.search.share(data['path'], data.get('role', ''), bool(data.get('on')))
             elif path == '/api/find/open':
@@ -613,9 +614,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
             elif path == '/api/bot/allow':
                 app.bot.allow(int(data['id']), data.get('name', ''), data.get('role', ''))
             elif path == '/api/bot/role':
-                app.bot.let(int(data['id']), data.get('role', ''))
+                app.bot.let(int(data['id']), data.get('role', ''), bool(data.get('sure')))
+            elif path == '/api/bot/switch':
+                app.bot.switch(int(data['id']), data.get('what', ''), bool(data.get('on')))
+            elif path == '/api/bot/folder':
+                app.bot.open_folder(int(data['id']), data.get('path', ''), bool(data.get('on')))
             elif path == '/api/bot/remove':
-                app.bot.remove(int(data['id']))
+                app.bot.remove(int(data['id']), bool(data.get('sure')))
             elif path == '/api/quit':
                 self.reply({})
                 return threading.Thread(target=self.server.shutdown).start()

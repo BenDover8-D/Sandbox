@@ -31,6 +31,7 @@ def chat(monkeypatch, tmp_path):
     path = tmp_path / LIST
     shutil.copyfile(os.path.join(P, LIST), path)
     app.contracts.set_path(str(path))
+    monkeypatch.setattr(bot, 'WAIT', 0)
     app.bot.people, app.bot.roles = {ANNA: 'Анна', BORIS: 'Борис'}, {ANNA: 'admin', BORIS: 'admin'}
     app.bot.turn_on(tg.token)
     yield app, tg, path
@@ -394,7 +395,7 @@ def test_accountant_finds_documents(chat, tmp_path, monkeypatch):
     while app.search.state()['read'] < 3 and time.time() < stop:
         time.sleep(0.05)
     app.bot.let(ANNA, 'manager')
-    app.bot.let(BORIS, 'manager')
+    app.bot.let(BORIS, 'manager', True)
     tg.write(BORIS, '/start')
     assert bot.FIND not in tg.wait(BORIS, 'Пришлите документы')['text'] and app.bot.state()['people'][1]['role'] == 'manager'  # поиска у менеджера нет
     app.bot.let(BORIS, 'lawyer')
@@ -424,7 +425,7 @@ def test_accountant_finds_documents(chat, tmp_path, monkeypatch):
     for other in (bot.GET, bot.FILL):  # список договоров и поручения бухгалтеру не отдаются
         tg.write(BORIS, other)
     tg.write(BORIS, file=('а.txt', b'1'))
-    tg.wait(BORIS, 'включён только поиск')
+    tg.wait(BORIS, 'включён поиск документов')
     tg.write(ANNA, press=(listed, f'f:{hidden}'))  # у Анны поиска нет
     time.sleep(0.5)
     assert bot.CLOSED['find'] in tg.alerts and not any(m['file'] for m in tg.sent)
@@ -442,19 +443,19 @@ def test_accountant_finds_documents(chat, tmp_path, monkeypatch):
 
 def test_contract_list_only_for_clerk_and_admin(chat, tmp_path):
     app, tg, path = chat
-    app.bot.let(BORIS, 'manager')
+    app.bot.let(BORIS, 'manager', True)
     menu = tg.wait(BORIS, 'Доступ изменился')
-    names = lambda role: [r[0]['text'] for r in bot.keys(role)['keyboard']]
+    names = lambda role: [r[0]['text'] for r in bot.keys(bot.ROLES[role][1])['keyboard']]
     assert 'менеджер контейнеров' in menu['text'] and bot.LIST not in menu['text'] and bot.GET not in menu['text'] and bot.FILL in menu['text']
     assert names('manager') == [bot.FILL, bot.PARTNER, bot.RESET] and names('clerk') == [bot.LIST, bot.GET, bot.RESET] and names('accountant') == [bot.FIND, bot.FILL, bot.PARTNER, bot.RESET]
-    assert names('lawyer') == [bot.FIND] and names('admin') == [bot.FIND, bot.FILL, bot.PARTNER, bot.LIST, bot.GET, bot.RESET] and names('') == []
+    assert names('lawyer') == [bot.FIND] and [r[0]['text'] for r in bot.keys(app.bot.may(ANNA))['keyboard']] == [bot.FIND, bot.FILL, bot.PARTNER, bot.LIST, bot.GET, bot.RESET, bot.STAFF] and 'keyboard' not in bot.keys(set())
     tg.write(BORIS, file=('Договор.txt', 'ДОГОВОР № 5'.encode()))
     tg.wait(BORIS, 'документов: 1')
     before = path.read_bytes()
-    for text in (bot.LIST, bot.GET, 'пополнить список договоров', 'список'):  # старая кнопка и то же словами
+    for text, why in ((bot.LIST, 'list'), (bot.GET, 'get'), ('пополнить список договоров', 'list'), ('список', 'get')):  # старая кнопка и то же словами
         tg.sent.clear()
         tg.write(BORIS, text)
-        tg.wait(BORIS, bot.CLOSED['list'])
+        tg.wait(BORIS, bot.CLOSED[why])
     tg.write(BORIS, press=(menu, 'w:1'))
     alert(tg, bot.CLOSED['list'])
     assert not any(m['file'] for m in tg.sent) and path.read_bytes() == before
@@ -467,7 +468,7 @@ def test_contract_list_only_for_clerk_and_admin(chat, tmp_path):
     app.bot.let(BORIS, 'accountant')
     tg.sent.clear()
     tg.write(BORIS, press=(menu, f'f:{book}'))
-    tg.wait(BORIS, bot.CLOSED['list'])
+    tg.wait(BORIS, bot.CLOSED['get'])
     app.bot.let(BORIS, 'clerk')
     tg.wait(BORIS, 'делопроизводитель')
     tg.sent.clear()
@@ -489,6 +490,58 @@ def alert(tg, text):
     assert text in tg.alerts
 
 
+def test_admin_gives_functions_to_one_person(chat, tmp_path, monkeypatch):
+    app, tg, path = chat
+    app.bot.let(BORIS, 'manager', True)
+    for name in ('Счета', 'Кадры'):
+        (tmp_path / name).mkdir()
+        app.search.add(str(tmp_path / name))
+    names = lambda: [r[0]['text'] for r in bot.keys(app.bot.may(BORIS))['keyboard']]
+    tg.write(BORIS, bot.STAFF)  # не админ
+    tg.wait(BORIS, bot.CLOSED['staff'])
+    tg.write(ANNA, bot.STAFF)
+    menu = tg.wait(ANNA, 'Сотрудники.')
+    tg.write(BORIS, press=(menu, f'a:{BORIS}:f:list:1'))
+    alert(tg, bot.CLOSED['staff'])
+    assert 'list' not in app.bot.may(BORIS)
+
+    def press(data, done):
+        tg.write(ANNA, press=(menu, data))
+        stop = time.time() + 5
+        while not done() and time.time() < stop:
+            time.sleep(0.02)
+        assert done(), data
+    press(f'a:{BORIS}:f:get:1', lambda: 'get' in app.bot.may(BORIS))
+    tg.write(BORIS, bot.GET)
+    assert tg.wait(BORIS, lambda m: m['file'])['data'] == path.read_bytes()
+    press(f'a:{BORIS}:f:find:1', lambda: 'find' in app.bot.may(BORIS))
+    assert not app.bot.folders(BORIS) and names() == [bot.FIND, bot.FILL, bot.PARTNER, bot.GET, bot.RESET]
+    press(f'a:{BORIS}:d:{bot.mark(str(tmp_path / "Счета"))}:1', lambda: app.bot.folders(BORIS) == [str(tmp_path / 'Счета')])
+    assert main.App().bot.may(BORIS) == {'order', 'get', 'find'} and main.App().bot.folders(BORIS) == [str(tmp_path / 'Счета')]
+    press(f'a:{BORIS}:f:order:0', lambda: 'order' not in app.bot.may(BORIS))  # действует сразу
+    tg.write(BORIS, bot.FILL)
+    tg.wait(BORIS, bot.CLOSED['order'])
+    app.search.remove(str(tmp_path / 'Счета'))
+    app.bot.closed_folder(str(tmp_path / 'Счета'))
+    app.search.add(str(tmp_path / 'Счета'))
+    assert not app.bot.folders(BORIS)
+    tg.alerts.clear()
+    for data in (f'a:{ANNA}:f:order:0', f'a:{ANNA}:u:1', f'a:{ANNA}:r:clerk'):  # себя админ не отключит
+        tg.write(ANNA, press=(menu, data))
+    stop = time.time() + 5
+    while len(tg.alerts) < 3 and time.time() < stop:
+        time.sleep(0.02)
+    assert len(tg.alerts) == 3 and app.bot.may(ANNA) == {*bot.WHAT, 'staff'}
+    press(f'a:{BORIS}:r:lawyer', lambda: app.bot.may(BORIS) == {'find'} and BORIS not in app.bot.own)  # вид сбрасывает отдельные изменения
+    tg.write(777, 'пустите')
+    stop = time.time() + 5
+    while 777 not in app.bot.asks and time.time() < stop:
+        time.sleep(0.02)
+    press('a:777:r:clerk', lambda: app.bot.may(777) == {'list', 'get'})
+    press(f'a:{BORIS}:u:1', lambda: BORIS not in app.bot.people)
+    assert not app.bot.may(BORIS)
+
+
 def test_one_admin_and_old_settings(tmp_path, monkeypatch):
     monkeypatch.setenv('PORUCHENIE_DATA', str(tmp_path))
     for saved, want in (({'people': {'1': 'А'}}, {1: 'admin'}), ({'people': {'1': 'А', '2': 'Б', '3': 'В'}, 'rights': {'2': 'find', '3': 'all'}}, {1: 'manager', 2: 'lawyer', 3: 'accountant'})):
@@ -496,13 +549,14 @@ def test_one_admin_and_old_settings(tmp_path, monkeypatch):
         b = main.App().bot
         assert b.roles == want
     b.let(1, 'admin')
-    for bad in ((2, 'admin'), (2, ''), (9, 'clerk')):
+    for bad in ((2, 'admin'), (2, ''), (9, 'clerk'), (1, 'clerk')):
         with pytest.raises(bot.BotError):
             b.let(*bad)
     with pytest.raises(bot.BotError):
         b.allow(4, 'Г', '')
     assert 4 not in b.people and main.App().bot.roles == {1: 'admin', 2: 'lawyer', 3: 'accountant'}
-    b.join({'5': 'Д', '6': 'Е', '1': 'Чужой'}, {'5': 'admin', '6': 'clerk', '1': 'clerk'})
+    b.join({'5': 'Д', '6': 'Е', '1': 'Чужой'}, {'5': 'admin', '6': 'clerk', '1': 'clerk'}, {'6': {'get': False, 'чужое': True}, '1': {'find': False}})
+    assert b.may(6) == {'list'} and b.may(1) == {*bot.WHAT, 'staff'}
     assert b.roles == {1: 'admin', 2: 'lawyer', 3: 'accountant', 5: 'manager', 6: 'clerk'} and b.people[1] == 'А'
     (tmp_path / 'share').mkdir()
     (tmp_path / 'poisk.json').write_text(json.dumps({'folders': [str(tmp_path / 'share')], 'telegram': [str(tmp_path / 'share')]}), encoding='utf-8')
