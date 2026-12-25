@@ -91,6 +91,8 @@ def doubts(found, docs):
     if core['sender_name'] and core['sender_name'] == core['receiver_name']:
         doubt('отправитель и получатель одинаковые', 'sender_name', 'receiver_name')
     for k in ('sender_name', 'receiver_name'):
+        if core[k] and core[k] == pamyat.core(v['client'].split(',')[0]) and not re.search('отправител|получател|shipper|consign', low(found[k]['line'])):
+            doubt('это наша компания, она заказывает перевозку, а груз обычно отдаёт и получает другая', k)
         if core[k] and core[k] == core['forwarder_name'] and not re.search('отправител|получател|shipper|consign', low(found[k]['line'])):
             doubt('это экспедитор, которому пишется поручение', k)
     if len(vyvod.stations(v['route'])) == 1:
@@ -180,7 +182,7 @@ def merge(found, answer, docs):
         if not value or check.squash(value) in ('', 'нет', 'пусто', 'неуказано', check.squash(found[k]['value'])):
             continue
         place = check.locate(k, value, docs)
-        if k in vyvod.STRICT and not place:
+        if k in vyvod.STRICT and not place or k == 'service' and any(n >= 1000 and n not in known for n in check.numbers_in(value)):  # суммы, которых в документах нет
             continue
         boxes = check.to_number(found['containers']['value'] or 'x')
         if k in ('net_kg', 'gross_kg') and boxes and found['empty']['value'] != 'Да' and (check.to_number(value) or 0) > boxes * vyvod.HEAVY:  # ИИ умножил вес партии на число контейнеров
@@ -249,6 +251,8 @@ def first(answer, docs, past=(), memory=None, samples=(), library=None, company=
     found, numbers = check.fields(answer, docs), check.containers(docs)
     if company:
         parties(found, docs, company)
+    if found['number']['value'] and pamyat.earlier(found['number']['value'], docs):
+        found['number'] = {'value': '', 'status': 'missing', 'file': '', 'line': '', 'note': f'№ {found["number"]["value"]} это прошлое поручение'}
     vyvod.complete(found, docs, numbers)
     base = pamyat.similar(found, docs, samples or past) or samples and (samples[-1], 'вы прислали его вместе с документами')
     if base:

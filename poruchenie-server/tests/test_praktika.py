@@ -2,6 +2,7 @@
 Каждый случай проверяется дважды: ИИ ничего не нашёл, и поля выводит программа; ИИ ответил верно, и программа не должна его испортить."""
 import json
 import os
+import re
 import sys
 
 import pytest
@@ -96,3 +97,31 @@ def test_row_without_first_cell_after_sum():
 def test_ticked(before, after):
     """В бланке с галочками остаётся только отмеченное."""
     assert uliki.ticked(before) == after
+
+
+def test_wrong_letter_is_corrected_by_the_document():
+    text = 'Груз: кирпич огнеупорный, код 6902209900\nВезём фанеру берёзовую, 40 листов'
+    of = lambda cargo: (f := fill({'cargo': cargo}, text)['cargo'])['value'] + '/' + f['status']
+    assert of('кирпир огнеупорный, код 6902209900') == 'кирпич огнеупорный, код 6902209900/ok' and of('Киприч огнеупорный') == 'Кирпич огнеупорный/ok'
+    assert of('Фанера берёзовая') == 'Фанера берёзовая/check' and of('фанера') == 'фанера/check'  # другой падеж это не ошибка
+
+
+PAST = {'number': '71', 'date': '20.12.2027', 'client': US, 'forwarder_name': 'ООО «ПортЛайн Тест»', 'sender_name': 'АО «Фанера Тест»', 'cargo': 'Фанера берёзовая', 'route': 'Парфино – Алматы-1', 'receiver_name': 'ТОО «Алма Тест»',
+        'rate': '163000', 'service': '163 000 рублей за контейнер 40 футов, включая платформу и тариф', 'empty': 'Нет', 'containers': '3', 'places': '54', 'net_kg': '64800'}
+
+
+@pytest.mark.parametrize('said, number', [('по поручению № 71', '72'), ('как в поручении 71', '72'), ('Повторите, пожалуйста, поручение № 71', '72'), ('Поручение экспедитору № 80', '80')])
+def test_number_of_an_earlier_order_is_not_ours(said, number):
+    docs = [('письмо.docx', f'Письмо от 02.02.2028\nПовторите перевозку фанеры. {said}. Контейнеров нужно два. Погрузка 21 февраля 2028 года.')]
+    invented = {'osnovanie': 'Приложение 1, п. 2.1', 'znachenie': 'Ставка экспедитора за один контейнер составляет 21 000 рублей'}
+    f = um.rules({'number': re.search(r'\d+', said)[0], 'containers': '2', 'cargo': 'Фанера'}, docs, US, [PAST], {'service': invented})['fields']
+    assert f['number']['value'] == number
+    if number == '72':
+        assert (f['rate']['value'], f['service']['value'], f['places']['value']) == ('163000', PAST['service'], '36')
+
+
+def test_our_company_is_not_the_receiver_by_itself():
+    letter = 'Письмо от 02.02.2028\nПросим вас отправить плиту, 2 контейнера 40HC, погрузка 21 февраля.'
+    f = fill({'receiver_name': US}, f'{US}\n{letter}')
+    assert f['receiver_name']['status'] == 'check' and 'наша компания' in f['receiver_name']['note']
+    assert fill({'receiver_name': US}, f'{letter}\nГрузополучатель: {US}')['receiver_name']['status'] == 'ok'

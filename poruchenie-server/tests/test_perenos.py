@@ -104,7 +104,8 @@ def test_move_through_the_page(server, old, tmp_path, monkeypatch):  # noqa: F81
 def test_exam(server, monkeypatch):  # noqa: F811
     app, call = server
     sets = app.exam.sets
-    assert len(sets) >= 3 and all(s['docs'] and len(s['fields']) == 33 for s in sets) and [k['id'] for k in app.exam.known] == ['4b', '35b']
+    assert len(sets) >= 3 and all(s['docs'] and len(s['fields']) == 33 for s in sets) and [k['id'] for k in app.exam.known] == ['4b', '35b', 'Qwen4']
+    assert app.exam.blank < 75 and all(k['percent'] >= 97 for k in app.exam.known)  # иначе проверка не отличит хороший ИИ от плохого
     monkeypatch.setattr(app.engine, 'model', lambda: {'title': 'Проба'})
     good = {k: (v.get('est') or [''])[0] for k, v in sets[0]['fields'].items()}
     monkeypatch.setattr(app.engine, 'extract', lambda *a: good if len(a) < 6 else {})
@@ -112,7 +113,12 @@ def test_exam(server, monkeypatch):  # noqa: F811
     call('POST', '/api/exam')
     while (s := state())['now']:
         time.sleep(0.05)
-    assert not s['error'] and s['result']['title'] == 'Проба' and 0 < s['result']['right'] < s['result']['of'] and s['result']['wrong']
+    assert not s['error'] and s['result']['title'] == 'Проба' and 0 < s['result']['right'] < s['result']['of'] and s['result']['wrong'] and s['result']['fit'] is False
+    app.exam.known[0]['percent'] = s['result']['percent'] + 3
+    call('POST', '/api/exam')
+    while (s := state())['now']:
+        time.sleep(0.05)
+    assert s['result']['fit'] is True and s['result']['blank'] == app.exam.blank
     app.exam.sets = sets[:1]
     fields = {k: {'value': v, 'status': 'ok'} for k, v in good.items()}
     marks = {m[0]: m[2] for m in proverka.mark(sets[0], fields)}

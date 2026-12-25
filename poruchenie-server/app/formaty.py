@@ -340,11 +340,13 @@ def sheets(data):
         main = next((p for kind, p in _links(names, read, '').values() if kind == 'officeDocument'), 'xl/workbook.xml')
         book, links = read(main), _links(names, read, main)
         part = lambda kind: next((read(p) for k, p in links.values() if k == kind and p.lower() in names), ())
-        said = lambda x: ''.join(t.text or '' for t in x.iter() if _tag(t) == 't' and not any(_tag(a) == 'rPh' for a in _above(t, x)))
+        said = lambda x: ''.join(t.text or '' for t in x.iter() if _tag(t) == 't' and not any(_tag(a) == 'rPh' or _tag(a) == 'r' and _on(_child(a, 'rPr'), 'strike') for a in _above(t, x)))
         words, style = [said(x) for x in part('sharedStrings') if _tag(x) == 'si'], part('styles')
         kids = lambda x, name: [] if x is None or not len(x) or (found := _child(x, name)) is None else list(found)
         custom = {_attr(x, 'numFmtId'): _attr(x, 'formatCode') for x in kids(style, 'numFmts')}
         dated = [is_date_format(custom.get(n := _attr(x, 'numFmtId'), BUILTIN_FORMATS.get(int(n or 0), ''))) or 26 < int(n or 0) < 37 for x in kids(style, 'cellXfs')]
+        fonts = [_on(x, 'strike') for x in kids(style, 'fonts')]
+        gone = {i for i, x in enumerate(kids(style, 'cellXfs')) if int(_attr(x, 'fontId', '0') or 0) < len(fonts) and fonts[int(_attr(x, 'fontId', '0') or 0)]}  # зачёркнутое человек отменил
         epoch, out = CALENDAR_MAC_1904 if _attr(_child(book, 'workbookPr'), 'date1904') in ('1', 'true') else CALENDAR_WINDOWS_1900, []
         for s in kids(book, 'sheets'):
             where = links.get(next((v for k, v in s.attrib.items() if k.endswith('}id')), ''), ('', ''))[1]
@@ -369,7 +371,7 @@ def sheets(data):
                     else:
                         value = '' if kind == 'e' else raw
                     line += [None] * (at + 1 - len(line))
-                    line[at] = value
+                    line[at] = None if int(_attr(c, 's', '0') or 0) in gone else value
                 table.append(line)
             out.append((_attr(s, 'name'), _attr(s, 'state', 'visible') == 'visible', table))
     seen = [x for x in out if x[1]] or out

@@ -72,7 +72,7 @@ def report(results, quiet=()):
         want, _ = load(name) if name not in CACHE else CACHE[name]
         CACHE[name] = (want, None)
         marks = mark(want, found)
-        everything.setdefault((model, {'n': 'для настройки', 'k': 'разобранные', 'z': 'разобранные', 'v': 'разобранные', 'w': 'разобранные', 'x': 'разобранные', 'y': 'разобранные', 'u': 'контрольные'}.get(name[0], 'прежние a, b, c')), []).extend(marks)
+        everything.setdefault((model, {'n': 'для настройки', 'k': 'разобранные', 'z': 'разобранные', 'v': 'разобранные', 'w': 'разобранные', 'x': 'разобранные', 'y': 'разобранные', 'u': 'разобранные', 't': 'разобранные'}.get(name[0], 'прежние a, b, c')), []).extend(marks)
         print(f'{model} {name}: {total(marks)}')
         if name[0] not in quiet:
             for k, kind, result, value, flagged in marks:

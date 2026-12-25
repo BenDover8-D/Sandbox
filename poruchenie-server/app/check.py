@@ -124,6 +124,28 @@ def misread(value, docs):
     return None
 
 
+def _slip(a, b):
+    """Одна неверная, лишняя, пропущенная или переставленная буква. Другое окончание («фанера», «фанеру») это не ошибка."""
+    if len(a) == len(b):
+        off = [i for i in range(len(a)) if a[i] != b[i]]
+        return len(off) == 1 and (off[0] < len(a) - 1 or not {a[-1], b[-1]} & set('аеиоуыэюяйьaeiouy')) or len(off) == 2 and off[1] == off[0] + 1 < len(a) - 1 and a[off[0]] == b[off[1]] and a[off[1]] == b[off[0]]
+    a, b = sorted((a, b), key=len)
+    return len(b) - len(a) == 1 and any(b[:i] + b[i + 1:] == a for i in range(1, len(b) - 1))
+
+
+def spelled(value, docs):
+    """ИИ ошибся в букве: «кирпир огнеупорный, код 6902209900». Значение, как оно написано в документе, или None."""
+    text = ' '.join(t for _, t in docs)
+    words, out = {low(w): w for w in re.findall('[А-ЯЁа-яёA-Za-z-]{5,}', text)}, value
+    for w in re.findall('[А-ЯЁа-яёA-Za-z-]{5,}', value) if len(value.split()) > 1 else ():
+        if low(w) not in words:
+            near = [x for x in words if x[0] == low(w)[0] and _slip(low(w), x)]
+            if len(near) != 1:
+                return None
+            out = out.replace(w, near[0].capitalize() if w[1:].islower() and w[0].isupper() else near[0] if w.islower() else words[near[0]])
+    return out if out != value and squash(out) in squash(text) else None
+
+
 def locate(key, value, docs):
     """(файл, строка, уверенно ли) или None. docs: [(имя, текст)]"""
     if key == 'empty':
@@ -201,6 +223,8 @@ def fields(answer, docs):
         if key in ('places', 'net_kg', 'gross_kg', 'tare_kg', 'rate') and (full := torn(key, value, docs)):
             value = str(full[0])
         place = locate(key, value, docs)
+        if not place and key not in DATES + NUMBERS + DIGITS + COUNTRY + ('empty',) and (right := spelled(value, docs)):
+            value, place = right, locate(key, right, docs)
         if key in ('number', 'date') and not (place and re.search('поручени', place[1], re.I)):
             # номер и дату заявки или договора ИИ принимает за номер и дату поручения
             out[key] = {'value': '', 'status': 'missing', 'file': '', 'line': '', 'note': 'в документах не указано, впишите сами'}

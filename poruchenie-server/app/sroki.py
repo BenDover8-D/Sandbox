@@ -1,7 +1,7 @@
 """Сроки: когда груз готов, когда его ждут, сколько суток он в пути. Понимает «19–21 июля», «первая декада сентября», «до конца месяца мая», «June 7-9, 2027», «2027/8/3»."""
 import calendar
 import re
-from datetime import date
+from datetime import date, timedelta
 
 from check import MONTHS, to_date
 from strany import RUB, low
@@ -85,14 +85,20 @@ def plain(text):
         t = re.sub(rf'(?<!\d)(\d{{1,2}}){TH}\s*(?:[-–—]|to|and|till)\s*(\d{{1,2}}){TH}[\s-]+(?:of\s+)?{ENGLISH},?(?:[\s-]*(\d{{4}})(?!\d))?', lambda m: f'{m[1]}-{m[2]} {ru(m[3])}{year(m[4])}', t)
         t = re.sub(rf'(?<!\d)(\d{{1,2}}){TH}[\s-]+(?:of\s+)?{ENGLISH},?(?:[\s-]*(\d{{4}})(?!\d)|[\s-]?(\d{{2}})(?![\d:]|\s?[a-z]))?', lambda m: f'{m[1]} {ru(m[2])}{year(m[3] or m[4])}', t)
         t = re.sub(rf'{ENGLISH}\s*(\d{{1,2}}){TH}(?:\s*(?:[-–—]|to|and|till)\s*(\d{{1,2}}){TH})?(?!\d),?(?:\s*(\d{{4}})(?!\d))?', lambda m: f'{m[2]}{"-" + m[3] if m[3] else ""} {ru(m[1])}{year(m[4])}', t)
+    t = re.sub(r'\b(перв|последн)\w+\s+числ\w*', lambda m: ('первой' if m[1] == 'перв' else 'последней') + ' неделе', t)
     if 'числ' not in t:
         for rx, first, last in PARTS:
             def days(m, first=first, last=last):
-                end = calendar.monthrange(int(m[3] or 2027), _month(m[2]))[1]
+                end = calendar.monthrange(int(m[3] or 2028), _month(m[2]))[1]  # год ещё не известен: пусть будет 29 февраля, _day поправит
                 a, b = (first if first > 0 else end + first), last or end
                 return (f'до {1 if "начал" in m[0] else 15 if "середин" in m[0] else b} {CASES[_month(m[2]) - 1]}' if m[1] else f'{a}-{b} {CASES[_month(m[2]) - 1]}') + (f' {m[3]}' if m[3] else '')
             t = re.sub(rf'(?<![а-яa-z\d])((?:до|к|не позднее|не позже)\s+)?(?:{rx})\s+(?:месяца\s+)?{MONTH}{YEAR}', days, t)
     return t
+
+
+def _day(year, month, day):
+    """«Конец февраля» без года записан как 29-е, в обычном году это 28-е."""
+    return date(year, month, 28 if (month, day) == (2, 29) and not calendar.isleap(year) else day)
 
 
 def written(text):
@@ -135,6 +141,27 @@ FROM, TILL = r'(?:начал\w*|start\w*|begin\w*|(?<![а-яa-z])с|from)', r'(?
 ONE_DATE = r'(?:\d{1,2}[./]\d{1,2}(?:[./](?:\d{4}|\d{2}))?|\d{1,2}\s+[а-я]{3,8}(?:\s+\d{4})?)'
 LAST = re.compile(rf'({ONE_DATE})(?:\s*г\w*\.?)?((?:(?!{ARRIVE}|срок|вместо)[^.;|\d]){{0,90}}?\b(?:последн|законч|заканч|заверш)\w*(?:(?!{ARRIVE}|срок|вместо)[^.,;|\d]){{0,40}}?)\s({ONE_DATE})')  # «начнём грузить 6 декабря, последний контейнер отдадим 9 декабря»
 SPAN = re.compile(rf'({FROM}(?:\s+[а-я]+){{0,2}}\W{{0,4}}{ONE_DATE})(?:\s*г\w*\.?)?\W{{1,4}}(?:и\s+)?{TILL}(?:\s+[а-я]+){{0,2}}\W{{0,4}}({ONE_DATE})')
+
+
+MONTHLY = re.compile(r'(кон(?:ец|це|ца|цу)|начал[оеау]|середин[а-я]*|(?:перв|втор|трет|последн)[а-я]+\s+(?:половин|декад|недел)[а-я]*)\s+(?:(этого|текущего|данного|сего|следующего|будущего)\s+(?:же\s+)?)?месяца(?!\s+(?:январ|феврал|март|апрел|ма[йя]|июн|июл|август|сентябр|октябр|ноябр|декабр))', re.I)
+
+
+def _which(line, when):
+    """«Груз готов 7 февраля, ждём его до конца месяца»: месяц виден из даты перед этими словами, а если её нет, из даты письма."""
+    def month(m):
+        seen = [int(a) if a else _month(b) for a, b in re.findall(rf'(?<![\d.,/])\d{{1,2}}(?:[./](\d{{1,2}})(?!\d)|\s+{MONTH})', low(line[:m.start()]))]
+        n = when and when.month % 12 + 1 if low(m[2] or '') in ('следующего', 'будущего') else seen[-1] if seen else when and when.month
+        return f'{m[1]} {CASES[n - 1]}' if n and 0 < n < 13 else m[0]
+    return MONTHLY.sub(month, line)
+
+
+def _full(line):
+    """Первая дата с годом: в документе без своей даты по ней виден год остальных. «Груз готов 31 января 2028 года, ждём до конца февраля»"""
+    m = re.search(rf'(?<![\d.,/])(\d{{1,2}})(?:[./](\d{{1,2}})[./]|\s+{MONTH}\s*)(\d{{4}})(?!\d)', plain(line))
+    try:
+        return m and date(int(m[4]), int(m[2]) if m[2] else _month(m[3]), int(m[1]))
+    except ValueError:
+        return None
 
 
 def _dated(s):
@@ -183,9 +210,10 @@ def periods(docs, words):
     """Сроки рядом с нужными словами: [(с, по, файл, строка, взят ли год из даты документа)]. «до 5 марта» это (None, дата)."""
     out, edges = [], []
     for name, text in docs:
-        when = written(text)
+        dated = written(text)
         for line in text.split('\n'):
-            for part in _pieces(line):
+            when = dated or _full(line)
+            for part in _pieces(_which(line, when)):
                 if re.search(r'\bставк|' + RUB, part) or not (part := _about(part, words)):
                     continue
                 for rx, groups in PERIODS:
@@ -206,8 +234,8 @@ def periods(docs, words):
                         if year:
                             days.append(date(int(year) + (2000 if len(year) == 2 else 0), month, int(x[d])))
                         elif when:
-                            day = date(when.year, month, int(x[d]))
-                            days.append(day if (when - day).days < 60 else day.replace(year=when.year + 1))
+                            day = _day(when.year, month, int(x[d]))
+                            days.append(day if (when - day).days < 60 else _day(when.year + 1, month, int(x[d])))
                     except ValueError:
                         pass
                 if len(days) == 2 and days[1] < days[0] and m[groups[2]] and not end[groups[5]]:  # «с 25 декабря 2027 года по 5 января»
@@ -250,6 +278,37 @@ def transit(docs):
                 if 0 < days[0] <= days[1] <= 150:
                     out.append((deal, *days, name, line))
     return min(out, key=lambda x: x[0])[1:] if out else None
+
+
+SPELL = r'(?:-?(?:ти|х|и))?\s*(?:календарн\w+ |полн\w+ |(рабоч)\w+ )?(сут|дн|ден|day|недел|week)'
+LASTS = [re.compile(rx) for rx in (
+    rf'(?:погруз|загруз|отгруз|грузи|затар|\bнее\b|\bнего\b|\bэто\b)[^.;|\d]{{0,40}}?(?:займ[её]т|займут|занимает|продлится|продолжится|длится|уйд[её]т|уходит|потребуется|понадобится|рассчитан[а-я]*|в течение|ид[её]т|будет идти)\s+(?:на\s+|около\s+|примерно\s+)?{MANY}\s*{SPELL}',
+    rf'(?:погрузк|загрузк|отгрузк|грузи(?:м|ть|ться)\b)[а-я]*\s*(?:(?:будем|будут|планируем)\s+|[-–—:|]\s*)?{MANY}\s*{SPELL}',
+    rf'\bна\s+(?:погрузку|загрузку|отгрузку)\s+(?:(?:нужно|надо|закладываем|планируем|дайте)\s+)?{MANY}\s*{SPELL}',
+    rf'(?=.*(?:погруз|загруз|отгруз|грузи))(?!.*(?:достав|в пути|дорог|следован)).*?(?:займ[её]т|займут|занимает|продлится|продолжится|уйд[её]т)\s+(?:на\s+\w+\s+|около\s+|примерно\s+)?{MANY}\s*{SPELL}')]
+
+
+def lasts(docs):
+    """Сколько дней грузят: «начало погрузки 15 февраля, на неё уйдёт три дня» → (3, рабочие ли дни, файл, строка) или None"""
+    for name, text in docs:
+        for line in text.split('\n'):
+            for part in map(low, re.split(r'[.!]\s+(?=[А-ЯЁA-Z])', line)):
+                if re.search(OTHER.replace('|рабочих дн', '') + r'|после|с момента|через|бесплатн|свободн|норматив|льготн|сверх|законч|оконч|заверш', part) or not (m := next((m for rx in LASTS if (m := rx.search(part))), None)):
+                    continue
+                n = m[2] or m[1]
+                n = (int(n) if n.isdigit() else COUNT[n]) * (7 if m[4] in ('недел', 'week') else 1)
+                if 1 < n <= 31:
+                    return n, bool(m[3]), name, line
+    return None
+
+
+def last_day(start, days, working=False):
+    """Последний день погрузки: три дня с 15 февраля это 15, 16 и 17 февраля."""
+    end = start
+    while days > 1:
+        end += timedelta(1)
+        days -= not working or end.weekday() < 5
+    return end
 
 
 HEAD = re.compile(r'\W*(?:от|от кого|from)\s*:\s*\S')
@@ -316,7 +375,7 @@ def span(text, when=None):
         try:
             if y:
                 return date(int(y) + (2000 if len(y) == 2 else 0), mon, int(d))
-            return when and (x if (when - (x := date(when.year, mon, int(d)))).days < 60 else x.replace(year=when.year + 1))
+            return when and (x if (when - (x := _day(when.year, mon, int(d)))).days < 60 else _day(when.year + 1, mon, int(d)))
         except ValueError:
             return None
     one = rf'(\d{{1,2}})(?:\s+(?={MONTH})|[./](?=\d))(\d{{1,2}}|[а-я]+)(?:[./\s]+(\d{{4}}|\d{{2}}(?![\d.])))?(?!\d)'

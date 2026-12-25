@@ -106,6 +106,12 @@ class Memory:
                 put(found, f['key'], f['now'], f'так вы исправили, {f["from"]}', PAST)
 
 
+def earlier(number, docs):
+    """«Повторите перевозку по поручению № 71»: это номер прошлого поручения, а не нового."""
+    hits = [(m[1], t[max(0, m.start() - 60):m.start()]) for t in (low(t) for _, t in docs) for m in re.finditer(rf'поручени([а-я]*)\s*(?:экспедитору\s*)?(?:№|n\b|номер)?\s*{re.escape(low(number))}(?![\w/-])', t)]
+    return bool(hits) and all(end in ('ю', 'и', 'ем') or re.search(r'(?:повтор|образц|копи|аналог|прошл|предыдущ|прежн|как (?:и |в |у )*)[^.\n]{0,40}$', before) for end, before in hits)
+
+
 def similar(found, docs, past):
     """Похожее прошлое поручение: (поля, чем похоже) или None. Сравниваются и найденные поля, и сам текст документов: в коротком письме ИИ мог ничего не найти."""
     text = squash(' '.join(t for _, t in docs))
@@ -184,7 +190,7 @@ def rest(found, base, past, today=None, batch=()):
         alike = _agrees('forwarder_name', value('forwarder_name'), p.get('forwarder_name', '')) and _agrees('route', value('route'), p.get('route', '')) and value('empty') == p.get('empty', 'Нет')
         if alike and not value('rate') and p.get('rate'):
             put(found, 'rate', p['rate'], f'в документах ставки нет, взята из прошлого раза, {old}. Проверьте, что она ещё действует', PAST)
-        if alike and not value('service') and p.get('service') and value('rate') == p.get('rate'):
+        if alike and (not value('service') or found['service'].get('guess')) and p.get('service') and value('rate') == p.get('rate'):
             put(found, 'service', p['service'], f'как в прошлый раз, {old}', PAST)
         count, before = number('containers'), was('containers')
         if count and before and _agrees('cargo', value('cargo'), p.get('cargo', '')):

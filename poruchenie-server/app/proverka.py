@@ -46,7 +46,7 @@ class Exam:
 
     def __init__(self, engine):
         with open(FILE, encoding='utf-8') as f:
-            self.sets, self.known = (lambda x: (x['komplekty'], x['bylo']))(json.load(f))
+            self.sets, self.known, self.blank = (lambda x: (x['komplekty'], x['bylo'], x['bez_ii']))(json.load(f))
         self.engine, self.now, self.result, self.error, self.cancel = engine, None, None, '', False
 
     def state(self):
@@ -66,7 +66,8 @@ class Exam:
                 found = um.fill(self.engine, model, [tuple(d) for d in s['docs']], s['company'], progress, lambda: self.cancel, past=s['pamyat'])['fields']
                 marks += [(*m, i + 1) for m in mark(s, found)]
             good = sum(m[2] == 'верно' for m in marks)
-            self.result = {'title': model['title'], 'right': good, 'of': len(marks), 'percent': round(100 * good / len(marks)), 'known': self.known, 'seconds': round((time.time() - started) / len(self.sets)),
+            percent = round(100 * good / len(marks))
+            self.result = {'title': model['title'], 'right': good, 'of': len(marks), 'percent': percent, 'known': self.known, 'blank': self.blank, 'fit': percent >= min(k['percent'] for k in self.known) - 3, 'seconds': round((time.time() - started) / len(self.sets)),
                            'silent': sum(m[2] in ('ошибка', 'выдумка') and not m[4] for m in marks), 'wrong': [{'order': n, 'key': k, 'value': v[:80]} for k, _, r, v, _, n in marks if r != 'верно']}
         except llm.AIError as e:
             self.error = '' if self.cancel else str(e)

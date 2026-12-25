@@ -36,6 +36,7 @@ import reader  # noqa: E402
 import remote  # noqa: E402
 import spisok  # noqa: E402
 import stroki  # noqa: E402
+import sverka  # noqa: E402
 import um  # noqa: E402
 from fields import FIELDS, LONG  # noqa: E402
 
@@ -149,6 +150,13 @@ class App:
             except reader.ReadError as e:
                 bad.append(f'{name}: {e}')
         return {'added': added, 'bad': bad}
+
+    def compare(self, id, data):
+        """Чем поручение, заполненное программой, отличается от готового, которое человек сделал в Контуре. Готовое здесь не запоминается."""
+        o = self.order(id)
+        if not o:
+            raise reader.ReadError('сначала заполните поручение по документам.')
+        return sverka.compare(o['result']['fields'], proshlye.read(data)[1], self.memory.past())
 
     def infer(self, model, docs, progress, cancelled, samples=(), batch=(), note=''):
         """Поручение по документам одной перевозки из программы или бота: ИИ, выводы, память и сохранённые договоры. samples: поручения за образец, batch: поля других поручений пачки, note: сомнение в экспедиторе."""
@@ -318,6 +326,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             name = urllib.parse.unquote(self.headers.get('X-Name', ''))
             if path == '/api/memory/add':
                 return self.reply(app.learn(name, body))
+            if path == '/api/compare':
+                return self.reply(app.compare(self.headers.get('X-Order', ''), body))
             if path in ('/api/file', '/api/list/add'):
                 files, bad = reader.unpack(name, body)
                 for name, content, folder in files:

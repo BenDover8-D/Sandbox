@@ -3,6 +3,7 @@
 import itertools
 import re
 from datetime import timedelta
+from math import ceil
 
 import sroki
 import uliki
@@ -133,8 +134,18 @@ def _sides(found, docs, value, sure, literal):
             literal(key, text, place)
         elif not sure(key) and squash(text) != squash(value(key)) and key != 'cargo':
             put(found, key, text, 'так подписано в документе', place=place)
-    for key, (text, *place) in uliki.sides(docs).items():
-        if not value(key):
+    said, core = uliki.sides(docs), lambda x: squash(re.sub(rf'^\W*(?:СП\s+)?{uliki.FORM}\b', '', x.split(', ИНН')[0].split(', БИН')[0]))
+    if value('empty') == 'Да' and (yard := uliki.depot(docs))[0] and core(value('receiver_name')) in ('', *map(core, yard[1])):
+        said['receiver_name'], wrong = yard[0], {'receiver_name'}
+    else:  # ИИ поставил в поручение нас самих или перепутал стороны, а в письме сказано прямо, кто отпускает груз и кто покупает
+        other = {'sender_name': 'receiver_name', 'receiver_name': 'sender_name'}
+        wrong = {k for k in said if value(k) and core(value(k)) != core(said[k][0]) and (core(value(k)) == core(value('client').split(',')[0]) or other[k] in said and core(value(k)) == core(said[other[k]][0]))}
+    for key, (text, *place) in said.items():
+        if key in wrong:  # адрес, страна и ИНН были от другой компании
+            for k in (key.replace('name', 'address'), key.replace('name', 'country'), *(['sender_inn'] if key == 'sender_name' else [])):
+                if core(text) not in squash(found[k]['line']):
+                    put(found, k, '', '', 'missing')
+        if not value(key) or key in wrong:
             literal(key, text, place)
     for key, name in (('client', value('client')), ('forwarder_details', value('forwarder_name') or value('forwarder_details'))):
         full = uliki.company(docs, name.split(',')[0])
@@ -179,7 +190,7 @@ HEAVY = 32500  # больше груза, кг, в один контейнер �
 
 
 def _split(one, piece, batch, whole):
-    """Число контейнеров не названо, но сказано, сколько всего груза и сколько входит в один: (число, расчёт, файл, строка) или None"""
+    """Число контейнеров не названо, но сказано, сколько всего груза и сколько входит в один: (число, расчёт, файл, строка, ровно ли делится) или None"""
     out = []
     if 'places' in one and one['places'][0] > 1:
         out += [(n, one['places'][0], 'мест', *place) for n, *place in whole.values() if n > one['places'][0]]
@@ -188,8 +199,9 @@ def _split(one, piece, batch, whole):
     for k in ('net_kg', 'gross_kg', 'cargo_kg'):
         if k in one:
             out += [(n, one[k][0], 'кг', *place) for some in ({k, 'cargo_kg'} if k != 'cargo_kg' else ('net_kg', 'gross_kg', k)) for n, *place, _ in batch.get(some, {}).values()]
-    out = {round(n / m): (round(n / m), f'{human(n)} {what} / {human(m)} {what} в одном контейнере', *place) for n, m, what, *place in out if 1.5 < n / m <= 200 and abs(n / m - round(n / m)) < 0.005}
-    return next(iter(out.values())) if len(out) == 1 else None
+    exact = {round(n / m): (round(n / m), f'{human(n)} {what} / {human(m)} {what} в одном контейнере', *place, True) for n, m, what, *place in out if 1.5 < n / m <= 200 and abs(n / m - round(n / m)) < 0.005}
+    rough = {ceil(n / m): (ceil(n / m), f'{human(n)} {what} / {human(m)} {what} в одном контейнере, последний неполный: сверьте', *place, False) for n, m, what, *place in out if 1.05 < n / m <= 200}
+    return next(iter(exact.values())) if len(exact) == 1 else next(iter(rough.values())) if not exact and len(rough) == 1 else None
 
 
 def _cargo(found, docs, numbers, value, number, sure, literal):
@@ -219,10 +231,15 @@ def _cargo(found, docs, numbers, value, number, sure, literal):
         literal('containers', said[0], said[1:])
     elif not numbers and not value('containers') and (said := uliki.single(docs)):
         put(found, 'containers', 1, 'назван один контейнер, о других в документах не сказано: сверьте', 'check', said)
-    if not numbers and not boxed and not uliki.boxes(docs) and not uliki.single(docs) and (n := _split(one, piece, batch, uliki.packages(docs))):  # «156 тонн, в контейнер по 26 биг-бэгов по тонне»: значит, контейнеров шесть
-        if (number('containers') or 1) == 1 or not sure('containers'):
-            put(found, 'containers', n[0], n[1], place=n[2:])
-        elif number('containers') != n[0]:
+    lone = uliki.single(docs)
+    if not numbers and not boxed and not uliki.boxes(docs) and (not lone or re.search(r'\b(?:в|на)\s+(?:один|1)\s', low(lone[1]))) and (n := _split(one, piece, batch, uliki.packages(docs)) or _split(uliki.limit(docs), {}, batch, {})):
+        # «156 тонн, в контейнер по 26 биг-бэгов по тонне», «90 рулонов, в один контейнер грузим 18»: значит, контейнеров шесть и пять
+        if n[-1] and ((number('containers') or 1) == 1 or not sure('containers')):
+            put(found, 'containers', n[0], n[1], place=n[2:4])
+        elif not n[-1] and (number('containers') or 1) in (1, n[0]):
+            put(found, 'containers', n[0], n[1], 'check', n[2:4])
+            one = {k: x for k, x in one.items() if k not in ('places', 'net_kg', 'gross_kg', 'cargo_kg')}  # столько в полном, а последний неполный
+        elif n[-1] and number('containers') != n[0]:
             found['containers'].update(status='check', note=f'{n[1]}: выходит {n[0]}, сверьте')
     count = number('containers')
 
@@ -365,6 +382,10 @@ def _money(found, docs, value, number, sure):
     ways, (start, finish) = uliki.routes(docs), uliki.ends(docs)
     again = found['route']['status'] == 'past'  # путь взят из похожего поручения: тарифы на другие пути к нему не относятся
     now, meets = stations(value('route')), lambda way, places, i: any(same(way[i], x) for x in places)
+    bare = lambda x: squash(re.sub(r'(?<![а-я])(?:порт|станция|ст\.?)\s+', '', low(x)))
+    if len(now) > 1 and (twin := next((w for w in ways if bare(' '.join(w[0])) == bare(value('route')) and [bare(x) for x in w[0]] != [bare(x) for x in now]), None)):  # «Находка-Восточная» это одна станция
+        put(found, 'route', ' - '.join(twin[0]), '', 'ok', twin[1:])
+        now = twin[0]
     deals, only = {n for n, t in docs if uliki.deal(t)}, lambda some: some if len({squash(''.join(w[0])) for w in some}) == 1 else []
     asks = [low(x) for n, t in docs if n not in deals for x in re.split(r'\n|(?<=[а-я]{3}[.;])\s', t) if not re.search(BEFORE, low(x))]
     said = only([w for w in ways if w[1] not in deals and not re.search(uliki.PRICE, low(w[2])) and not {low(s) for s in w[0]} <= set(COUNTRIES)])  # путь, записанный в самой заявке
@@ -505,6 +526,8 @@ def _dates(found, docs, value, day, sure):
             for x, y in ((a, b), (b, a)):  # ИИ поставил один и тот же срок и в готовность, и в доставку
                 if value(x) and day(x) not in others and day(y) in others:
                     put(found, y, value(x), 'в документах названа одна дата')
+        if a == 'ready_from' and day(a) and day(b) in (None, day(a)) and (long := sroki.lasts(news) or sroki.lasts(asks)):
+            put(found, b, sroki.last_day(day(a), *long[:2]).strftime('%d.%m.%Y'), f'погрузка с {day(a):%d.%m.%Y}, она займёт {long[0]} {"рабочих " * long[1]}дн.', place=long[2:])
         for x, y in ((a, b), (b, a)):
             if value(x) and not value(y) and not (days and a == 'delivery_from'):
                 put(found, y, value(x), 'в документах названа одна дата')
