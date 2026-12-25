@@ -1,5 +1,8 @@
 """Поиск документов по содержанию в папках, которые выбрал человек: share, share_moscow и любых других. Название файла может ни о чём не говорить.
 Файлы только читаются. Что в них написано, хранится рядом с настройками в poisk.sqlite: это рабочая копия текста, она удаляется вместе с программой."""
+import calendar
+import ctypes
+import datetime
 import json
 import math
 import os
@@ -18,7 +21,7 @@ import spisok
 from reader import MAIL, SUPPORTED, ReadError
 
 KINDS = {  # вид документа: как он назван в самом документе (в начале) и как его называют в просьбе
-    'счёт-фактура': r'сч[её]т[ -]*фактур|сч\.?[ -]*ф\b|\bсф\b',
+    'счёт-фактура': r'сч[её]т[аеуы]?[ -]*фактур|сч\.?[ -]*ф\b|\bсф\b',
     'УПД': r'универсальн\w+ передаточн|\bупд\b',
     'акт сверки': r'акт\w*\s+(?:взаимо)?сверк|\bсверк[аиуе]\b',
     'акт': r'\bакт(?:а|у|ом|е|ы|ов|ик)?\b|certificate of (?:completion|acceptance)',
@@ -44,6 +47,7 @@ FAMILY = [{'счёт', 'счёт-фактура', 'УПД', 'инвойс'}, {'�
 SKIP = re.compile(r'^(?:~\$|\.|thumbs\.db$|desktop\.ini$)|\.(?:tmp|part|lnk|url|exe|dll|msi|iso|mp4|avi|mp3)$', re.I)
 SKIP_DIRS = re.compile(r'^(?:\$recycle\.bin|system volume information|\.|node_modules$|windows$|program files)', re.I)
 HEAD = 1500
+MOST = 100  # столько документов показывается, если просят список
 PARTY = re.compile(r'(?:\b(?:ООО|О\.О\.О\.|АО|ОАО|ПАО|ЗАО|ТОО|ИП|LLC|LLP|JSC|обществ\w+ с ограниченной ответственностью|акционерн\w+ обществ\w+|индивидуальн\w+ предпринимател\w+)\s*[«"“][^»"”\n]{2,80}[»"”]?'
                    r'|\b(?:ИП|IE|индивидуальн\w+ предпринимател\w+)\s+[А-ЯЁA-Z][\w.-]+(?:\s+[А-ЯЁA-Z][\w.]*){0,2}|(?:[A-Z][\w.&-]*,?\s+){1,7}(?:Co\b|Ltd|LLC|LLP|JSC|Inc|GmbH|Corp|Limited))')  # названия компаний в документе важнее остальных слов
 NAMED, READ, SCAN, BAD = 0, 1, 2, 3  # известно только название; прочитан; скан ждёт распознавания; не читается
@@ -98,8 +102,19 @@ def kind_of(name, text):
     return next((k for k, r in KIND.items() if r.search(name.lower().replace('_', ' '))), '')
 
 
-def date_of(text):
-    """Дата самого документа: первая после «от» или просто первая в начале."""
+def title_of(text):
+    """Строка с заголовком и номером документа."""
+    return next((x.strip()[:140] for x in text[:HEAD].split('\n')[:25] if TITLE.match(x.strip(' «"“*#|-—№\t')) and re.search(r'\d', x)), '')
+
+
+def date_of(text, kind=''):
+    """Дата самого документа: первая после «от» или просто первая в начале. У акта сверки это конец периода, а не дата договора."""
+    if kind == 'акт сверки':
+        if (till := period(text[:HEAD])[1]):
+            return till
+        if m := re.search(r'(?i)\b(?:по|на)\s+(?=[«"]?\d)', text[:HEAD]):
+            if found := slova.dates(text[m.end():m.end() + 30].lower()):
+                return '%d-%02d-%02d' % found[0]
     head = text[:HEAD].lower().replace('ё', 'е')
     m = re.search(r'(?:\bот|\bdated?|дата\S*)\s*[«"]?\s*(?=\d)', head)
     found = m and slova.dates(head[m.end():m.end() + 30]) or slova.dates(head)
@@ -173,7 +188,7 @@ class Index:
         text = text[:300_000]
         same = '%08x%d' % (zlib.crc32(re.sub(r'\W', '', text).encode()), len(text)) if len(text) > 80 else ''
         with self.lock, self.db:
-            self.db.execute('UPDATE files SET state = ?, kind = ?, date = ?, same = ?, text = ? WHERE id = ?', (READ, kind_of(os.path.basename(path), text), date_of(text), same, zlib.compress(text.encode()), i))
+            self.db.execute('UPDATE files SET state = ?, kind = ?, date = ?, same = ?, text = ? WHERE id = ?', (READ, kind := kind_of(os.path.basename(path), text), date_of(text, kind), same, zlib.compress(text.encode()), i))
             self._words(i, path, text)
 
     def mark(self, i, state):
@@ -233,10 +248,22 @@ class Index:
                 out[term] = 0.8 if d == 1 and len(body) > 5 else 0.55, n
         return out
 
-    def find(self, query, limit=10, more=()):
+    def find(self, query, limit=10, more=(), today=None, roots=None):
         """Документы, подходящие к просьбе, лучшие сверху. more: другие написания названий от ИИ, [(слово, вес)]."""
-        query = mended(query)
+        return self.search(query, more, today, roots)[0][:limit]
+
+    def search(self, query, more=(), today=None, roots=None):
+        """(документы, лучшие сверху; сколько первых подходят полностью, если просили список, иначе 0). roots: искать только в этих папках"""
+        query, last, many = mended(query), bool(LAST.search(query)), bool(MANY.search(query))
+        since, till, rest = period(query, today)
         kinds = asked(query)
+        for rx, group in GROUPS:
+            if re.search(rx, query, re.I):
+                kinds |= group
+                rest = re.sub(rx, ' ', rest, flags=re.I)
+        if since and 'акт сверки' not in kinds:  # в акте сверки период написан в самом документе, эти слова помогают
+            query = rest
+        query = re.sub(r'(?i)\bв (?:адрес|пользу)\b', ' ', SURE.sub(' ', LAST.sub(' ', query)))
         rest = ASK.sub(' ', query) if kinds else query
         terms = {k: 1.0 for k in slova.keys(rest, query=True)}
         for word, weight in more:
@@ -266,7 +293,20 @@ class Index:
                     hits.setdefault(i, []).append(key)
             if not points and kinds:  # «все доверенности»
                 points = {i: 0.1 for i, in self.db.execute(f'SELECT id FROM files WHERE kind IN ({",".join("?" * len(kinds))})', tuple(kinds))}
+            if roots is not None:
+                mine = {i for i, in self.db.execute(f'SELECT id FROM files WHERE root IN ({",".join("?" * len(roots))})', tuple(roots))}
+                points = {i: p for i, p in points.items() if i in mine}
             best = sorted(points, key=lambda i: -points[i])[:400]
+            if last or many:  # список: сначала всё, что подходит полностью, новое раньше, иначе в большом архиве оно не попало бы в лучшие 400
+                put, args = [], []
+                if kinds:
+                    put, args = [f'kind IN ({",".join("?" * len(kinds))})'], [*kinds]
+                if since:
+                    put, args = [*put, 'date BETWEEN ? AND ?'], [*args, since, till]
+                if months:
+                    put, args = [*put, f'substr(date, 6, 2) IN ({",".join("?" * len(months))})'], [*args, *months]
+                fit = [i for i, in self.db.execute(f'SELECT id FROM files WHERE {" AND ".join(put) or 1} ORDER BY date DESC', args) if i in points and set(hits.get(i, ())) >= terms.keys()]
+                best = list(dict.fromkeys(fit[:400] + best))
             rows = {r[0]: r for r in self.db.execute(f'SELECT id, path, name, kind, date, mtime, state, same, size FROM files WHERE id IN ({",".join(map(str, best))})')}
         out = []
         for i in best:
@@ -276,6 +316,8 @@ class Index:
                 p *= 1.6 if kind in kinds else 1.1 if any(kind in f and f & kinds for f in FAMILY) else 0.7 if kind else 0.9
             if months:
                 p *= 1.5 if date[5:7] in months else 0.7
+            if since:
+                p *= 1.5 if since <= date <= till else 0.9 if not date or till < date <= str(datetime.date.fromisoformat(till) + datetime.timedelta(days=45)) else 0.5
             out.append({'id': i, 'path': path, 'name': name, 'kind': kind, 'date': date, 'mtime': mtime, 'state': state, 'same': same, 'size': size, 'points': p, 'hits': hits.get(i, [])})
         out.sort(key=lambda x: (-round(x['points'], 2), -(int(x['date'].replace('-', '') or 0)), -x['mtime']))
         seen, clean = {}, []
@@ -286,7 +328,11 @@ class Index:
             x['copies'] = []
             seen[x['same'] or x['path']] = x
             clean.append(x)
-        return clean[:limit]
+        same = [x for x in clean if (not kinds or x['kind'] in kinds) and set(x['hits']) >= terms.keys() and (not since or since <= x['date'] <= till) and (not months or x['date'][5:7] in months)] if (last or many) and (terms or kinds) and not more else []
+        if same and (last or len(same) > 1):  # просили список или самый новый: подходящие полностью идут по дате
+            same.sort(key=lambda x: x['date'], reverse=True)
+            clean = same + [x for x in clean if x not in same]
+        return clean, len(same) if many and not last and len(same) > 1 else 0
 
     def excerpt(self, i, query, width=220):
         """Строка документа, по которой видно, что он подходит."""
@@ -297,6 +343,49 @@ class Index:
             if score > best[0]:
                 best = score, -n, line.strip()
         return best[2][:width] + ('…' if len(best[2]) > width else '')
+
+
+# просьба не об одном документе, а о списке: «все акты…», «счета Дельты за октябрь»
+MANY = re.compile(r'\b(?:все|всех|какие|список|перечень|закрывающи\w*|первичк\w*|счета(?:[- ]фактуры)?|акты|договор[ыа]|накладные|плат[её]жки|плат[её]жные|инвойсы|доверенности|письма|заявки|допники|сверки|упд)\b', re.I)
+SURE = re.compile(r'\b(?:все|всех|какие|список|перечень|закрывающи\w*|первичк\w*)\b', re.I)
+GROUPS = ((r'закрывающи\w*(?:\s+документ\w*)?', {'акт', 'УПД', 'счёт-фактура'}), (r'первичк\w*|первичн\w+\s+документ\w*', {'акт', 'УПД', 'счёт-фактура', 'накладная', 'счёт'}))
+LAST = re.compile(r'\b(?:последн|свеж|актуальн|самы\w*\s+нов|нов(?:ый|ая|ое|ого|ую)\b)\w*', re.I)
+QUARTER = re.compile(r'(?:\b(?:за|в|по)\s+)?\b([1-4]|i{1,3}|iv|перв\w+|втор\w+|трет\w+|четв[её]рт\w+)[- ]?(?:й|м|ый|ий)?\s*(?:кв\b\.?|квартал\w*)(?:\s+(20\d\d))?(?:\s*(?:г\b\.?|год\w*))?', re.I)
+HALF = re.compile(r'(?:\b(?:за|в)\s+)?\b(1|2|перв\w+|втор\w+)[- ]?(?:е|ое|м|ом)?\s+полугоди\w*(?:\s+(20\d\d))?(?:\s*(?:г\b\.?|год\w*))?', re.I)
+YEAR = re.compile(r'\b(?:за|в|от)\s+(20\d\d)(?:\s*(?:г\b\.?|год\w*))?(?![\d./-])', re.I)
+AGO = re.compile(r'(?:\b(?:за|в|на)\s+)?\b(прошл\w+|предыдущ\w+|эт\w+|текущ\w+)\s+(недел\w+|месяц\w*|квартал\w*|год\w*)|\b(сегодня\w*|вчера\w*)', re.I)
+
+
+def period(query, today=None):
+    """За какое время просят документы: (с, по, просьба без этих слов). Месяц по названию понимает slova."""
+    today = today or datetime.date.today()
+
+    def months(y, a, b):
+        y, a, b = (y - 1, a + 12, b + 12) if a < 1 else (y, a, b)
+        return f'{y}-{a:02}-01', f'{y}-{b:02}-{calendar.monthrange(y, b)[1]}'
+    order = lambda x: {'i': 1, '1': 1, 'п': 1, 'ii': 2, '2': 2, 'в': 2, 'iii': 3, '3': 3, 'т': 3, 'iv': 4, '4': 4, 'ч': 4}.get(x.lower()) or {'п': 1, 'в': 2, 'т': 3, 'ч': 4}[x[0].lower()]
+    for rx, size in ((QUARTER, 3), (HALF, 6)):
+        if m := rx.search(query):
+            n = order(m[1]) * size
+            y = int(m[2] or (today.year if n - size + 1 <= today.month else today.year - 1))
+            return *months(y, n - size + 1, n), query[:m.start()] + ' ' + query[m.end():]
+    if m := AGO.search(query):
+        back, what, rest = not re.match('эт|тек', (m[1] or '').lower()), (m[2] or m[3]).lower(), query[:m.start()] + ' ' + query[m.end():]
+        if m[3]:
+            day = str(today - datetime.timedelta(days=what.startswith('вчера')))
+            return day, day, rest
+        if what.startswith('нед'):
+            first = today - datetime.timedelta(days=today.weekday() + 7 * back)
+            return str(first), str(first + datetime.timedelta(days=6)), rest
+        if what.startswith('год'):
+            return *months(today.year - back, 1, 12), rest
+        if what.startswith('мес'):
+            return *months(today.year, today.month - back, today.month - back), rest
+        q = (today.month - 1) // 3 - back
+        return *months(today.year, q * 3 + 1, q * 3 + 3), rest
+    if (m := YEAR.search(query)) and not slova.MONTHLY.search(query[:m.start()][-12:].lower()):
+        return *months(int(m[1]), 1, 12), query[:m.start()] + ' ' + query[m.end():]
+    return None, None, query
 
 
 def asked(query):
@@ -334,9 +423,11 @@ class Search:
         self.engine, self.busy, self.file = engine, busy, os.path.join(llm.data_dir(), 'poisk.json')
         try:
             with open(self.file, encoding='utf-8') as f:
-                self.roots = [str(x) for x in json.load(f)['folders']]
+                saved = json.load(f)
+            self.roots = [str(x) for x in saved['folders']]
+            self.shared = [r for r in self.roots if r in saved.get('telegram', [])]  # папки, из которых документы можно получить через бота
         except (OSError, ValueError, KeyError, TypeError):
-            self.roots = []
+            self.roots, self.shared = [], []
         self.index, self.stopped, self.wake, self.now, self.lost = None, False, threading.Event(), '', {}
         self.job = None
         if self.roots:
@@ -348,8 +439,14 @@ class Search:
             threading.Thread(target=self._work, daemon=True).start()
 
     def save(self):
+        self.shared = [r for r in self.shared if r in self.roots]
         with open(self.file, 'w', encoding='utf-8') as f:
-            json.dump({'folders': self.roots}, f, ensure_ascii=False)
+            json.dump({'folders': self.roots, 'telegram': self.shared}, f, ensure_ascii=False)
+
+    def share(self, folder, on):
+        """Разрешает или запрещает бот-поиску папку. Права Windows бот не видит, поэтому папку для него отмечают отдельно."""
+        self.shared = [r for r in self.roots if (on if r == folder else r in self.shared)]
+        self.save()
 
     def add(self, folder):
         folder = os.path.abspath(os.path.expanduser(folder.strip().strip('"')))
@@ -370,7 +467,7 @@ class Search:
             self.index.keep(self.roots)
 
     def state(self):
-        out = {'folders': [{'path': r, 'lost': r in self.lost} for r in self.roots], 'now': self.now, 'job': self.job and {k: self.job[k] for k in ('query', 'stage', 'results', 'why', 'error', 'ai')}}
+        out = {'folders': [{'path': r, 'lost': r in self.lost, 'shared': r in self.shared} for r in self.roots], 'now': self.now, 'job': self.job and {k: self.job[k] for k in ('query', 'total', 'stage', 'results', 'why', 'error', 'ai')}}
         return {**out, **(self.index.counts() if self.index else {'all': 0, 'read': 0, 'scans': 0, 'bad': 0})}
 
     def stop(self):
@@ -381,6 +478,8 @@ class Search:
 
     def _work(self):
         looked = 0
+        if os.name == 'nt':  # общий сервер: чтение архива уступает процессор и диск людям
+            ctypes.windll.kernel32.SetThreadPriority(ctypes.windll.kernel32.GetCurrentThread(), 0x10000)
         while not self.stopped:
             if time.time() - looked > 1800 or self.wake.is_set():
                 self.wake.clear()
@@ -420,38 +519,63 @@ class Search:
             raise spisok.ListError('Напишите, какой документ нужен.')
         if self.job:
             self.job['cancel'] = True
-        found = self._found(query)
-        self.job = job = {'query': query, 'stage': '', 'results': [self.show(x, query) for x in found[:8]], 'why': '', 'error': '', 'ai': False, 'cancel': False}
-        if model := self.engine.model():
+        found, total = self.look(query)
+        self.job = job = {'query': query, 'total': total, 'stage': '', 'results': [self.show(x, query) for x in found], 'why': '', 'error': '', 'ai': False, 'cancel': False}
+        if not total and (model := self.engine.model()):  # список по точным признакам ИИ не нужен
             job['stage'] = 'ИИ сверяет найденное с просьбой'
             threading.Thread(target=self._pick, args=(job, model, query, found), daemon=True).start()
 
-    def _found(self, query, more=()):
-        return [x for x in self.index.find(query, 24, more) if allowed(x['path'])][:8]
+    def look(self, query, more=(), roots=None):
+        """(найденное, сколько документов в списке, если просили список). roots: только эти папки"""
+        found, total = self.index.search(query, more, roots=roots)
+        found = [x for x in found[:max(24, min(total, MOST))] if allowed(x['path'])]
+        total = min(total, len(found))
+        return found[:total or 8], total
 
     def show(self, x, query):
         root = next((r for r in self.roots if inside(x['path'], r)), '')
         return {'id': x['id'], 'name': x['name'], 'folder': os.path.dirname(x['path']), 'short': os.path.join(os.path.basename(root.rstrip(os.sep)), os.path.relpath(os.path.dirname(x['path']), root)).removesuffix(os.sep + '.') if root else os.path.dirname(x['path']),
-                'kind': x['kind'], 'date': x['date'], 'line': self.index.excerpt(x['id'], query), 'copies': len(x['copies']), 'read': x['state'] == READ, 'best': False}
+                'kind': x['kind'], 'date': x['date'], 'line': ' · '.join(dict.fromkeys(t for t in (title_of(self.index.text(x['id'])), self.index.excerpt(x['id'], query)) if t)), 'copies': len(x['copies']), 'read': x['state'] == READ, 'best': False}
+
+    def choose(self, model, query, found, progress, cancelled, roots=None):
+        """ИИ сверяет найденное с просьбой, а если ничего не подошло, один раз ищет под другими названиями. (найденное, номер лучшего или ничего, номера подходящих, почему)"""
+        for again in (False, True):
+            a = pick(self.engine, model, query, [(x, self.index.text(x['id'])) for x in found], progress, cancelled)
+            numbers = lambda k: [int(n) - 1 for n in re.findall(r'\d+', a.get(k, '')) if 0 < int(n) <= len(found)]
+            best = numbers('best')[:1]
+            if best or again or not a.get('names', '').strip():
+                break
+            found = self.look(query, [(w, 0.9) for w in re.split(r'[,;\n]', a['names'])[:12]], roots)[0] or found
+        return found, best, [i for i in dict.fromkeys(numbers('also')) if i not in best] if best else [], a.get('why', '').strip()
 
     def _pick(self, job, model, query, found):
         try:
-            for again in (False, True):
-                a = pick(self.engine, model, query, [(x, self.index.text(x['id'])) for x in found], lambda stage, _: job.update(stage='ИИ занят другим документом, пока показано то, что нашлось без него' if 'занят' in stage else 'ИИ сверяет найденное с просьбой'), lambda: job['cancel'] or self.stopped) if found else {'best': '0', 'names': query}
-                best = [int(n) - 1 for n in re.findall(r'\d+', a.get('best', '')) if 0 < int(n) <= len(found)][:1]
-                if best or again or not a.get('names', '').strip():
-                    break
-                found = self._found(query, [(w, 0.9) for w in re.split(r'[,;\n]', a['names'])[:12]]) or found
+            found, best, also, why = self.choose(model, query, found, lambda stage, _: job.update(stage='ИИ занят другим документом, пока показано то, что нашлось без него' if 'занят' in stage else 'ИИ сверяет найденное с просьбой'), lambda: job['cancel'] or self.stopped)
             if job['cancel']:
                 return
-            also = [int(n) - 1 for n in re.findall(r'\d+', a.get('also', '')) if 0 < int(n) <= len(found) and int(n) - 1 not in best] if best else []
             order = best + also + [i for i in range(len(found)) if i not in best and i not in also]
             job['results'] = [{**self.show(found[i], query), 'best': i in best} for i in order[:8]]
-            job['why'], job['ai'] = a.get('why', '').strip(), True
+            job['why'], job['ai'] = why, True
         except llm.AIError as e:
             job['error'] = f'ИИ не ответил, показано то, что нашлось без него. {e}'
         finally:
             job['stage'] = ''
+
+    def fetch(self, i, roots):
+        """Файл для бота: только документ и только из отмеченных папок. (название, содержимое)"""
+        path = self.index and self.index.path_of(i)
+        real = path and os.path.realpath(path)
+        if not path or not any(inside(path, r) and inside(real, os.path.realpath(r)) for r in roots):
+            raise spisok.ListError('Этого файла в поиске уже нет.')
+        if os.path.splitext(path)[1].lower() not in (*SUPPORTED, *MAIL, '.zip'):
+            raise spisok.ListError(f'Такие файлы я не присылаю. Он лежит здесь: {path}')
+        try:
+            if os.path.getsize(path) > 49_000_000:
+                raise spisok.ListError(f'Файл больше 50 МБ, Telegram не даёт мне его отправить. Он лежит здесь: {path}')
+            with open(path, 'rb') as f:
+                return os.path.basename(path), f.read()
+        except OSError as e:
+            raise spisok.ListError('Файл сейчас не открывается: его перенесли, удалили или папка недоступна.') from e
 
     def reveal(self, i, folder=False):
         """Открывает файл или папку, где он лежит, с выделенным файлом. Открыть можно только то, что нашёл сам поиск."""
@@ -472,4 +596,4 @@ def pick(engine, model, query, found, progress, cancelled):
     parts = []
     for n, (x, text) in enumerate(found, 1):
         parts.append(f'<документ номер="{n}" файл="{x["name"]}">\n{re.sub(r"[ \t]+", " ", text)[:600] or "(текст ещё не прочитан)"}\n</документ>')
-    return engine.ask(model, PICK, f'Просьба: {query}\n\n' + '\n'.join(parts), {k: {'type': 'string'} for k in ('best', 'also', 'why', 'names')}, progress, cancelled)
+    return engine.ask(model, PICK, f'Просьба: {query}\n\n' + ('\n'.join(parts) or 'По словам из просьбы ничего не нашлось: best 0, заполни names.'), {k: {'type': 'string'} for k in ('best', 'also', 'why', 'names')}, progress, cancelled)

@@ -124,3 +124,18 @@ def test_ai_gives_other_names_and_picks(share):
     wait(lambda: not s.state()['job']['stage'])
     j = s.state()['job']
     assert j['ai'] and j['why'] == 'Акт этой компании.' and j['results'][0]['name'] == 'scan1.txt' and j['results'][0]['best']
+
+
+def test_period_last_and_lists(tmp_path):
+    import datetime
+    day = datetime.date(2026, 12, 25)
+    for query, want in (('акты за 3 квартал', ('2026-07-01', '2026-09-30')), ('счета за IV кв. 2025', ('2025-10-01', '2025-12-31')), ('акты за первое полугодие', ('2026-01-01', '2026-06-30')), ('счета за 2025 год', ('2025-01-01', '2025-12-31')),
+                        ('счета за прошлый месяц', ('2026-11-01', '2026-11-30')), ('акт за вчера', ('2026-12-24', '2026-12-24')), ('счета за прошлый квартал', ('2026-07-01', '2026-09-30')), ('акт за октябрь 2025', (None, None)), ('акт от 12.10.2025', (None, None))):
+        assert poisk.period(query, day)[:2] == want, query
+    assert poisk.period('счета за прошлый месяц', datetime.date(2027, 1, 9))[0] == '2026-12-01'
+    index = poisk.Index(str(tmp_path / 'p.sqlite'))
+    for i, (kind, who, date) in enumerate((('СЧЁТ', 'Дельта Трейд', '05.10.2026'), ('СЧЁТ', 'Дельта Трейд', '07.12.2026'), ('СЧЁТ', 'Дельта Трейд', '02.08.2026'), ('АКТ', 'Дельта Трейд', '06.10.2026'), ('СЧЁТ', 'Омега Сервис', '09.10.2026')), 1):
+        index.name('а' if i < 5 else 'б', f'/{i}.pdf', 1, i)
+        index.put(i, f'/{i}.pdf', f'{kind} № {i} от {date}\nИсполнитель: ООО «{who} Тест»\nУслуги оказаны полностью и в срок, претензий нет, сумма указана с НДС')
+    ids = lambda q, **k: [x['id'] for x in index.search(q, today=day, **k)[0][:index.search(q, today=day, **k)[1] or 1]]
+    assert ids('последний счёт Дельта Трейд') == [2] and ids('счета Дельта Трейд за 4 квартал') == [2, 1] and ids('все счета за октябрь') == [5, 1] and ids('все счета за октябрь', roots=['а']) == [1]

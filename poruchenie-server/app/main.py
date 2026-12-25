@@ -45,7 +45,7 @@ import um  # noqa: E402
 import voprosy  # noqa: E402
 from fields import FIELDS, LONG  # noqa: E402
 
-VERSION = '0.11.2'
+VERSION = '0.12'
 MAX_BODY, MAX_DOCS = 200 * 1024 * 1024, 100  # архив может быть больше одного файла
 QUIT_SECONDS = 10 * 60  # страницу закрыли, программа завершается сама
 FORGET_SECONDS = 10 * 60  # поручение выдано, документы и ответ забываются
@@ -574,6 +574,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     app.search.add(folder)
             elif path == '/api/find/remove':
                 app.search.remove(data['path'])
+            elif path == '/api/find/share':
+                app.search.share(data['path'], bool(data.get('on')))
             elif path == '/api/find/open':
                 app.search.reveal(data['id'], data.get('folder'))
             elif path == '/api/move/skip':
@@ -610,6 +612,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 app.bot.turn_off(data.get('forget', False))
             elif path == '/api/bot/allow':
                 app.bot.allow(int(data['id']), data.get('name', ''))
+            elif path == '/api/bot/right':
+                app.bot.let(int(data['id']), data.get('right', ''))
             elif path == '/api/bot/remove':
                 app.bot.remove(int(data['id']))
             elif path == '/api/quit':

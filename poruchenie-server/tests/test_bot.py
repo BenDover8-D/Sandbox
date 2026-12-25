@@ -379,3 +379,54 @@ def test_partner_from_our_own_request(chat, monkeypatch):
     tg.wait(ANNA, 'документов: 1')
     tg.write(ANNA, bot.PARTNER)
     assert 'Клиент (заказчик): АО «Магистраль-Тест»\nЭкспедитор: ООО «Наша Логистика Тест»' in tg.wait(ANNA, 'Документы я забыл')['text']
+
+
+def test_accountant_finds_documents(chat, tmp_path, monkeypatch):
+    app, tg, path = chat
+    share, closed = tmp_path / 'share', tmp_path / 'closed'
+    share.mkdir(), closed.mkdir()
+    for folder, n, text in ((share, 'scan1.txt', 'АКТ № 7 от 05.10.2026\nИсполнитель: ООО «Дельта Трейд Тест»\nхранение контейнеров, услуги оказаны полностью и в срок'), (share, 'x2.txt', 'АКТ № 9 от 05.11.2026\nИсполнитель: ООО «Дельта Трейд Тест»\nперевозка контейнеров, услуги оказаны полностью и в срок'),
+                            (closed, 'secret.txt', 'АКТ № 8 от 07.10.2026\nИсполнитель: ООО «Дельта Трейд Тест»\nзакрытая папка, услуги оказаны полностью и в срок')):
+        (folder / n).write_text(text, encoding='utf-8')
+    for folder in (share, closed):
+        app.search.add(str(folder))
+    stop = time.time() + 15
+    while app.search.state()['read'] < 3 and time.time() < stop:
+        time.sleep(0.05)
+    tg.write(BORIS, '/start')
+    assert bot.FIND not in tg.wait(BORIS, 'Пришлите документы')['text'] and app.bot.state()['people'][1]['right'] == 'work'  # пока не включили, поиска нет
+    app.bot.let(BORIS, 'find')
+    tg.wait(BORIS, 'какой документ нужен')
+    tg.write(BORIS, 'акт дельта трейд')
+    tg.wait(BORIS, 'ещё не отмечены')
+    app.search.share(str(share), True)
+    monkeypatch.setattr(app.search, 'choose', lambda model, query, found, progress, cancelled, roots: (found, [1], [0], 'совпали компания и месяц'))
+    tg.write(BORIS, 'акт дельта трейд 05.10.2026')
+    listed = tg.wait(BORIS, 'Вот что нашлось')
+    assert 'scan1.txt' in listed['text'] and 'secret' not in listed['text'] and list(listed['buttons']) == ['1', '2']
+    sure = tg.wait(BORIS, 'Скорее всего, нужен')
+    tg.press(BORIS, sure, 'Прислать')
+    assert 'АКТ № ' in tg.wait(BORIS, lambda m: m['file'])['data'].decode()
+    tg.write(BORIS, 'все акты дельта трейд')
+    assert tg.wait(BORIS, 'Подходящих документов: 2')['text'].index('№ 9') < tg.wait(BORIS, 'Подходящих документов: 2')['text'].index('№ 7')
+    hidden = next(x['id'] for x in app.search.index.find('закрытая папка', 5) if 'secret' in x['name'])
+    tg.sent.clear()
+    tg.write(BORIS, press=(listed, f'f:{hidden}'))  # номер чужого файла не поможет
+    tg.wait(BORIS, 'в поиске уже нет')
+    for other in (bot.GET, bot.FILL):  # список договоров и поручения бухгалтеру не отдаются
+        tg.write(BORIS, other)
+    tg.write(BORIS, file=('а.txt', b'1'))
+    tg.wait(BORIS, 'включён только поиск')
+    tg.write(ANNA, press=(listed, f'f:{hidden}'))  # у Анны поиска нет
+    time.sleep(0.5)
+    assert 'Вам это не включено.' in tg.alerts and not any(m['file'] for m in tg.sent)
+    app.bot.let(ANNA, 'all')
+    tg.write(ANNA, bot.FIND)
+    tg.write(ANNA, 'акт дельта трейд')
+    tg.wait(ANNA, 'Вот что нашлось')
+    tg.write(ANNA, file=('а.txt', 'Груз: бумага'.encode()))
+    tg.wait(ANNA, 'документов: 1')
+    tg.write(ANNA, 'это уточнение')
+    tg.wait(ANNA, 'Записал')
+    app.search.remove(str(share))
+    assert not app.search.shared and main.App().bot.rights == {BORIS: 'find', ANNA: 'all'}

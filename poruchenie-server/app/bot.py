@@ -26,6 +26,7 @@ import llm
 import output
 import pachka
 import partner
+import poisk
 import reader
 import spisok
 import uchyoba
@@ -39,7 +40,11 @@ MAX_FILE, MAX_DOCS = 20 * 1024 * 1024, 100  # больше 20 МБ Telegram бо
 FORGET_SECONDS = 60 * 60
 PAUSES = (2, 5, 10, 20, 30, *[60] * 20)  # пропала связь с Telegram: через сколько секунд пробовать снова, всего около двадцати минут
 FILL, PARTNER, LIST, GET, RESET = 'Заполнить поручение', 'Сделать XML для партнёра', 'Добавить в список договоров', 'Получить список договоров', 'Начать заново'
+FIND, MORE = 'Найти документ', 'Показать ещё'
 KEYS = {'keyboard': [[{'text': FILL}], [{'text': PARTNER}], [{'text': LIST}], [{'text': GET}], [{'text': RESET}]], 'resize_keyboard': True, 'is_persistent': True}
+RIGHTS = {'work': 'поручения и договоры', 'find': 'только поиск документов', 'all': 'всё'}  # что человеку можно в боте
+FINDS = ('Напишите, какой документ нужен, обычными словами: вид документа, компания, номер, сумма или период. Например: «акт от Дельта Трейд за октябрь», «последний счёт на 184 500», «все акты сверки за 3 квартал».\n\n'
+         'Я ищу по содержанию, название файла знать не нужно. Подходящий документ пришлю сюда.')
 HELLO = (f'Пришлите документы: PDF, Word, Excel, письмо из почты, скан, фото или архив ZIP с ними. Потом нажмите кнопку внизу.\n\n«{FILL}»: по заявке, договору и выгрузке из 1С '
          f'пришлю поручение экспедитору в Excel, а потом сделаю из него черновик для Контура. Документы на несколько перевозок можно прислать сразу, я разложу их сам.\n\n«{PARTNER}»: то же, но заказчик партнёр, а экспедитор мы. Можно прислать готовое поручение в XML и договор, я поменяю стороны.\n\n«{LIST}»: прочитаю договор или лист согласования из 1С и предложу строку.\n\n«{GET}»: пришлю текущий файл.\n\n'
          'Документы читает ИИ внутри компании. После ответа я их забываю, в этом чате всё остаётся. Поля проверенных поручений программа помнит, чтобы заполнять похожие перевозки. Договоры и листы согласования сохраняются вместе со списком.')
@@ -53,6 +58,7 @@ DRAFT, XML, EXCEL, RIGHT = 'Черновик в Контуре', 'XML для К�
 CODE = {DRAFT: 'k', XML: 'x', EXCEL: 'e', RIGHT: 'm'}
 FOR, SWAP = 'XML для партнёра', 'Поменять местами клиента и экспедитора'
 SKIP, ENOUGH = 'Пропустить', 'Остальное не спрашивать'
+NOTHING = 'Ничего похожего не нашлось. Попробуйте назвать компанию, номер, сумму или месяц.'
 NOTE = 'Уточнение сотрудника'
 BUYER = re.compile(r'(?im)^\s*(?:заказчик|клиент)\s*:\s*(.{3,200})')
 SIGNER = {'id': 'подписывает', 'text': 'Кто подписывает поручение?', 'options': [], 'hint': 'Например: Иванов Иван Иванович'}
@@ -146,6 +152,16 @@ class Line:
                 self.turn.notify_all()
 
 
+def keys(right):
+    """Кнопки внизу чата: у бухгалтера только поиск."""
+    rows = KEYS['keyboard'] if right != 'find' else []
+    return {**KEYS, 'keyboard': [*([[{'text': FIND}]] if right != 'work' else []), *rows]}
+
+
+def hello(right):
+    return FINDS if right == 'find' else HELLO + (f'\n\n«{FIND}»: найду документ в папках компании.' if right == 'all' else '')
+
+
 class Chat:
     """Переписка с одним сотрудником. Его документы другим не видны."""
 
@@ -157,8 +173,13 @@ class Chat:
     def clear(self):
         self.docs, self.rows, self.shown = [], Rows(self.app, self.app.contracts), {}  # shown: {номер строки: что показано в чате}
         self.group, self.note = None, None
+        self.finding, self.seen = False, None  # finding: человек ищет документ, seen: что нашлось и сколько показано
         self.queue, self.ask = [], None  # queue: поручения, о которых ещё есть вопросы, ask: вопрос, который ждёт ответа
         self.orders, self.alone, self.pack = {}, None, None  # orders: готовые поручения, alone: последнее, если оно было одно, pack: документы сразу на несколько перевозок
+
+    @property
+    def right(self):
+        return self.bot.rights.get(self.id, 'work')
 
     @property
     def working(self):
@@ -216,12 +237,12 @@ class Chat:
     def say(self, text, **more):
         while len(text) > 4000:  # длиннее Telegram не принимает
             cut = text.rfind('\n', 2000, 4000) + 1 or 4000
-            self.call('sendMessage', text=text[:cut], reply_markup=KEYS)
+            self.call('sendMessage', text=text[:cut], reply_markup=keys(self.right))
             text = text[cut:]
-        return self.call('sendMessage', text=text, **{'reply_markup': KEYS, **more})['message_id']
+        return self.call('sendMessage', text=text, **{'reply_markup': keys(self.right), **more})['message_id']
 
     def send(self, name, data, caption, **more):
-        m = self.call('sendDocument', files={'document': (name, data)}, wait=180, caption=caption[:1000], **{'reply_markup': KEYS, **more})
+        m = self.call('sendDocument', files={'document': (name, data)}, wait=180, caption=caption[:1000], **{'reply_markup': keys(self.right), **more})
         if name.endswith('.xml') and m.get('document', {}).get('file_name', name) != name:
             self.say(f'Telegram сократил имя файла. Если Контур его не примет, переименуйте файл так:\n\n{name}')
         return m['message_id']
@@ -229,8 +250,17 @@ class Chat:
     def message(self, m):
         text = (m.get('text') or '').strip()
         if text in ('/start', '/help'):
-            self.say(HELLO)
-        elif text == RESET:
+            self.finding = False
+            return self.say(hello(self.right))
+        if text == FIND and self.right != 'work':
+            self.finding = True
+            return self.say(FINDS)
+        if self.right == 'find' and not text:
+            raise BotError('Вам включён только поиск документов. Напишите словами, что найти.')
+        if self.right == 'find' or self.right == 'all' and self.finding and text and text not in (FILL, PARTNER, LIST, GET, RESET) and not m.get('reply_to_message'):
+            return self.search(text)
+        self.finding = False
+        if text == RESET:
             self.clear()
             self.say('Забыл всё, что вы присылали, в чате это остаётся. Можно присылать новые документы.')
         elif text == GET:
@@ -261,6 +291,55 @@ class Chat:
             if m.get('caption'):
                 self.remark(m['caption'])
             self.take(m)
+
+    # ---------- поиск документов
+
+    def search(self, text):
+        find, model = self.app.search, self.app.engine.model()
+        if not find.shared or not find.index:
+            raise BotError('Папки для поиска в Telegram ещё не отмечены в программе на компьютере компании.')
+        roots = list(find.shared)
+        found, total = find.look(text, roots=roots)
+        self.seen = {'query': text, 'found': found, 'shown': 0, 'total': total}
+        if found:
+            self.more(not total and model)
+        if total or not model:
+            return found or self.say(NOTHING)
+        wait = None if found else self.say('По словам не нашёл. ИИ подбирает другие названия, это до минуты.')
+        try:
+            with self.bot.line.place(lambda ahead: None):
+                new, best, also, why = find.choose(model, text, found, lambda *a: None, lambda: self.bot.chats.get(self.id) is not self, roots)
+        except llm.AIError as e:
+            return self.say(f'ИИ не ответил, поэтому выбирайте из списка выше. {e}' if found else f'ИИ не ответил. {e}')
+        if [x['id'] for x in new] != [x['id'] for x in found]:
+            self.seen = {'query': text, 'found': new, 'shown': 0, 'total': 0}
+        if best:
+            x = find.show(new[best[0]], text)
+            rest = [i + 1 for i in also if i < self.seen['shown']]
+            self.say(f'Скорее всего, нужен этот документ.\n\n{self.about(x)}\n\nПочему: {why}' + (f'\n\nЕщё подходят из списка выше: {", ".join(map(str, rest))}.' if rest else ''),
+                     reply_markup={'inline_keyboard': [[{'text': 'Прислать', 'callback_data': f'f:{x["id"]}'}]]})
+        elif new and not self.seen['shown']:
+            self.more()
+        elif not new:
+            self.say(NOTHING)
+        else:
+            self.say(f'Точного совпадения ИИ не увидел. {why}'.strip() + '\nПосмотрите список выше или добавьте номер, сумму или месяц.')
+
+    def about(self, x):
+        head = ' от '.join(t for t in ((x['kind'] or 'документ').capitalize() if x['kind'] != 'УПД' else 'УПД', '.'.join(reversed(x['date'].split('-')))) if t)
+        return '\n'.join(t for t in (head, x['line'] or ('' if x['read'] else 'Файл ещё не прочитан, нашёлся по названию.'), f'{x["name"]}, папка {x["short"]}') if t)
+
+    def more(self, checking=False):
+        """Следующие документы из найденного, у каждого своя кнопка с номером."""
+        s = self.seen
+        a, part = s['shown'], s['found'][s['shown']:s['shown'] + 8]
+        s['shown'] += len(part)
+        text = [f'{i}. {self.about(self.app.search.show(x, s["query"]))}' for i, x in enumerate(part, a + 1)]
+        row = [{'text': str(i), 'callback_data': f'f:{x["id"]}'} for i, x in enumerate(part, a + 1)]
+        left = len(s['found']) - s['shown']
+        self.say('\n\n'.join([f'Подходящих документов: {s["total"] if s["total"] < poisk.MOST else "больше " + str(poisk.MOST)}, новые сверху.' if s['total'] and not a else 'Вот что нашлось:' if not a else 'Дальше по списку:', *text,
+                              'Нажмите номер, и я пришлю документ.' + (' ИИ ещё сверяет список с вашей просьбой.' if checking else '')]),
+                 reply_markup={'inline_keyboard': [row, *([[{'text': f'{MORE}, осталось {left}', 'callback_data': 'f:0:more'}]] if left else [])]})
 
     def waits(self):
         """Документы, о которых бот спросил, к какой они перевозке, и ещё не получил ответа."""
@@ -819,6 +898,16 @@ class Chat:
                 self.tg.call('answerCallbackQuery', callback_query_id=q['id'], **more)
 
         what, id, *more = q['data'].split(':')
+        if (self.right == 'work') if what == 'f' else (self.right == 'find'):
+            return answer(text='Вам это не включено.', show_alert=True)
+        if what == 'f':
+            if more and not self.seen:
+                return answer(text='Этот поиск я уже забыл. Напишите просьбу ещё раз.', show_alert=True)
+            answer()
+            if more:
+                return self.more() if self.seen['shown'] < len(self.seen['found']) else None
+            name, data = self.app.search.fetch(int(id), self.app.search.shared)
+            return self.send(name, data, name)
         if what in CODE.values():
             o = self.orders.get(id)
             answer(**({} if o else {'text': 'Это поручение я уже забыл. Пришлите документы ещё раз.', 'show_alert': True}))
@@ -886,16 +975,17 @@ class Bot:
             saved = {}
         self.token, self.name, self.on = saved.get('token', ''), saved.get('name', ''), bool(saved.get('on'))
         self.people = {int(k): v for k, v in saved.get('people', {}).items()}  # {номер в Telegram: имя}
+        self.rights = {int(k): v for k, v in saved.get('rights', {}).items() if v in RIGHTS}  # по умолчанию поиска нет
         self.asks, self.chats, self.problem, self.run, self.offset, self.tg = {}, {}, '', None, None, None
         self.line, self.reading = Line(), threading.Semaphore(2)
 
     def save(self):
         with open(os.open(self.path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), 'w', encoding='utf-8') as f:  # токен виден только этому пользователю
-            json.dump({'token': self.token, 'name': self.name, 'on': self.on, 'people': self.people}, f, ensure_ascii=False)
+            json.dump({'token': self.token, 'name': self.name, 'on': self.on, 'people': self.people, 'rights': self.rights}, f, ensure_ascii=False)
 
     def state(self):
         return {'on': self.on, 'token': bool(self.token), 'name': self.name, 'problem': self.problem, 'busy': sum(c.working for c in list(self.chats.values())),
-                'people': [{'id': k, 'name': v} for k, v in self.people.items()], 'asks': [{'id': k, 'name': v} for k, v in list(self.asks.items())]}
+                'people': [{'id': k, 'name': v, 'right': self.rights.get(k, 'work')} for k, v in self.people.items()], 'asks': [{'id': k, 'name': v} for k, v in list(self.asks.items())]}
 
     def turn_on(self, token):
         token = token.strip() or self.token
@@ -926,6 +1016,16 @@ class Bot:
         if self.tg:
             threading.Thread(target=self._greet, args=(self.tg, id), daemon=True).start()
 
+    def let(self, id, right):
+        """Что человеку можно: поручения, поиск или всё."""
+        if id not in self.people or right not in RIGHTS:
+            raise BotError('Такого человека или доступа нет.')
+        self.rights[id] = right
+        self.chats.pop(id, None)
+        self.save()
+        if self.tg:
+            threading.Thread(target=self._greet, args=(self.tg, id), daemon=True).start()
+
     def join(self, people):
         """Люди с другого компьютера. Возвращает, сколько добавилось."""
         new = {int(k): str(v)[:80] for k, v in people.items() if int(k) not in self.people}
@@ -935,10 +1035,11 @@ class Bot:
 
     def _greet(self, tg, id):
         with contextlib.suppress(TelegramError):  # человек ещё не писал боту, тогда поздороваться нельзя
-            tg.call('sendMessage', chat_id=id, text='Вам открыли доступ.\n\n' + HELLO, reply_markup=KEYS)
+            tg.call('sendMessage', chat_id=id, text='Вам открыли доступ.\n\n' + hello(right := self.rights.get(id, 'work')), reply_markup=keys(right))
 
     def remove(self, id):
         self.people.pop(id, None)
+        self.rights.pop(id, None)
         self.chats.pop(id, None)
         self.save()
 
