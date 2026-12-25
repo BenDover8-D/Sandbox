@@ -53,7 +53,8 @@ def leave(call):
     wait('программа не закрылась', lambda: not os.path.exists(RUN))
     time.sleep(3)
     subprocess.run([os.path.join(APP, 'unins000.exe'), '/VERYSILENT', '/SUPPRESSMSGBOXES'])
-    wait('программа не удалилась', lambda: not os.path.exists(os.path.join(APP, 'app', 'main.py')) and not os.path.exists(os.path.dirname(RUN)))
+    wait('программа не удалилась', lambda: not os.path.exists(APP) and not os.path.exists(os.path.dirname(RUN)))  # сам удаляющий файл исчезает последним, до этого новая установка назвала бы свой по-другому
+    time.sleep(3)
 
 
 for d in (OLD, NEW):

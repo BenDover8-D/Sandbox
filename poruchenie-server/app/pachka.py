@@ -522,6 +522,7 @@ def split(docs, company='', where=None, deals=None, past=()):
     for x in sorted((x for x in docs if x['name'] in strays), key=lambda x: (kinds[x['name']] == 'бумага', -score(x['text']))):
         mine = strays[x['name']]  # «Едет партия велосипедов из Тяньцзиня в Казань, вышло два 40HC»: слова «просим» нет, а перевозка есть
         told = kinds[x['name']] == 'письмо' and counts(x['text']) or any(kin(mine, s) >= 3 for n, s in strays.items() if n != x['name'])  # или о ней говорят сразу два документа: письмо и инвойс
+        told = told or counts(x['text']) and len(of(mine, 'имя ')) > 1 and all(of(u['signs'], 'имя ') for u in units)  # или в инвойсе названы обе стороны, и обе чужие
         if told and score(x['text']) > 2 and all(foreign(mine, u) for u in units):
             unit(x, x['text'], x['name'])
     units.sort(key=lambda u: (place[u['docs'][0][0]]))
