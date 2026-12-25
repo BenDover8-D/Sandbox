@@ -1,6 +1,7 @@
 """Документы двух перевозок одной пачкой: письма из pisma.json по два. Каждое письмо должно попасть в своё поручение, а документы одной перевозки не должны делиться на два."""
 import json
 import os
+import re
 import sys
 
 import pytest
@@ -25,6 +26,10 @@ def lay(docs):
     return pachka.split([{'name': n, 'folder': '', 'text': t, 'past': None} for n, t in docs], US)
 
 
+def numbers(docs):
+    return {x for _, t in docs for x in re.findall(r'[A-Z]{4}\d{7}', t)}
+
+
 @pytest.mark.parametrize('name, docs', LETTERS, ids=[n for n, _ in LETTERS])
 def test_one_shipment_stays_whole(name, docs):
     assert len(lay(docs)['units']) == 1
@@ -34,7 +39,7 @@ def test_one_shipment_stays_whole(name, docs):
 @pytest.mark.parametrize('step', STEPS)
 def test_two_shipments(at, step):
     (first, one), (second, two) = LETTERS[at], LETTERS[(at * step + 5) % len(LETTERS)]
-    if first == second:
+    if first == second or numbers(one) & numbers(two):  # один и тот же контейнер в двух перевозках сразу не едет, это совпадение вымышленных номеров
         return
     docs = [(f'{side} {n}', t) for side, x in (('А', one), ('Б', two)) for n, t in x]
     own = [n for n, t in docs if pachka.kind(uliki.tidy(n, t), n) != 'договор']  # договоры и приложения могут быть общими

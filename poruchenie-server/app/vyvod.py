@@ -279,7 +279,7 @@ def _cargo(found, docs, numbers, value, number, sure, literal):
     many, (one, piece, batch), late = uliki.tables(docs), uliki.weights(docs), uliki.loads(news)  # сказанное в поправке важнее заявки, новые поправки впереди
     one, piece = one | late[0], piece | late[1]
     boxed = [t for t in many if t['boxes']]
-    lone = uliki.single(docs)
+    lone = None if (told := uliki.boxes(docs)) and told[0] > 1 and re.search(r'\b(?:всего|итого|общ\w+|total)\b', low(told[2])) else uliki.single(docs)  # «… 1 контейнер … Всего 3 контейнера»
     per = r'\b(?:в|на|за|для)\s+(?:один|одном|одного|1)\s+(?:[а-я]+\s+)?(?:(?:20|40|45)\S*\s+(?:фут\w*\s+)?)?(?:контейнер\w*|ктк)\W{0,3}(?:[|:–—-]|\d|по\s|\w+\s+(?:по\s+)?\d)'  # «в одном контейнере 20 биг-бэгов» говорит о каждом, а не о том, что он один
     firm = lambda: sure('containers') and (number('containers') != 1 or lone and not re.search(per, low(lone[1])))  # единица есть почти в любом тексте: «за 1 контейнер»
     if numbers and number('containers') != len(numbers) and not firm():
@@ -482,6 +482,21 @@ def _money(found, docs, value, number, sure):
     deals, only = {n for n, t in docs if uliki.deal(t) or n in priced and len(payee) > 3 and payee in squash(t[:250]) and not re.match(r'\W*(?:поручение|заявка|заказ)', low(t))}, lambda some: some if len({squash(''.join(w[0])) for w in some}) == 1 else []
     asks = [low(x) for n, t in docs if n not in deals for x in re.split(r'\n|(?<=[а-я]{3}[.;])\s', t) if not re.search(BEFORE, low(x))]
     said = only([w for w in ways if w[1] not in deals and not re.search(uliki.PRICE, low(w[2])) and not {low(s) for s in w[0]} <= set(COUNTRIES)])  # путь, записанный в самой заявке
+    if changes := [] if again else uliki.moved(docs):  # «вместо Шымкента везём в Тараз»: прежний путь из заявки больше не нужен
+        hit = lambda s, i: any(re.search(uliki.root(s), low(x[i])) for x in changes)
+        gone, here = lambda s: hit(s, 0) and not hit(s, 1), lambda s: hit(s, 1)
+        fresh = [w for w in ways if w[1] in deals and any(here(s) for s in w[0]) and not any(gone(s) for s in w[0])]
+        if any(gone(s) for w in said for s in w[0]):
+            said, start, finish = [], *([s for s in some if not gone(s)] for some in (start, finish))
+        if any(gone(s) for s in now):
+            rows = [w for w in fresh if len(w[0]) == len(now) and all(same(a, b) or gone(b) and here(a) for a, b in zip(w[0], now))]
+            if only(rows):
+                put(found, 'route', ' - '.join(rows[0][0]), 'в письме путь изменён', THOUGHT, changes[0][2:])
+                now = rows[0][0]
+            else:
+                found['route'].update(status='check', note=f'в письме путь изменён: {changes[0][3].strip()[:120]}')
+        if any(here(s) for s in now):
+            start, finish = start or now[:1], finish or now[-1:]
     latin = {w for t in asks for w in re.findall('[a-z]{4,}', t)}
     heard = lambda x: any(re.search(uliki.root(x), t) for t in asks) or any(alike(w, x) for w in latin)
     loud = lambda x: any(re.search(uliki.root(x), low(t)) for n, t in docs if n not in deals)  # и «идём через Достык, как в прошлый раз»
@@ -715,6 +730,10 @@ def rate(found, docs, ways=()):
     boxes = {s for n, t in docs if n not in names for s in uliki.feet(t)} or uliki.feet(value('cargo') + ' ' + value('containers'))
     if not boxes and len(asked := {s for n, t in docs if n in names and not uliki.deal(t) and not any(r['file'] == n for r in some) for s in uliki.feet(t)}) == 1:
         boxes = asked  # экспедитор назван и в самой заявке
+    for _, t in sroki.corrections([(n, t) for n, t in docs if n not in names]):  # «контейнер нужен 40HC, а не 20 футов»: старый размер больше не нужен
+        if len(boxes) > 1 and len(new := uliki.feet(re.sub(rf'(?:,\s*)?(?:\bа\s+не|\bвместо)\s+(?:[а-я]+\s+){{0,2}}{uliki.FEET}', ' ', low(t)))) == 1 and re.search(rf'(?:\bа\s+не|\bвместо)\s+(?:[а-я]+\s+){{0,2}}{uliki.FEET}|меня[а-я]+[^.;]{{0,40}}{uliki.FEET}', low(t)):
+            boxes = new
+            break
     way, why, whose = stations(value('route')), [], {uliki.owner(low(t)) for n, t in docs if n not in names} - {None}
     count = to_number(value('containers')) if value('containers') else None
     heavy = next((to_number(value(k)) / count / 1000 for k in ('gross_kg', 'net_kg') if value(k) and count), None) if value('empty') != 'Да' else None

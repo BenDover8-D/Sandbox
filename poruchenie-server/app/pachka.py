@@ -116,7 +116,7 @@ def score(text):
 def story(text):
     """В документе вся перевозка: кто отправляет, кто получает, что, сколько контейнеров и откуда куда. Так бывает и в черновике накладной, и в выгрузке из 1С, а заявки к ним нет."""
     t = low(text[:4000])
-    return all(re.search(rx, t) for rx in SIDES) and bool(counts(text[:4000])) and len(towns(text[:4000])) > 1
+    return (all(re.search(rx, t) for rx in SIDES) or len(uliki.sides([('', text[:4000])])) == 2) and bool(counts(text[:4000])) and len(towns(text[:4000])) > 1
 
 
 OFFER = re.compile(rf'{uliki.NUMBER}\s*(?:,00\s*)?(?:тыс\w*\.?\s*)?(?:руб\w*|₽|р\.|usd|\$|долл\w*|cny|юан\w*)[^\n]{{0,40}}?(?:\bза|/)\s*(?:1\s|один\s|кажд\w+\s)?(?:контейнер|ктк|конт|40|20)|\bставк\w+[^.\n]{{0,120}}\d{{2,3}} ?\d{{3}} ?(?:руб|₽|р\.)|(?:порожн|гружен)\w+ \d\d\w{{0,3}}[^\n\d]{{0,20}}\d{{2,3}} ?\d{{3}} ?(?:руб|₽|р\.)')
@@ -157,7 +157,7 @@ def kind(text, name=''):
         return 'договор'
     if PAPER.match(file) or data(text) and not story(text):
         return 'бумага'
-    if points > 2 and (ASKS.search(low(text[:4000])) or story(text) or all(re.search(rx, low(text[:4000])) for rx in SIDES[:2])) or REQUEST.match(file) and points:
+    if points > 2 - story(text) and (ASKS.search(low(text[:4000])) or story(text) or all(re.search(rx, low(text[:4000])) for rx in SIDES[:2])) or REQUEST.match(file) and points:
         return 'заявка'
     return 'бумага' if table(text) or not WORD.search(low(text)) else 'письмо'
 
@@ -212,6 +212,7 @@ def totals(text):
 def counts(text, final=False):
     """Сколько контейнеров может ехать по этому документу. final: без числа, которое в нём же исправили («будет 4, а не 3»)."""
     t, said, found = low(text), uliki.boxes([('', text)]), len(check.containers([('', text)]))
+    t = re.sub(r'(?<![а-яa-z])(?:ктк|конт|cntrs?)(?![а-яa-z])\.?', 'контейнер', t)
     t = re.sub(r'\b(?:в|во|на|за|по)\s+(?:(?:одн|кажд|1)[а-я]*\s+)?контейнер(?:е|а|у)?\b', ' ', t)  # «в одном контейнере 40 рулонов», «по восемь связок в контейнер»
     near = re.findall(rf'контейнер\w*(?:[^\w\n]{{0,6}}|\s+(?:будет|всего)\s+)(\d{{1,3}})(?!\d|[.,]\d|\s*(?:фут|ф\b|кг|т\b|тонн|мест|%|dc|dv|gp|hc|hq|ot|rf|\x27))|(?<![\w№./-]){uliki.SOME}(?:\s+(?!контейнер)[а-я]+){{0,3}}\s+(?:контейнер|двадцатк|сороковк|вагон)|'
                       rf'(?<![\w№./-]){uliki.SOME}\s*(?:шт\.?|ед\.?|единиц\w*)?\s*(?:по|[xх×*])?\s*(?:20|40|45)(?!\d|[.,]\d)|(?<![\w№./-]){uliki.SOME}\s+(?:сорока|двадцати)фут', t)

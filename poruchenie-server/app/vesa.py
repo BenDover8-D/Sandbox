@@ -119,6 +119,7 @@ def _phrases(line):
         t = re.sub(r'(?<=\bв )1(?= (?:контейнер|ктк|конт\b))|(?<=\bна )1(?= (?:контейнер|ктк|конт\b))|(?<=\bза )1(?= (?:контейнер|ктк|конт\b))', 'одном', t)
         t = re.sub(rf'(\b(?:вес|масса)(?: груза| партии| брутто| нетто)?\s*[:|–—-]?\s*)({INTEGER})(?=\s*(?:[,;|)]|$))(?!\s*,\s*\d)', lambda m: f'{m[1]}{m[2]} кг' if 1000 <= amount(m[2]) <= 999999 else m[0], t)  # «вес 21400, мест 412»
         t = re.sub(rf'((?:\b(?:вес|масса)|{NET}|{GROSS})[^\d|:;,()]{{0,40}}?)\s*(?:\)\s*)?(?:\(\s*(?P<u>{KG})\s*\)|,\s*(?P<v>{KG}))\s*(?P<s>[:|–—-]?)\s*(?P<n>{NUMBER})(?=\s*(?:[,;|)]|$))(?!\s*,\s*\d)', lambda m: f'{m[1]} {m["s"]} {m["n"]} {m["u"] or m["v"]}', t)  # «масса (кг): 21840»
+        t = re.sub(rf'(?<![\d.,])((?:{NUMBER})\s*{KG})\s*\(?\s*(без|с)\s+(?:(?:учета|учетом|весом)\s+)?(?:упаковк\w*|поддон\w*|пал+ет\w*|мешк\w*|ящик\w*|обвязк\w*|в[её]др\w*|бочк\w*|тарой и упаковк\w*)(?![\w\s]{{0,3}}\d)\)?', lambda m: f'{"нетто" if m[2] == "без" else "брутто"} {m[1]}', t) if re.search(r'\bбез (?:учета )?(?:упаковк|поддон|пал+ет|мешк|ящик|обвязк|в[её]д|боч)', t) or re.search(NET, t) and not re.search(GROSS, t) else t
         t = _pairs(t)
         if one := re.search(r'\b(?:per|each|one|a)\s+unit\b', t):  # «Weight per unit: 1 790 kg» это вес одной машины, а «per unit 26 400 kg» вес одного контейнера
             t = t[:one.start()] + ('в одном контейнере' if (w := re.search(WEIGHT, t)) and _kg(w) >= 10000 else 'одной штуки') + t[one.end():]
@@ -344,7 +345,7 @@ def _counts(t, marks):
 def packages(docs, spare=None):
     """Сколько мест во всей партии, если это сказано словами: «250 рулонов», «Всего мест: 96». {число: (число, файл, строка)}; «36 паллет, 1 080 коробок» это два числа.
     spare: сюда попадают числа, которые местами не считаются: {коробок на паллетах или часть общего числа: (сколько мест на самом деле, это часть или нет)}."""
-    out, pieces, spare = {}, {}, {} if spare is None else spare
+    out, pieces, whole, spare = {}, {}, set(), {} if spare is None else spare
     for name, text in docs:
         near, single = '', re.search(r'(?:одн(?:ой|ого|а)|вес|масса|нетто|брутто) (?:штук|единиц|издели)|(?:штук|единиц)\w*,? кажд(?:ая|ый|ое) (?:по |весит |весом )?\d|\b(?:per|each) (?:piece|unit|pc)\b', low(text))  # вес назван за штуку, значит и «12 штук» это места
         for line, t in ((x, t) for x in text.split('\n') for t in _phrases(x)):
@@ -355,10 +356,15 @@ def packages(docs, spare=None):
             for m in re.finditer(rf'(?<![\d.,/а-яa-z-])({INTEGER})\s+(?:(?!в\b|на\b)[а-яa-z]+\s+)?{PIECE}\s+по\s+{WEIGHT}', t):  # «66 паллет по 1 200 кг»: в один контейнер столько не войдёт, значит это вся партия
                 if amount(m[1]) * _kg(re.search(WEIGHT, m[0][m[0].rindex('по'):])) > 30500:
                     out.setdefault(amount(m[1]), (amount(m[1]), name, line))
-            for n, owner in _counts(t, marks):
-                if owner != 'контейнер':
-                    out.setdefault(n, (n, name, line))
+            counted = [x for x in _counts(t, marks) if x[1] != 'контейнер']
+            for n, owner in counted:
+                out.setdefault(n, (n, name, line))
+            if len(counted) == 1 and counted[0][1] == 'все':
+                whole.add(counted[0][0])
             for m in re.finditer(rf'(?<![\d.,/№-])(?<!\d )({INTEGER})\s+(?:[а-яa-z]+\s+)?{PIECE}\s+(?:на|в|on|in)\s+({INTEGER})\s+(?:[а-яa-z]+\s+)?{PIECE}', t):  # «1 836 коробок на 68 паллетах»: мест 68
+                if amount(m[1]) > amount(m[2]):
+                    spare[amount(m[1])] = amount(m[2]), False
+            for m in re.finditer(rf'(?<![\d.,/№-])(?<!\d )({INTEGER})\s*(?:pcs|pieces|шт\w*\.?|единиц\w*|units?|sets?|пар[аы]?|комплект\w*)\s+(?:в|на|in|on)\s+({INTEGER})\s+(?:[а-яa-z]+\s+)?{PIECE}', t):
                 if amount(m[1]) > amount(m[2]):
                     spare[amount(m[1])] = amount(m[2]), False
             if single and (m := re.match(rf'\W*(?:units?|pieces|quantity|количество|кол-во)[^\d|:]{{0,20}}[:|]\s*({INTEGER})\W*$', t)):
@@ -366,6 +372,8 @@ def packages(docs, spare=None):
             for m in re.finditer(rf'(?<![\d.,/-])({INTEGER})\s*(?:шт\b|штук|единиц|pcs\b)', t) if re.search(rf'груз|товар|нетто|брутто|количеств|goods|cargo|{PIECE}', t) or single else ():
                 if not re.search(r'(?:контейнер|container|ктк|тип)[^,;]{0,40}$', t[:m.start()]) and (re.match(r'\W{0,3}(?:в|на)\s+\d+\s', t[m.end():]) or not re.match(r'[^,;]{0,25}(?:контейнер|container|ктк)|[^,;]{0,12}(?:20|40|45)', t[m.end():])):  # «2 550 шт. в 3 контейнерах 40HC»
                     pieces.setdefault(amount(m[1]), (amount(m[1]), name, line))
+    if len(out) > 1 and len(whole) == 1 and (n := next(iter(whole))) == max(out) and sum(out) - n <= n:
+        spare.update({x: (n, True) for x in out if x != n})
     if total := next((n for n in out if len(out) > 2 and n * 2 == sum(out)), None):  # «Мест: 24 (18 паллет и 6 ящиков)»
         spare.update({n: (total, True) for n in out if n != total})
     return {n: x for n, x in out.items() if n not in spare or spare[n][0] not in out} or pieces  # «3 270 шт.», если мешков и коробок нигде нет
