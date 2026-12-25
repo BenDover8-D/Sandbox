@@ -9,8 +9,8 @@ from datetime import date
 
 import llm
 from check import squash, to_date, to_number
-from strany import low
-from uliki import FORM, amount, human
+from strany import country, low
+from uliki import FORM, amount, human, root
 from vyvod import THOUGHT, put, same, stations
 
 PAST = 'past'
@@ -145,6 +145,15 @@ def _agrees(main, now, before):
     return bool(a and b) and same(a[0], b[0]) and same(a[-1], b[-1])
 
 
+def _aside(found, p):
+    """В заявке назван другой пункт назначения, не тот, куда ведёт маршрут прошлого поручения."""
+    there, way = found['destination'], stations(p.get('route', ''))
+    if not way or not there['value'] or there['status'] == PAST:
+        return False
+    here, before, end, words = country(there['value']), country(way[-1]), root(way[-1]), low(there['value'])
+    return bool(here and before and here[0] != before[0] or re.search('[а-я]{4}', words) and re.search(end, low(p.get('destination', ''))) and not re.search(end, words))
+
+
 def take(found, base):
     """Стороны, договор, груз с кодами и маршрут похожего поручения. Документы важнее: берётся только то, чего в них нет."""
     p, why = base
@@ -152,6 +161,10 @@ def take(found, base):
     for main, keys in GROUPS.items():
         now = found[main]['value']
         if now and not _agrees(main, now, p.get(main, '')):
+            if not (found[main].get('guess') and p.get(main) and _agrees('receiver_name', found['receiver_name']['value'], p.get('receiver_name', ''))):
+                continue
+            put(found, main, p[main], note, PAST)  # в заявке этого нет, а в договоре с экспедитором бывают и другие маршруты
+        if main == 'route' and not now and _aside(found, p):
             continue
         for k in keys:
             was = p.get(k, '')
@@ -178,7 +191,7 @@ def rest(found, base, past, today=None, batch=()):
             if not value('tare_kg') and p.get('tare_kg'):
                 put(found, 'tare_kg', p['tare_kg'], f'как в прошлый раз, {old}', PAST)
             for k, unit in (('places', ' мест'), ('net_kg', ' кг'), ('gross_kg', ' кг')):
-                if (not value(k) or found[k].get('guess')) and was(k):
+                if (not value(k) or found[k].get('guess') or k == 'places' and value(k) == value('containers') and found[k]['status'] == 'check') and was(k):
                     each = amount(str(round(was(k) / before, 3)))
                     put(found, k, amount(str(round(each * count, 3))), f'в прошлый раз было {human(each)}{unit} на контейнер × {human(count)}, {old}', PAST)
         first, last, a, b = (to_date(p.get(k, '')) for k in ('ready_from', 'ready_to', 'delivery_from', 'delivery_to'))

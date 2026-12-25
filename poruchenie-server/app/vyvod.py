@@ -7,7 +7,7 @@ from datetime import timedelta
 import sroki
 import uliki
 from check import date_in, misread, normal, numbers_in, squash, to_date, to_number
-from strany import COUNTRIES, RUB, country, low
+from strany import COUNTRIES, RUB, alike, country, low
 from uliki import amount, human
 
 THOUGHT = 'thought'
@@ -17,7 +17,10 @@ def put(found, key, value, why, status=THOUGHT, place=('', '')):
     found[key] = {'value': str(value), 'status': status, 'file': place[0], 'line': place[1].strip()[:300], 'note': why}
 
 
+BEFORE = r'\bраньше\b|\bранее\b|прошл|прежн|\bдо этого\b|обычно воз'  # рассказ о других перевозках
 # ИИ не может это знать, если этого нет в документах
+CURRENCY = r'\busd\b|\$|доллар\w*|\bcny\b|\brmb\b|юан\w*|\beur\b|€|\bевро\b|тенге|\bkzt\b'
+BARE = r'(?:восточн|сортировочн|товарн|главн|пассажирск|южн|северн|западн|центральн)\w*'  # «Восточный» без города это половина названия станции
 STRICT = ('forwarder_inn', 'sender_inn', 'gng', 'tnved', 'registry_number', 'tare_kg', 'rate')
 
 
@@ -29,9 +32,20 @@ def stations(route):
 
 
 def same(a, b):
-    """Одна станция или город: «Костанай» и «Костанай-Главный»."""
+    """Одна станция или город: «Костанай» и «Костанай-Главный», «Selyatino» и «Селятино»."""
+    if alike(a, b):
+        return True
     a, b = squash(a), squash(b)
     return bool(a and b) and (a[:6] == b[:6] or a in b or b in a)
+
+
+def elsewhere(line, way, ways=()):
+    """Строка тарифа называет маршрут, и это не путь way: обе станции пути должны быть в ней по порядку. ways: пути из uliki.routes, они бывают и по столбцам."""
+    ends, text = [squash(s)[:6] for s in way if len(squash(s)) > 3], squash(line)
+    here = [w[0] for w in ways if len(w[0]) > 2 and w[2].strip(' |') in line and same(w[0][0], way[0]) and same(w[0][-1], way[-1])] if len(way) > 2 else []
+    if here and not any(all(any(same(x, y) for y in chain[1:-1]) for x in way[1:-1]) for chain in here):  # концы те же, а граница другая: через Забайкальск, а не через Достык
+        return True
+    return bool(ends and (re.search(r'\s[-–—]\s', line) or any(w[2].strip(' |') in line for w in ways))) and not 0 <= text.find(ends[0]) < text.rfind(ends[-1])
 
 
 def complete(found, docs, numbers):
@@ -60,7 +74,7 @@ def complete(found, docs, numbers):
     _places(found, value, sure)
     _money(found, docs, value, number, sure)
     line = low(found['rate']['line'])
-    if value('rate') and (m := re.search(r'\busd\b|\$|доллар\w*|\bcny\b|\brmb\b|юан\w*|\beur\b|€|\bевро\b|тенге|\bkzt\b', line)) and not re.search(RUB, line):
+    if value('rate') and (m := re.search(CURRENCY, line)) and not re.search(RUB, line):
         found['rate'].update(status='check', note=f'в документе ставка не в рублях, а «{m[0]}»: пересчитайте')
     _dates(found, docs, value, day, sure)
 
@@ -89,7 +103,7 @@ def from_contract(found, docs, saved):
         before = {k: found[k] for k in ('rate', 'service', 'route')}
         _money(found, docs + saved, value, number, sure)
         for k in before:
-            if k == 'route' and not before[k]['value']:  # договор может быть о другом маршруте
+            if k == 'route' and not before[k]['value'] and found[k].get('guess'):  # договор может быть о другом маршруте
                 found[k] = before[k]
             elif found[k] is not before[k] and found[k]['file'] in names:
                 found[k].update(status=THOUGHT, note=(found[k]['note'] + '. ' if found[k]['note'] else '') + 'Взято из сохранённого договора, проверьте, что условия не изменились')
@@ -131,6 +145,7 @@ def _sides(found, docs, value, sure, literal):
         full = uliki.company(docs, value(name).split(',')[0]) or (value(name), found[name]['file'], found[name]['line'])
         cut = uliki.ADDRESS.search(full[0])
         head, rest = (full[0][:cut.start()], full[0][cut.end():].strip(' :,')) if cut else (full[0], '')
+        rest = re.sub(r'^(?:\W*(?:ИНН|INN|БИН|BIN|КПП|KPP|TIN|ОГРН|OGRN|УНП|VAT|USCC)\b(?:\s*/\s*[A-ZА-Я]+)?\W*\d[\d/ ]{7,}\W+)+', '', rest)  # «INN 9900059596, 142000, Moscow region»
         if value(name) and squash(head) != squash(value(name)) and (squash(value(name)) in squash(head) or rest and squash(value(name)) in squash(full[0])):
             literal(name, head, full[1:])
         if rest and (not value(address) or found[address]['status'] == 'check' and not found[address]['file']):  # ИИ перевёл адрес, а надо списать
@@ -158,11 +173,16 @@ def counted(n, docs, count):
     return any(abs(sum(row[i::step][:count]) - n) < 1 for step in range(1, 6) for i in range(len(row))) if count and count > 1 else False
 
 
+HEAVY = 32500  # больше груза, кг, в один контейнер не положить
+
+
 def _cargo(found, docs, numbers, value, number, sure, literal):
     """Контейнеры, места, веса"""
     def settle(key, n, why, place, wrong=()):
         """Ставит посчитанное. Если в документе прямо названо другое число, оно остаётся, но с пометкой."""
-        now = number(key)
+        now, count = number(key), number('containers')
+        if key != 'places' and now and count and n and now not in wrong and 1.9 * n <= now <= HEAVY * count and value('empty') != 'Да' and counted(now, docs, count):
+            return  # ИИ насчитал в несколько раз больше, и это выходит из документов: программа, скорее всего, взяла вес одного места или контейнера
         if now == n:
             if not sure(key):
                 put(found, key, n, why, place=place)
@@ -244,6 +264,8 @@ def _cargo(found, docs, numbers, value, number, sure, literal):
             ways.append((one['cargo_kg'][0] * count, f'{human(one["cargo_kg"][0])} кг в одном контейнере × {human(count)}, нетто это или брутто, не сказано', one['cargo_kg'][1:]))
         wrong = {*(traps if key != 'places' else {count}), *(t['same'].get(key) for t in many if len(t['rows']) > 1), *([one[key][0]] if key in one and (count or 0) > 1 else []),
                  *([piece[key][0], piece[key][0] * (count or 1)] if key in piece else []), *([one['with_box'][0], one['with_box'][0] * (count or 1)] if 'with_box' in one else [])}
+        if key != 'places' and count and value('empty') != 'Да':  # больше 30 т в контейнер не положить: значит, множитель чужой
+            ways = [w for w in ways if w[0] / count <= HEAVY]
         if key != 'places' and not ways and count and (total := batch.get('row', {}).get((key, count))):
             ways.append((total[0], f'сумма весов {human(count)} контейнеров', total[1:3]))
         if key == 'gross_kg' and count and tare and not ways and len(only := list(batch.get('with_box', {}).values())) == 1:
@@ -310,51 +332,114 @@ def _places(found, value, sure):
 def _money(found, docs, value, number, sure):
     """Маршрут, ставка и услуга экспедитора"""
     ways, (start, finish) = uliki.routes(docs), uliki.ends(docs)
+    again = found['route']['status'] == 'past'  # путь взят из похожего поручения: тарифы на другие пути к нему не относятся
     now, meets = stations(value('route')), lambda way, places, i: any(same(way[i], x) for x in places)
+    deals, only = {n for n, t in docs if uliki.deal(t)}, lambda some: some if len({squash(''.join(w[0])) for w in some}) == 1 else []
+    asks = [low(x) for n, t in docs if n not in deals for x in re.split(r'\n|(?<=[а-я]{3}[.;])\s', t) if not re.search(BEFORE, low(x))]
+    said = only([w for w in ways if w[1] not in deals and not re.search(uliki.PRICE, low(w[2])) and not {low(s) for s in w[0]} <= set(COUNTRIES)])  # путь, записанный в самой заявке
+    heard = lambda x: any(re.search(uliki.root(x), t) for t in asks)
+    loud = lambda x: any(re.search(uliki.root(x), low(t)) for n, t in docs if n not in deals)  # и «идём через Достык, как в прошлый раз»
+    if now and all(x.isascii() for x in now):  # в букинге станции латиницей, а в тарифе экспедитора по-русски
+        ours = [w for w in ways if w[1] in deals and len(w[0]) == len(now) and not any(x.isascii() for x in w[0]) and all(same(a, b) for a, b in zip(w[0], now))]
+        if only(ours):
+            put(found, 'route', ' - '.join(ours[0][0]), '', 'ok', ours[0][1:])
+            now = ours[0][0]
+    if full := [next((s for w in sorted(ways, key=lambda w: w[1] not in deals) for s in w[0] if re.search(rf'-{re.escape(low(x))}$', low(s))), x) if re.fullmatch(BARE, low(x)) else x for x in now]:
+        if full != now:
+            found['route']['value'], now = ' - '.join(full), full
+    if len(now) > 2 and not again:
+        twins = [w for w in ways if w[1] in deals and len(w[0]) > 2 and same(w[0][0], now[0]) and same(w[0][-1], now[-1])]
+        via = [w for w in twins if all(loud(x) for x in w[0][1:-1])]
+        if only(via) and not all(loud(x) for x in now[1:-1]):  # ИИ взял путь через другую границу
+            put(found, 'route', ' - '.join(via[0][0]), 'через станцию, названную в заявке', THOUGHT, via[0][1:])
+            now = via[0][0]
+    if said and not finish:
+        start, finish = start or said[0][0][:1], said[0][0][-1:]
+    elif not finish and not (now and heard(now[-1])):  # «отправить картон из Новодвинска в Сямынь»: станции узнаются по тарифам
+        rows = [w for w in ways if w[1] in deals and heard(w[0][-1])]
+        rows = [w for w in rows if heard(w[0][0])] or rows
+        if len({squash(w[0][-1]) for w in rows}) == 1 and (not now or now[-1:] and any(squash(''.join(w[0])) == squash(''.join(now)) for w in ways if w[1] in deals)):
+            start, finish = start or ([rows[0][0][0]] if heard(rows[0][0][0]) else []), [rows[0][0][-1]]
+    if now and not (start or finish) and not heard(now[0]) and not heard(now[-1]) and any(squash(''.join(w[0])) == squash(''.join(now)) for w in ways if w[1] in deals):
+        found['route']['guess'] = True  # ИИ списал маршрут из договора, а в заявке его нет: похожее прошлое поручение надёжнее
+    for k in ('rate', 'service') if again else ():
+        if value(k) and found[k]['status'] != 'past' and elsewhere(found[k]['line'], now, ways):
+            put(found, k, '', '', 'missing')
     if now and not meets(now, finish, -1):  # ИИ списал первую строку тарифа, а в заявке другая станция назначения или получатель в другой стране
         abroad, land = value('receiver_country'), lambda way: (country(way[-1]) or [''])[0]
         better = [w for w in ways if meets(w[0], finish, -1) and (not start or meets(w[0], start, 0))] if finish else \
             [w for w in ways if same(w[0][0], now[0]) and land(w[0]) == abroad] if abroad and land(now) not in ('', abroad) and not any(squash(now[-1]) in squash(t) for n, t in docs if n not in {w[1] for w in ways}) else []
-        if better and len({squash(''.join(w[0])) for w in better}) == 1:
+        better = [w for w in better if w[1] in deals] or better
+        if only(better):
             put(found, 'route', ' - '.join(better[0][0]), 'по станции назначения в заявке' if finish else f'получатель в другой стране: {abroad}', THOUGHT, better[0][1:])
             now = better[0][0]
-    got = rate(found, docs)
+    got = rate(found, docs, ways)
     asked = [w for w in ways if not finish or meets(w[0], finish, -1)]  # в тарифе бывает другая станция назначения, а начало пути бывает морским
+    asked = [w for w in asked if w[1] in deals and meets(w[0], start, 0)] or [w for w in asked if w[1] in deals] or asked
     fits = [w for w in (asked if not now else ways) if (not now or len(w[0]) >= len(now) + sure('route') and same(w[0][0], now[0]) and same(w[0][-1], now[-1]))]
-    if not fits and now and not sure('route'):  # ИИ назвал город вместо станции
+    if not fits and now and not sure('route') and not again:  # ИИ назвал город вместо станции
         fits = [w for w in asked if same(w[0][-1], now[-1]) or same(w[0][0], now[0])]
+    if len({squash(''.join(w[0])) for w in fits}) > 1 and only(via := [w for w in fits if len(w[0]) > 2 and all(loud(x) for x in w[0][1:-1])]):
+        fits = via
     if got and len({squash(''.join(w[0])) for w in fits}) > 1:
         fits = [w for w in fits if squash(''.join(w[0])) in squash(got[0]['about'])] or fits
     if (not now or len(now) == 2 or not sure('route')) and len({squash(''.join(w[0])) for w in fits}) == 1:
-        put(found, 'route', ' - '.join(fits[0][0]), '', 'ok', fits[0][1:])
+        put(found, 'route', ' - '.join(fits[0][0]), *(('', 'ok') if now or start or finish else ('в заявке маршрут не назван, взят из договора с экспедитором', THOUGHT)), fits[0][1:])
+        if not (now or start or finish):
+            found['route']['guess'] = True
     elif not now and len(start) == len(finish) == 1:
         put(found, 'route', f'{uliki.station(start[0])} - {uliki.station(finish[0])}', 'по станциям в заявке')
+    elif not now and said:
+        put(found, 'route', ' - '.join(said[0][0]), '', 'ok', said[0][1:])
     elif len(now) > 1 and ' - '.join(clean := [uliki.station(x) or x for x in now]) != value('route'):  # «ст. Ворсино (184408) – ст. Чэнду»
         found['route']['value'] = ' - '.join(clean)
+    got = rate(found, docs, ways)
     if not got:
         alive = [r for r in uliki.rates(docs) if r['sum'] == number('rate')]
         if alive and all(r['dead'] for r in alive):
             found['rate'].update(status='check', note='похоже, что эта ставка уже не действует')
-        return
-    r, why = got
+        alive = [r for r in alive if not r['dead'] and r['file'] in {*deals, found['rate']['file']}]
+        if again or not alive:
+            return _priced(found, value, number)
+    r, why = got or (alive[0], '')
     place = r['file'], r['line']
-    if number('rate') != r['sum'] or not sure('rate'):
+    if got and (number('rate') != r['sum'] or not sure('rate')):
         put(found, 'rate', r['sum'], f'выбрана из нескольких: {why}' + (f' ({r["title"]})' if r['title'] else ''), *([THOUGHT] if why else ['ok']), place=place)
         if not why:
             found['rate']['note'] = ''
+    if hollow(value('service')):
+        put(found, 'service', '', '', 'missing')
     if str(r['sum']) not in re.sub(r'[ \u00a0\u202f]', '', value('service')) or len(re.findall('[а-яa-z]{3,}', low(value('service')))) < 4:
         lines, clean = dict(docs)[r['file']].split('\n'), lambda x: re.sub(r'^\W*\d{1,2}(\.\d{1,2})*[.)]\s+', '', x.replace(' | ', ' ')).strip()
         at = lines.index(r['line'])
         part = lambda some: list(itertools.takewhile(lambda x: not uliki.HEADING.match(low(x)), some))
-        more = r.get('given') and f'Включено: {r["given"]}.' or next((clean(x) for x in [*part(lines[at + 1:]), *part(reversed(lines[:at]))] if re.search(r'включ|вход[ия]т|в том числе', low(x)) and not re.search('реестр|именуем', low(x)) and not re.fullmatch(r'.*\|\W*(включ\w*|входит|услови\w*)\W*', low(x))), '')
-        if ' | ' in r['line'] or ';' in r['line']:  # ставка из таблицы, а условия отдельным абзацем
+        told = value('service') if len(re.findall('[а-яa-z]{3,}', low(value('service')))) > 3 and not re.search(r'\d[\d \u00a0\u202f]{3,}', value('service')) else ''  # ИИ списал, что входит, но без самой ставки
+        more = r.get('given') and f'Включено: {r["given"]}.' or sure('service') and found['service']['file'] in {*deals, r['file']} and told or next((clean(x) for x in [*part(lines[at + 1:]), *part(reversed(lines[:at]))] if re.search(r'включ|вход[ия]т|в том числе|учтен|ставк\w* (?:сквозн|под ключ)', low(x)) and not re.search('реестр|именуем', low(x)) and not re.fullmatch(r'.*\|\W*(включ\w*|входит|услови\w*)\W*', low(x))), '')
+        more = more or told
+        if ' | ' in r['line'] or ';' in r['line'] or more and more == told:  # ставка из таблицы, а условия отдельным абзацем
             size = f' {min(r["sizes"])} футов' if len(r['sizes']) == 1 else ''
             tax = {True: ', с НДС', False: ', без НДС'}.get(r['tax'], '')
             put(found, 'service', f'Ставка {human(r["sum"])} рублей за контейнер{size}{tax}. {more}'.strip(), 'ставка из таблицы и условия из того же документа', place=place)
-        elif re.search(r'включ|вход[ия]т|в том числе', low(r['line'])) or not more:
+        elif re.search(r'включ|вход[ия]т|в том числе|учтен', low(r['line'])) or not more:
             put(found, 'service', clean(r['line']), '', 'ok', place)
         else:
             put(found, 'service', f'{clean(r["line"])} {more}', '', 'ok', place)
+
+
+def hollow(text):
+    """«Ставки согласуются в приложениях к договору»: об услуге и цене здесь ничего нет"""
+    parts = [x for x in re.split(r'(?<=[а-яa-z»)])\.\s*', low(text)) if x.strip()]
+    empty = r'(?:ставк|стоимост|цен[аыу]|вознагражд|размер|услов)[^.]*(?:соглас(?:ов|у)|определ|устан[ао]вл|указ[аы]|фиксир|привод|отража)[^.]*(?:приложени|соглашени|заявк|поручени|протокол|договор|сторон)|вознагражд[^.]*не (?:выделя|указыва)'
+    return bool(parts) and all(re.search(empty, x) and not re.search(r'включ|вход[ия]т|\d{4}', x) for x in parts)
+
+
+def _priced(found, value, number):
+    """В услуге перечислено, что входит, а самой ставки нет: она дописывается впереди"""
+    if hollow(value('service')):
+        put(found, 'service', '', '', 'missing')
+    n, text, line = number('rate'), value('service'), low(found['rate']['line'])
+    if n and text and found['service']['status'] != 'past' and not re.search(r'\d[\d \u00a0\u202f]{3,}', text) and (re.search(RUB, line) or not re.search(CURRENCY, line)):
+        found['service']['value'] = f'Ставка {human(n)} рублей за контейнер. {text}'
 
 
 def _dates(found, docs, value, day, sure):
@@ -362,14 +447,26 @@ def _dates(found, docs, value, day, sure):
     news = sroki.corrections(docs)  # сказанное в поправке важнее заявки
     asks = [(n, t) for n, t in docs if not uliki.deal(t)]  # а сказанное в заявке важнее сроков действия тарифа
     days = sroki.transit(news) or sroki.transit(docs)
+    way = stations(value('route'))
+    names = lambda line, x: re.search(uliki.root(x), low(line)) or any(alike(w, x) for w in re.findall('[A-Za-z]{4,}', line))
     for a, b, words in (('ready_from', 'ready_to', sroki.READY), ('delivery_from', 'delivery_to', sroki.ARRIVE)):
         said = [sroki.periods(x, words) for x in (*([n] for n in news), asks, docs)]
+        if words == sroki.ARRIVE and len(way) > 2:  # «ETA Vladivostok: 20 Dec» это прибытие в порт по пути, а не к получателю
+            final = lambda x: [s for s in x if names(s[3], way[-1]) or not any(names(s[3], m) for m in way[1:-1])]
+            said = [final(x) or x for x in said]
+        others = {d for s in sroki.periods(asks, sroki.ARRIVE if words == sroki.READY else sroki.READY) for d in s[:2] if d}
         if spans := next((x for x in said if len({s[:2] for s in x}) == 1), ()):
             first, last, file, line, guessed = spans[0]
             on_line = lambda k: day(k) and date_in(day(k), line) and date_in(day(k), sroki.latest(sroki.plain(line)))  # но не «вместо 22-го»
             for key, d in ((a, first), (b, last)):
-                if d and day(key) != d and not on_line(key):
+                if not d and day(key) in others - {last}:  # вместо срока доставки ИИ повторил день погрузки
+                    d = last
+                if d and day(key) != d and (not on_line(key) or day(key) in others - {first, last}):
                     put(found, key, d.strftime('%d.%m.%Y'), 'год взят по дате документа' if guessed else '', THOUGHT if guessed else 'ok', (file, line))
+        else:
+            for x, y in ((a, b), (b, a)):  # ИИ поставил один и тот же срок и в готовность, и в доставку
+                if value(x) and day(x) not in others and day(y) in others:
+                    put(found, y, value(x), 'в документах названа одна дата')
         for x, y in ((a, b), (b, a)):
             if value(x) and not value(y) and not (days and a == 'delivery_from'):
                 put(found, y, value(x), 'в документах названа одна дата')
@@ -381,7 +478,7 @@ def _dates(found, docs, value, day, sure):
                 put(found, key, d.strftime('%d.%m.%Y'), f'груз готов {(first if key.endswith("from") else last).strftime("%d.%m.%Y")}, в пути {span} дней', place=days[2:])
 
 
-def rate(found, docs):
+def rate(found, docs, ways=()):
     """Ставка экспедитора, которая действует для этой перевозки: (запись из rates, почему) или None. Смотрит только документы с экспедитором."""
     value = lambda k: found[k]['value']
     ours = [squash(x) for x in (value('forwarder_inn'), re.sub(r'\b(ООО|АО|ПАО|ТОО)\b', '', value('forwarder_name')), next(iter(re.findall(r'№\s*(\S+)', value('contract'))), '')) if len(squash(x)) > 3]
@@ -391,12 +488,13 @@ def rate(found, docs):
     some = [r for r in uliki.rates(docs) if r['file'] in names and not r['dead'] and r['sum'] < 5_000_000]
     now = to_number(value('rate')) if value('rate') else None
     boxes = {s for n, t in docs if n not in names for s in uliki.feet(t)} or uliki.feet(value('cargo') + ' ' + value('containers'))
-    way = [squash(s)[:6] for s in stations(value('route')) if len(squash(s)) > 3]
-    why = []
+    way, why = stations(value('route')), []
     for reason, fits in (('размер контейнера', lambda r: not boxes or not r['sizes'] or r['sizes'] & boxes), ('порожние или гружёные', lambda r: r['empty'] is None or r['empty'] == (value('empty') == 'Да')),
                          ('срок действия', lambda r: not ready or not r['span'] or (r['span'][0] or ready) <= ready <= (r['span'][1] or ready)),
-                         ('маршрут', lambda r: not way or not re.search(r'\s[-–—]\s', r['about']) or 0 <= squash(r['about']).find(way[0]) < squash(r['about']).rfind(way[-1]))):
+                         ('маршрут', lambda r: not elsewhere(r['about'], way, ways))):
         left = [r for r in some if fits(r)]
+        if reason == 'маршрут' and not left and found['route']['status'] == 'past':  # остались тарифы на другие пути
+            return None
         if left and len(left) < len(some):
             some, why = left, [*why, reason]
     for reason, when in (('последнее соглашение', lambda r: r['date']), ('последний срок', lambda r: r['span'] and r['span'][0])):

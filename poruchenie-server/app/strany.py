@@ -1,4 +1,5 @@
 """Страны: названия, коды ОКСМ и как узнать страну по адресу, когда она в нём не названа."""
+import difflib
 import os
 import re
 
@@ -69,6 +70,24 @@ def _cities():
 
 
 EXACT, STEMS, CHINA = _cities()  # CHINA: латинское название города к русскому
+ABROAD = dict(x.split('=') for x in ('haiphong=хайфон hanoi=ханой hochiminh=хошимин danang=дананг moscow=москва stpetersburg=санктпетербург saintpetersburg=санктпетербург busan=пусан pusan=пусан istanbul=стамбул tashkent=ташкент '
+                                     'warsaw=варшава hamburg=гамбург duisburg=дуйсбург manzhouli=маньчжурия erenhot=эрэнхот erlian=эрлянь altynkol=алтынколь khorgos=хоргос horgos=хоргос alashankou=алашанькоу hongkong=гонконг bishkek=бишкек '
+                                     'mumbai=мумбаи nhavasheva=наваш chennai=ченнаи laemchabang=лаемчабанг bangkok=бангкок jebelali=джебельали dubai=дубай').split())
+LETTER = dict(zip('абвгдеёжзийклмнопрстуфхцчшщъыьэюя', 'a b v g d e e zh z i i k l m n o p r s t u f h c ch sh sh - i - e iu ia'.split()))
+
+
+def alike(a, b):
+    """Одно ли это место, если одно название латиницей, а другое по-русски: Selyatino и Селятино, Haiphong и Хайфон"""
+    a, b = (re.sub(r'[\W_]+', '', re.sub(r'\(.*?\)', '', low(x))) for x in (a, b))
+    if b.isascii():
+        a, b = b, a
+    if not a.isascii() or b.isascii() or min(len(a), len(b)) < 3:
+        return False
+    if known := CHINA.get(a) or ABROAD.get(a):
+        return b.startswith(re.sub('[аеиойыьэюя-]+$', '', known.replace('-', ''))[:7])
+    plain_ = lambda s: re.sub(r'(.)\1', r'\1', re.sub('y|j', 'i', s.replace('kh', 'h').replace('ts', 'c').replace('shch', 'sh').replace('ya', 'ia').replace('yu', 'iu').replace('ye', 'e').replace('ck', 'k').replace('x', 'ks')))
+    a, b = plain_(a), plain_(''.join(LETTER.get(c, c) for c in b).replace('-', ''))
+    return a[0] == b[0] and difflib.SequenceMatcher(None, a, b).ratio() >= 0.84
 
 
 def addresses(text):

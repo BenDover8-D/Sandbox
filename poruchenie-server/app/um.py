@@ -13,6 +13,7 @@ from fields import DATES, FIELDS, NAMES, NUMBERS
 from strany import low
 from sroki import ARRIVE, OTHER, READY, periods, written
 from uliki import COUNT, FORM, joined, ours
+from vesa import GROSS, NET
 
 # поле: (есть ли о чём спрашивать, как рассуждает опытный сотрудник)
 TIPS = {
@@ -72,7 +73,7 @@ def doubts(found, docs):
     batch = uliki.weights(docs)[2] if count > 1 and loaded else {}
     for k in ('net_kg', 'gross_kg'):
         said = n[k] and (batch.get(k, {}).get(n[k]) or batch.get('cargo_kg', {}).get(n[k]))
-        if said and not said[3] and 3000 <= n[k] <= 31000 and '×' not in found[k]['note'] and 'сумма' not in found[k]['note']:
+        if said and not said[3] and 3000 <= n[k] <= 31000 and not re.search(rf'(?:{NET}|{GROSS}|вес|масс|weight)[^|:\d]{{0,40}}[|:][^|:\d]{{0,12}}\d', low(said[2])) and '×' not in found[k]['note'] and 'сумма' not in found[k]['note']:
             doubt(f'контейнеров {count}, а сказано ли это про всю партию или про один контейнер, неясно', k)
         if loaded and count and (n[k] or 0) / count > 32500:
             doubt(f'на один контейнер выходит {vyvod.human(round(n[k] / count))} кг, столько в него не грузят', k)
@@ -180,6 +181,9 @@ def merge(found, answer, docs):
             continue
         place = check.locate(k, value, docs)
         if k in vyvod.STRICT and not place:
+            continue
+        boxes = check.to_number(found['containers']['value'] or 'x')
+        if k in ('net_kg', 'gross_kg') and boxes and found['empty']['value'] != 'Да' and (check.to_number(value) or 0) > boxes * vyvod.HEAVY:  # ИИ умножил вес партии на число контейнеров
             continue
         if k in ('ready_from', 'ready_to', 'delivery_from', 'delivery_to'):  # срок вывоза ИИ иногда повторяет как срок доставки, и наоборот
             mine, other = (ARRIVE, READY) if k.startswith('delivery') else (READY, ARRIVE)
