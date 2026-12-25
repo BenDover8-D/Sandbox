@@ -26,7 +26,7 @@ AGAIN = re.compile(r'прошл\w+ (раз|поручени|отправк|пе�
 def core(name):
     """Название без формы собственности и реквизитов: «ООО «Ромашка», ИНН …» и «Ромашка» это одна компания."""
     name = re.split(r',|\bИНН\b|\bБИН\b', re.sub(r'(?i)(\w+ое )?акционерное общество|(общество|товарищество) с ограниченной ответственностью', '', name))[0]
-    return squash(re.sub(rf'^\W*{FORM}\b|\b(co|ltd|llc|inc|limited|gmbh)\b\.?', '', name, flags=re.I))
+    return squash(re.sub(rf'^\W*{FORM}\b|(?<=[\s»"”)]){FORM}\W*$|\b(co|ltd|llc|llp|inc|limited|gmbh)\b\.?', '', name, flags=re.I))  # в 1С пишут «Ромашка ООО»
 
 
 @functools.lru_cache(20000)

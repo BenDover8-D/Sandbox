@@ -8,7 +8,27 @@ LATIN, CYRILLIC = re.compile('[A-Za-z]'), re.compile('[А-Яа-яЁё]')
 
 def _whole(lines):
     """Ячейка одной строкой. В узком столбце слово может оборваться без дефиса: «Направлени» и на новой строке «е»."""
-    return re.sub(r'(?<=[а-яё]{4}) \n(?=(?:[аейыьюяё]|[иоу](?=$|[,.;)])|[аеиоуыя][ийеяюмхв]|ов)(?![а-яё]))', '', ' \n'.join(lines)).replace('\n', '')
+    return re.sub(r'(?<=[а-яёa-z\d]-) \n(?=[а-яёa-zА-ЯЁA-Z\d])|(?<=[а-яё]{4}) \n(?=(?:[аейыьюяё]|[иоу](?=$|[,.;)])|[аеиоуыя][ийеяюмхв]|ов)(?![а-яё]))', '', ' \n'.join(lines)).replace('\n', '')
+
+
+def _torn(a, b, wide, room, longest):
+    """Слово длиннее самой ячейки и оборвано без дефиса: «Номенклат» и «ура», «85015200» и «00». wide: ширина строки a, room: сколько места в ячейке."""
+    if not a or not b or len(a.split()[-1] + b.split()[0]) < longest or wide * (1 + 0.9 / len(a)) < room:
+        return False
+    x, y = a[-1], b[0]
+    return x.islower() and y.islower() or x.isdigit() and y.isdigit() or bool(re.search(r'\d[.,/-]$', a) and y.isdigit() or x.isdigit() and re.match(r'[.,/-]\d', b)) or (
+        x.isupper() and y.isupper() and a.split()[-1].isupper() and not re.match(r'\w[а-яёa-z]', b))
+
+
+def mended(lines, room):
+    """Строки ячейки, в которых оборванные слова снова целые. lines: [(текст, ширина)]"""
+    out, longest = [], max((len(t) for t, _ in lines), default=0)
+    for i, (text, _) in enumerate(lines):
+        if i and _torn(lines[i - 1][0], text, lines[i - 1][1], room, longest):
+            out[-1] += text
+        else:
+            out.append(text)
+    return out
 
 
 def _both(left, right):

@@ -223,7 +223,7 @@ FORWARDER = re.compile(r'^\W*Экспедитор(?:у|ская компания
 def parties(found, docs, company):
     """Клиент в поручении это всегда наша компания, экспедитор это другая сторона договора, по которому мы клиент. ИИ их путает, а в договоре это написано прямо."""
     ours, whole = pachka.known(company), joined(docs)
-    names = [x.strip() for x in company.split(';') if x.strip()]
+    names = [x.strip() for x in uliki.names(company).split(';') if x.strip()]  # в документах названия уже приведены к одному виду
     if full := next((x for n in names if (x := uliki.company(whole, n.split(',')[0]))), None):
         vyvod.put(found, 'client', full[0], '', 'ok', full[1:])
     elif len(names) == 1 and not found['client']['value']:

@@ -1,6 +1,8 @@
 """Находит в документах то, что нужно для вывода: веса и места по строкам, загрузку одного контейнера, ставки с датами и маршрутами. Сроки словами разбирает sroki.py."""
 import re
 
+import bukvy
+import opechatki
 import sroki
 from check import squash, to_date
 from sroki import COUNT, latest
@@ -54,36 +56,157 @@ def ticked(text):
     return '\n'.join(out)
 
 
-GONE = re.compile(r'(?<![\w-])(?:[Рр]ейсы?|[Оо]тправк[уа]|[Пп]арти[юя]|[Пп]еревозк[уа]|[Зз]аявк[уа]|[Зз]аказ|(?:[Пп]ерв|[Вв]тор|[Тт]рет|[Чч]етв[её]рт)[а-яё]+\s+(?:рейс|отправк[уа]|парти[юя]|перевозк[уа]|заявк[уа]|заказ))(?![а-яё])(?:\s*№?\s*\d{1,3}(?!\d))?(?:\s*\([^)\n]*\)|\s+(?:на|от|в|из|до)\s+(?:(?!контейнер)[^,.:;()\n]){1,30}){0,3}'
+GONE = re.compile(r'(?<![\w-])(?:[Рр]ейсы?|[Оо]тправк[уа]|[Пп]арти[юя]|[Пп]еревозк[уа]|[Зз]аявк[уа]|[Зз]аказ|(?:[Пп]ерв|[Вв]тор|[Тт]рет|[Чч]етв[её]рт)[а-яё]+\s+(?:рейс|отправк[уа]|парти[юя]|перевозк[уа]|заявк[уа]|заказ))(?![а-яё])(?:\s*№?\s*\d{1,3}(?!\d))?(?:\s*\((?:[^)\n]|\n(?=[а-яёa-z\d«(])){0,160}\)|\s+(?:на|от|в|из|до)\s+(?:(?!контейнер)[^,.:;()\n]|\n(?=[а-яё\d])){1,30}){0,3}'
                   r'\s*(?:[-–—]\s*)?(?:мы\s+|уже\s+|пока\s+|придётся\s+|нужно\s+|просим\s+){0,2}(?:отмен(?:яем|яется|или|ена|ён|ен|ить|им)|аннулиру[а-я]+|аннулирован[а-я]*|снимаем|не\s+(?:поедет|едет|состоится|нуж(?:ен|на)))(?![а-яё])')
+
+
+SAME = r'то же (?:самое|число|количеств)|\bте же\b|\bтак(?:ой|ая|ое|ие|ую|ого)? же\b|\bкак (?:и )?(?:в |на )?(?:прошл|предыдущ|раньше|прежде|обычно)|аналогичн|повтор|по[- ]прежнему|без изменений|\bsame as|\bas (?:in|per|before)\b'
+PAST = r'(?:предыдущ|прошл|прежн)\w*\s+(?:[а-я]+\s+){0,2}(?:отправк|парти|поставк|перевоз|рейс|отгруз|груз|заявк|заказ|договор)|\bв прошл\w+ (?:раз|год|месяц|квартал)|\bна прошл\w+ недел|\bв последний раз|\b(?:last|previous) (?:shipment|time|month|batch)'
+LATER = r'(?:следующ|будущ)\w+\s+(?:месяц|недел|год|квартал|сезон)|\bпотом\b|\bпозже\b|\bпозднее\b|в дальнейшем|в перспективе|\bnext (?:month|week|quarter|year)'
+NOW = r'\bвместо\b|\bтеперь\b|\bсейчас\b|\bа не\b|прос(?:им|ьба|или)|\bпрошу|\bнужн|\bнадо\b|перен[оеё]с|отмен|\bэт(?:а|от|у|ой|и|ого|их)\b|\bнов(?:ая|ый|ую|ой|ые)\b|текущ|\bданн(?:ая|ый|ую|ой)\b|\bостал|\bоста[её]тся|\bстолько же|ошибк|опечатк|поправ|исправ|уточн|измен|\bверн(?:о|ый|ое|ая)\b|\binstead\b|\bnow\b|please'
+
+DONE = r'(?:отгрузили|отправили|перевезли|вывезли|отвезли|доставили|сделали)'
+ALIEN = (r'\bне (?:с)?пута(?:ть|йте)\b|\bпараллельно\b[^.]*\bещ[её]\b|^(?=.*(?:\bещ[её]\b|\bуже\b|остальн|отдельн)).*\bдруг(?:ой|им|ого|ому|ая|ую|ие) (?:экспедитор|перевозчик|заявк|заказ|договор)'
+         rf'|\b{DONE}\b[^.,;]*\b(?:в|за|с начала) (?:[а-я]+ )?(?:год|квартал|месяц|сезон)|\b(?:в|за|с начала) (?:[а-я]+ )?(?:год|квартал|месяц|сезон)\w*[^.,;]*\b{DONE}\b')
+
+
+def _alone(text):
+    """Остаётся только эта перевозка. «Предыдущая отправка: 4 контейнера, 88 мест», «В следующем месяце планируем ещё 5 контейнеров»: такие фразы о других перевозках сбивают и ИИ, и правила."""
+    same, lines = re.search(SAME, low(text)), text.split('\n')
+    for i, line in enumerate(lines):
+        if ' | ' in line or not re.search(rf'{PAST}|{LATER}|{ALIEN}|следующ|очередн', low(line)):
+            continue
+        keep, parts = [], re.split(r'(?<=[.;!?])\s+(?=[А-ЯЁA-Z])', line)
+        for part in parts:
+            t = low(part)
+            told = re.search(r'\d|' + '|'.join(COUNT), t) and not re.search(NOW, t)
+            past = told and not same and re.search(PAST, t) and not re.search(r'следующ|очередн|\bnext\b', t) or re.search(r'\d|' + '|'.join(COUNT), t) and re.search(ALIEN, t) and not re.search(r'\bнужн|\bнадо\b|\bсейчас\b|\bтеперь\b|\bвместо\b', t)
+            more = told and re.search(LATER, t) and re.search(rf'(?<![а-я])(?:ещ[её]|дополнительно|также|another|more)\s+(?:[а-я]+\s+)?(?:\d|(?:{"|".join(COUNT)})\b)|\d\s+more\b', t) and re.search(r'планиру|ожида|предполага|рассчитыва|хотим|буд[еу]т|возможн|отправим|\bplan|expect|\bwill\b', t)
+            batch = told and re.search(r'(?:следующ|очередн)\w+\s+(?:[а-я]+\s+)?(?:парти|отправк|поставк)\w*\s+(?:[а-я]+\s+){0,2}(?:буд[еу]т|планиру|ожида|готов|пойд|поед|уйд)', t) \
+                and any(sroki.named(x) for x in [*lines[:i], *(x for x in parts if x != part), *lines[i + 1:]] if not re.search(r'^\W*(?:дата|date|от|sent)\b|№|договор|приложени', low(x)))  # в письме есть и своя дата
+            keep += [] if past or more or batch else [part]
+        lines[i] = ' '.join(keep)
+    return '\n'.join(lines)
+
+
+AFTER = r'(?=\s*(?:$|\n(?!\s*[«"“])|[,;:.)|(–—-]|(?:ИНН|КПП|БИН|УНП|ОГРН|ОКПО)\b)|\s+(?!и\s+[А-ЯЁ])[а-яё])'  # что стоит после «Ромашка ООО»
+FIRM = r'(?:ООО|АО|ПАО|ЗАО|ОАО|ТОО|ОсОО|ЧП|ГУП|ФГУП|МУП|ЖШС|АҚ|ИП)'
+CAPS = 'А-ЯЁA-ZӘҒҚҢӨҰҮҺІЎҲҶӢӮ'
+QUOTED = re.compile(rf'([«"][^«»"\n|]{{2,60}}[»"]),?\s+({FIRM}){AFTER}')
+CAPITAL = rf"[{CAPS}0-9][\w.&'’-]*"
+PLAIN = re.compile(rf"(?<![\w«\"“-])({CAPITAL}(?: (?:{CAPITAL}|и|им\.|дом|завод|фабрика|комбинат|компания|группа|центр|фирма)){{0,6}}),? ({FIRM}){AFTER}")
+ROLE = re.compile(r'(?:грузо)?(?:отправител|получател)[а-я]*|(?:клиент|экспедитор|заказчик|исполнител|поставщик|покупател|продав|производител|изготовител|плательщик|перевозчик|контрагент|организаци|компани|отправля|получа|принима|груз|договор|сторон|директор|прос|везём|везем|дата|станци|адрес)[а-я]*|от|для|кому|куда|откуда|теперь|новый|наш|также|это|вместо|ещё|еще|завод-изготовитель', re.I)
+PERSON = re.compile(r'([А-ЯЁ][а-яё]+(?:-[А-ЯЁ][а-яё]+)?\s+[А-ЯЁ][а-яё]+\s+[А-ЯЁ][а-яё]+(?:вич|вна|ична|оглы|кызы|улы)),?\s+ИП(?=\s*(?:$|[\n,;.)|(]))')
+FULL = [(short, re.compile(rf'(?<![а-яё]){rx}\s+(?=[«"“„]|(?-i:[{CAPS}])[^\W\d_])'.replace(' ', r'\s+'), re.I)) for short, rx in (
+    ('ПАО', r'публичн\w+ акционерн\w+ обществ\w+'), ('ЗАО', r'закрыт\w+ акционерн\w+ обществ\w+'), ('ОАО', r'открыт\w+ акционерн\w+ обществ\w+'), ('АО', r'(?:непубличн\w+ )?акционерн\w+ обществ\w+'),
+    ('ООО', r'обществ\w+ с ограниченной ответственностью'), ('ТОО', r'товариществ\w+ с ограниченной ответственностью'), ('ИП', r'индивидуальн\w+ предпринимател\w+'))]
+
+
+def names(t):
+    """Названия компаний к одному виду. В 1С пишут «Ромашка ООО», в уставе «Общество с ограниченной ответственностью «Ромашка»», а в поручении нужно ООО «Ромашка»."""
+    t = re.sub('“([^„“”»«"\n]{1,80})”', r'«\1»', re.sub('„([^„“”»«"\n]{1,80})[“”"]', r'«\1»', t))
+    kyrgyz = lambda m: re.search(r'бишкек|\bош\b|кыргыз|киргиз|нарын|токмок|каракол|жалал|джалал', low(re.split(r'\n|именуем', m.string[m.end():m.end() + 160])[0]))
+    for short, rx in FULL:
+        t = rx.sub(lambda m: 'ОсОО ' if short == 'ООО' and kyrgyz(m) else short + ' ', t)
+    if not re.search(rf'\s{FIRM}\b', t):
+        return t
+    kazakh = lambda form: {'ЖШС': 'ТОО', 'АҚ': 'АО'}.get(form, form)
+    before = lambda m, few=9: t[max(0, m.start() - few):m.start()]
+    t = QUOTED.sub(lambda m: m[0] if re.search(rf'\b{FORM}\s*$', before(m)) else f'{kazakh(m[2])} {m[1]}', t)
+
+    def turn(m):
+        words, lead = m[1].split(' '), []
+        while words and ROLE.fullmatch(words[0]):
+            lead.append(words.pop(0))
+        name = ' '.join(words)
+        if not re.search('[^\\W\\d_]{2}', name) or re.search(rf'\b{FORM}\b', m[1]) or before(m).rstrip()[-1:] in ('»', '"', '”') or len(words) > 4 and name.isupper() or not lead and not re.search(r'(?:^|[\n:|;,(–—-]|\b[а-яё]+)\s*$', before(m)):
+            return m[0]
+        return ' '.join([*lead, f'ИП {name}' if m[2] == 'ИП' else f'{kazakh(m[2])} «{name}»'])
+    return PERSON.sub(r'ИП \1', PLAIN.sub(turn, t))
+
+
+SHORT = dict(zip('янв фев февр мар апр июн июл авг сен сент окт ноя нояб дек'.split(), 'января февраля февраля марта апреля июня июля августа сентября сентября октября ноября ноября декабря'.split()))
+
+
+def _spelled(m):
+    """«5 мар.», «20-сен-27», «20 сент. 2027» → «20 сентября 2027»"""
+    year = f' 20{m[4]}' if m[4] and len(m[4]) == 2 else f' {m[4]}' if m[4] else ''
+    return f'{int(m[1])} {SHORT[low(m[2])]}{year}' + ('.' if m[3] and not m[4] and re.match(r'\s*(?:$|\n|[А-ЯЁA-Z])', m.string[m.end():]) else '')
+
+
+PAPERS = r'(?:г|ул|пр|просп|пер|пос|ст|д|обл|наб|им|с|п|рп|пгт|ш|пл|стр|корп|респ|тел|доб|моб|мкр|оф|кв|эт|лит|тыс|млн|гг|ч|co|ltd|inc|no|corp|др|пр-т|р-н|ж|жд)'
+CAPTION = r'[^\W_][^.:;|\n]{1,45}:\s'
+ITEMS = r'(?<=:)\s+(?=1[.)]\s+[^\W\d_]|[A-Z]{3}[UJZ]\s?\d{6})'
+POINT = re.compile(rf'(?<=[.;!?])\s+(?={CAPTION}|\d{{1,2}}[.)]\s+[^\W\d_]|[A-Z]{{3}}[UJZ]\s?\d{{6}})|{ITEMS}')
+
+
+def unfolded(t):
+    """Письмо, вставленное одной строкой: каждая фраза снова на своей строке. И наоборот: подпись на одной строке, а значение на следующей."""
+    out = []
+    for line in t.split('\n'):
+        if len(line) > 160 and ' | ' not in line and len(POINT.findall(line)) > 2:
+            at = [m for m in re.finditer(rf'(?<=[.;!?])\s+(?=[^\Wa-zа-яё_]|[«"“])|{ITEMS}', line) if not re.search(rf'(?<![а-яa-z]){PAPERS}\.$', low(line[:m.start()]))]
+            cut = [0, *(m.end() for m in at), len(line)]
+            out += [line[a:b].strip() for a, b in zip(cut, cut[1:])]
+        else:
+            out.append(line)
+    lines, out, i, pair = out, [], 0, False
+    title = lambda x: len(x.strip()) < 46 and x.rstrip().endswith(':') and ' | ' not in x and len(x.strip()) > 2
+    while i < len(lines):
+        rest = lines[i + 1:i + 3]
+        if title(lines[i]) and rest and rest[0].strip() and not title(rest[0]) and not re.match(rf'\W*(?:\d{{1,2}}[.)]\s|{CAPTION})|\s*[-–—•*]', rest[0]) and ' | ' not in rest[0] \
+                and (pair or len(rest) < 2 or not rest[1].strip() or title(rest[1]) or re.match(CAPTION, rest[1])):
+            out.append(f'{lines[i].rstrip()} {rest[0].strip()}')
+            i, pair = i + 2, True
+        else:
+            out.append(lines[i])
+            i, pair = i + 1, False
+    return '\n'.join(out)
 
 
 def tidy(name, text):
     """Одно и то же пишут по-разному: «402.000 руб.», «402'000 р.», двойные пробелы, пустая строка через одну. Дальше и программа, и ИИ видят один вид."""
-    t = re.sub('[\u00a0\u202f\u2007\u2009]', ' ', text)
+    t = re.sub('[\u00ad\u200b-\u200f\u2060\ufeff]', '', re.sub('[\u2010\u2011]', '-', re.sub('[\u00a0\u202f\u2007\u2009]', ' ', text)))  # в письмах бывают невидимые знаки
+    t = opechatki.fix(names(bukvy.words(t)))
+    t = re.sub(r'(?<![\w.,/№-])(?<!№ )(\d{1,2})-(\d{1,2})-(20\d\d)(?![\w-])', lambda m: f'{int(m[1]):02}.{int(m[2]):02}.{m[3]}' if 0 < int(m[1]) < 32 and 0 < int(m[2]) < 13 else m[0], t)
+    t = re.sub(r'(?<![\w-])([a-z]{3}[ujz])(\s?\d{6}[ -]?\d)(?!\d)', lambda m: m[1].upper() + m[2], t)  # номер контейнера строчными
+    t = re.sub(r'(?<![\w.,/-])(\d{1,2})[ -]?(янв|февр?|мар|апр|июн|июл|авг|сент?|окт|нояб?|дек)(?![а-яё])(\.)?(?:(?:-|(?<=\.)|\s)(20\d\d|(?<=-)\d\d)(?!\d))?', _spelled, t, flags=re.I)
     t = re.sub(r'(?m)^([^|\t\n:]{2,60}:[^|\t\n:]*[^|\t\n:;,\s]) {2,}(?=[А-ЯЁA-Z][^|\t\n:]{2,40}:)', r'\1; ', t)  # «Вес нетто, кг: 18 400   Вес брутто, кг: 19 900» на одной строке бланка
     t = re.sub(r'(?<![^\W\d_])(?=[OОoо\d]*\d)[OОoо\d]+(?![^\W\d_])', lambda m: re.sub('[OОoо]', '0', m[0]), t)  # в сканах «17 6OO кг», «O5.1O.2027»
     t = re.sub(r"(?<![^\W_])([24])[OОoо](?=\s?(?:HC|HQ|DC|DV|GP|НС|фут|['’]))", r'\g<1>0', re.sub(r'(?<=\d )[OО]{3}(?=\s*(?:кг|kg|т\b|тн\b|руб|шт|мест|короб|меш|пал))', '000', t))
+    t = re.sub(r"(?<!\d)(?<![^\W\d_xхXХ])([24][05])(\s?['’]?\s?)(?:[НнHh][СсCc]|[НнHh][QqКк])(?![^\W\d_])", lambda m: m[0] if m[0].isascii() else f'{m[1]}{m[2]}HC', t)  # «40НС» русскими буквами
+    t = re.sub(r'(?<=\d)\s?(?:килограмм(?:а|ов|ы)?|кило)(?![а-яё])', ' кг', t, flags=re.I)
+    t = re.sub(r'(?<=\d)(?=(?:кг|kg|тн|тонн[аыу]?|шт|руб(?:л[а-я]+)?|мест[аоу]?|пал+ет[а-я]*|контейнер[а-я]*|ктк|сут[а-я]*|дн(?:я|ей))(?![^\W\d_]))', ' ', t, flags=re.I)  # «52300кг»
     t = re.sub(r"(?<=\d)['’`](?=\d{3}(?!\d))", ' ', t)
     t = re.sub(r'(?<![\d.,])([1-9]\d{0,2}(?:\.\d{3})+),(\d{1,3})(?![\d.,]*\d)', lambda m: f'{m[1].replace(".", " ")},{m[2]}', t)  # «21.350,00» пишут в Европе и Вьетнаме
     dotted, spaced = r'(?<![\d.,/-])[1-9]\d{0,2}(?:\.\d{3})+(?![\d/]|[.,]\d)', lambda m: m[0].replace('.', ' ')
     t = re.sub(dotted + rf'(?=\s*(?:руб|₽|р\.|kgs?\b|кг|шт|usd|eur|cny|тенге|\$|€|{PIECE}))', spaced, t, flags=re.I)
     t = re.sub(rf'(?<![\d.,/-])[1-9]\d{{0,2}}(?:,\d{{3}})+(?![\d/]|[.,]\d)(?=\s*(?:руб|₽|р\.|usd|eur|cny|тенге|\$|€|{PIECE}))', lambda m: m[0].replace(',', ' '), t, flags=re.I)  # «402,000 руб.»
-    if deal(t) or not name.lower().endswith(('.xlsx', '.xls', '.csv')) and not re.search(r'(?<![а-яa-z])(?:т|тн|тонн\w*|mt|tons?)(?![а-яa-z.])', low(t)):  # «31.160» в столбце «вес, т» это тонны
+    if deal(t) or not name.lower().endswith(('.xlsx', '.xls', '.csv')) and not re.search(r'(?<![а-яa-z])(?:т|тн|тонн\w*|mt|tons?)(?![а-яa-z.])|\d\s?т\.(?![а-я])', low(t)):  # «31.160» в столбце «вес, т» это тонны
         t = re.sub(dotted, spaced, t)
     if deal(t) and re.search(comma := r'(?<![\d.,/-])[1-9]\d{%s}(?:,\d{3})+(?![\d/]|[.,]\d|\s*(?:т|тн|тонн\w*)\b)' % 2, t):  # «438,000» в столбце цен
         t = re.sub(comma.replace('{2}', '{0,2}', 1), lambda m: m[0].replace(',', ' '), t)
-    t = re.sub(r'((?<=\d)|(?<=\d) ?\([а-яё ]+\)) ?р\.(?=[\s,;/)|]|$)', r'\1 руб.', re.sub(r'(?<=\d) ?т\. ?р\.', ' тыс. руб.', t))
+    t = re.sub(r'((?<=\d)|(?<=\d) ?\([а-яё ]+\)) ?р\.(?=[\s,;/)|.]|$)', r'\1 руб.', re.sub(r'(?<=\d) ?т\. ?р\.', ' тыс. руб.', t))
     t = re.sub(r'(?<=\S) {2,}(?=\S)', ' ', t)
     t = re.sub(r'(?<![а-яёa-z«"“-])(?<!ООО )(?<!АО )ктк(?![а-яёa-z»"”-])', 'контейнер', t, flags=re.I)  # но не компания «КТК Транс»
     t = re.sub(r'(?<=[а-яё]) (?:N|n|No\.?|Nr\.?) ?(?=\d|[А-ЯA-Z]{1,6}[-/]?\d)', ' № ', t)  # «Заявка N 1207»
-    lines = t.split('\n')
+    t = re.sub(r'(?<![\d.,/-])(\d{1,3}(?: \d{3})*)\n(\d{3}(?: \d{3})*)(?=\s*(?:\(|руб|₽|р\.|кг|kg|тенге|usd|eur|cny|\$|€))', r'\1 \2', t, flags=re.I)  # «247» и на новой строке «000 рублей»
+    t = re.sub(r'((?:кг|kg|руб\w*|₽)\)?\s*[:=–-]?\s*\d{1,3}(?: \d{3})*)\n(\d{3}(?: \d{3})*)(?!\S)', r'\1 \2', t, flags=re.I)  # «Брутто, кг: 19» и «900»
+    lines, rule = t.split('\n'), re.compile(r'\s*\|?[ |:+*=_–—-]{3,}')
+    lines = [x if not rule.fullmatch(x) else '' for i, x in enumerate(lines) if not (rule.fullmatch(x) and 0 < i < len(lines) - 1 and '|' in lines[i - 1] and '|' in lines[i + 1])]  # черта под шапкой таблицы и между письмами
     for mark, few in (r'(?<=\S)\t+(?=\S)', 1), (r';(?! |$)', 2):  # таблица, вставленная из Excel или из выгрузки с «;»
         count = [len(re.findall(mark, x)) for x in lines]
         lines = [re.sub(mark, ' | ', x) if n >= few and n in count[max(0, i - 1):i] + count[i + 1:i + 2] else x for i, (x, n) in enumerate(zip(lines, count))]
     t = '\n'.join(lines)
+    if not deal(t):
+        t = unfolded(t)
+        if re.search('нетто', low(t)) and not re.search(r'брутто|\bgross', low(t)):  # «нетто 24 000 кг, общий вес 25 480 кг»
+            near = rf'(нетто\W{{0,4}}(?:[а-яё]+\W{{1,3}}){{0,2}}(?:{NUMBER})\s*(?:кг|т|тн|тонн\w*)?\W{{1,4}}(?:и\s+)?)(?:общий|полный) вес\b'
+            if re.search(near, t, re.I):
+                t = re.sub(r'(?:общий|полный) вес\b(?=\W{0,3}\d)', 'брутто', t, flags=re.I)
+            t = re.sub(rf'(\d\s*(?:кг|т|тн|тонн\w*)?\s+нетто\W{{1,3}}(?:{NUMBER})\s*(?:кг|т|тн|тонн\w*)\s+)(?:общий|полный) вес\b', r'\1брутто', t, flags=re.I)
     if not deal(t):  # «Рейс 1 (дверные блоки, 2х40HC, 15 июня) отменяем»: сказанное о нём больше не нужно
-        t = GONE.sub('', t)
+        t = _alone(GONE.sub('', t))
     if len(lines) > 6 and sum(not x.strip() for x in lines) > 0.4 * len(lines):  # пустая строка после каждой
         t = '\n'.join(x for x in lines if x.strip())
     return ticked(t)
@@ -105,6 +228,10 @@ def ours(docs):
     """В выгрузке из 1С бывают строки сразу по нескольким заявкам. Остаются строки той заявки, о которой говорят остальные документы."""
     key, out = lambda x: re.sub(r'\W', '', x), []
     docs = [(name, tidy(name, text)) for name, text in docs]
+    small = lambda t: len(re.findall('[а-яё]', t)) > 60 and len(re.findall('[А-ЯЁ]', t)) < 4  # в мессенджерах пишут без прописных букв: названия станций узнаются по тарифам
+    if any(small(t) and not deal(t) for _, t in docs):
+        for s in known_stops(docs):
+            docs = [(n, re.sub(rf'(?<![\w-]){re.escape(s.lower())}(?![\w-])', s, t) if small(t) and not deal(t) else t) for n, t in docs]
     for name, text in docs:
         if len(BOXED.findall(text)) > 3 and not deal(text):
             text = BOXED.sub(r'\1\2', text)
@@ -146,7 +273,8 @@ def tables(docs):
             if head and len(cells) == len(head[0]):
                 values = {}
                 for kind, title, c in zip(*head, cells):
-                    if kind and kind not in values and re.fullmatch(NUMBER, c.strip()):
+                    c = c.strip().rstrip(' .,;')
+                    if kind and kind not in values and re.fullmatch(NUMBER, c):
                         unit = low(title)
                         n = amount(c, bool(re.search(TONS, unit)))
                         if n > (10 ** 6 if kind == 'places' else 5 * 10 ** 7):  # это код товара, а не количество
@@ -182,12 +310,18 @@ HANGING = r'(?:[,(-]|\b(?:[Вв]|[Нн]а|[Сс]о?|[Ии]з|[Оо]т|[Дд]о|[
           r'|[Оо]тправител\w*|[Пп]олучател\w*|[Ээ]кспедитор\w*|[Кк]лиент\w*|[Дд]оговор\w*|наш\w*|the|of|to|from|at|in|for|and|by|with))$'
 
 
+# число на конце строки, а его единица на следующей; предлог или тире, после которых строка не кончается
+UNIT = r'(?:январ|феврал|март|апрел|ма[яй]\b|июн|июл|август|сентябр|октябр|ноябр|декабр|руб|₽|кг\b|тонн|т\b|тн\b|контейнер|фут|мест\b|пал+ет|короб|ящик|меш|шт|год|г\.|сут|дн|usd|eur|cny|доллар|юан)'
+ONWARD = r'\s(?:[–—-]|в|на|со?|из|от|до|по|ко?|у|за|для|и|или|через|при|под|станци\w+|город\w*|порт\w*)$'
+BOX_NO = r'\W*(?:\d{1,2}[.)]\s*)?[A-Z]{4}\s?\d{6,7}\b'  # строка списка начинается с номера контейнера
+
+
 def paragraphs(text, kind='pdf'):
     """PDF режет предложение на строки. Здесь оно снова одно, чтобы «каждый контейнер» и его вес оказались рядом. В письме (kind='mail') строки соединяются, только если они явно обрезаны по ширине."""
     out, lines, ends = [], text.split('\n'), 0
     plain = sorted(len(x) for x in lines if ' | ' not in x)
     wide = plain[int(len(plain) * 0.85)] if len(plain) > 7 else 0  # обычная длина полной строки
-    for line in lines:
+    for i, line in enumerate(lines):
         last = out[-1] if out else ''
         fits = not 45 < wide < 130 or not wide * 0.8 < ends < wide * 1.5 or ends + len(line.split(' ')[0]) + 1 <= wide * 0.95  # следующее слово поместилось бы, значит строку закончили нарочно
         open_ = re.search(r'[^.;:!?|]$', last)
@@ -196,7 +330,11 @@ def paragraphs(text, kind='pdf'):
         soft = open_ and re.match(r'(?!\d{1,2}[.)]\s)[а-яёa-z0-9(«"]', line) and (kind == 'pdf' or not fits and not label)  # «2) 20 мест» это новый пункт
         full = open_ and not fits and (kind == 'pdf' or re.search(HANGING, last)) and re.match(r'[А-ЯЁA-Z№]', line) and not re.match(r'\W*[А-ЯЁA-Z][^|:]{1,45}:|[А-ЯЁA-Z\W\d]{6,}$', line) and not HEADING.match(low(line)) and not HEADING.match(low(last))
         name = kind == 'pdf' and last.count('«') > last.count('»') and re.match('[^«]*»', line)  # «Наша Логистика» разрезано посреди названия
-        if (len(last) > 45 and (cut or soft or full) or name) and ' | ' not in last + line and not re.match(ITEM, low(line)):
+        torn = re.search(r'(?<![\w/-])\d[\d ,.]*$', last) and re.match(UNIT, low(line)) and not re.match(r'[а-я]+\.?\s*[:–—-]?\s*\d', low(line)) and not re.match('[А-ЯЁ][а-яё]', line) and not re.search(r'(?<![а-яё])(?:ул|улица|пр|пр-т|проспект|пер|наб|ш|шоссе|д|дом)\b\.?\s*[^|;]{0,40}\d$', low(last))  # но «ул. Мебельная, 30» и строкой ниже «Паллеты возвратные» это разное
+        onward = last.count(' ') > 1 and re.search(ONWARD, low(last)) and (re.search(r'\s[–—-]$', last) or not re.match(r'\W*[А-ЯЁA-Z][^|:]{1,45}:', line))
+        narrow = kind == 'pdf' and 30 < wide <= 45 and open_ and ends + len(line.split(' ')[0]) + 1 > wide * 0.95 and re.match(r'(?!\d{1,2}[.)]\s)[а-яё\d]', line)  # узкий столбец
+        way = kind == 'pdf' and open_ and (not fits or re.search(r'(?:\S+\s+){3}[А-ЯЁA-Z][\w-]+$', last)) and re.match(r'[–—-]\s+[А-ЯЁA-Z][^:]*$', line) and not re.match(r'\W*[–—-]\s', last) and not re.match(r'[–—-]\s', ''.join(lines[i + 1:i + 2]))  # «Грузовой» и на новой строке «– Достык»
+        if (len(last) > (35 if re.match('[а-яё]', line) else 45) and (cut or soft or full) or name or torn or onward or narrow or way) and ' | ' not in last + line and not re.match(ITEM, low(line)) and not re.match(BOX_NO, line):
             out[-1] = last + ('' if last.endswith('-') else ' ') + line
         else:
             out.append(line)
@@ -323,7 +461,7 @@ def rates(docs):
                     over = '' if re.search(FOREIGN, t) and not re.search(MONEY, t) else line
             day = when or written
             item = lambda n, s, about, sizes, empty, dead, tax=None, near='': {'sum': n, 'file': name, 'line': line, 'date': when, 'title': title, 'sizes': sizes, 'empty': empty, 'dead': dead, 'tax': tax,
-                                                                     'about': about + ' ' + (route if 'маршрут' not in t else ''), 'span': sroki.span(near, day) or sroki.span(s, day) or valid, 'whose': near and owner(low(near)) or owner(low(about)) or owner(low(over)), 'risky': risky(low(near or about)), 'cold': cold(low(near or about)), 'liquid': liquid(low(near or about)), 'load': load(low(near or about)), 'many': False}
+                                                                     'about': about + ' ' + (route if 'маршрут' not in t else ''), 'span': sroki.span(near, day) or sroki.span(s, day) or valid, 'whose': near and owner(low(near)) or owner(low(about)) or owner(low(over)), 'risky': risky(low(near or about)), 'cold': cold(low(near or about)), 'liquid': liquid(low(near or about)), 'load': load(low(near or about)), 'many': False, 'label': ''}
             if top[0] == number - 1 and 1 < len(cells) <= width and not cells[0] and not re.search(r'\d{4}', re.sub(r'\s', '', line)):
                 cells = _heads(top[1], cells)
             if len(cells) > 1 and not re.search(r'\d{4}', re.sub(r'\s', '', line)) and (fresh := _columns(cells, number - named < 4)):
@@ -351,7 +489,7 @@ def rates(docs):
                             r['span'] = d
                 continue
             for part in re.split(r'(?<=[.;])\s+(?=[А-ЯЁA-Z\d])', line):
-                p, before = re.sub(INDEX + r'|№\W{0,3}\d+', lambda m: '#' * len(m[0]), low(plainly(part))), 0  # не деньги
+                p, before = re.sub(INDEX + r'|№\W{0,3}\d+|\(\s*(?:(?:код|еср|esr)\W{0,3}(?:станции\W{1,3})?)?\d{5,6}\s*\)|\b(?:код|еср|esr)\W{0,3}(?:станции\W{1,3})?\d{4,8}(?!\d)', lambda m: '#' * len(m[0]), low(plainly(part))), 0  # не деньги
                 rub = lambda m: amount(m[1], bool(re.match(r'\s*тыс', p[m.end():])))
                 moved = re.search(rf'\b(?:со?|вместо)\s+{SUM}(?:\s*(?:{MONEY})[а-я]*\.?)?(?=\s*,?\s+(?:на|до|теперь|будет)\s+{SUM})', p) if re.search('меня|измен|повы[шс]|сни[жз]|увелич|уменьш|индекс|теперь|вместо', p) else None
                 if moved:  # старая сумма больше не действует
@@ -369,12 +507,12 @@ def rates(docs):
                     else:
                         sizes, empty = feet(head) or sizes or feet(tail), _state(head) if _state(head) is not None else empty
                     dead = bool(re.search(DEAD, head[-60:]) or re.search('не применя|утрачива|отмен', tail[:60]) or re.search(f'{FINE}|{EXTRA}', p[:m.start()]) or before and rub(m) < rub(hits[0]) and re.search(SMALL, head[-60:]) or re.search(PART, head) or re.search(CHEAPER, head) or re.match(rf'\s*(?:{MONEY})[а-я]*\.?[^.,;]{{0,20}}(?:\s(?:в|за)\s+(?:кажд\w+\s+|один\s+|1\s+)?|\s*/\s*)(?:сут|день|teu\b|тэу\b|дфэ\b)', tail))
-                    out.append(item(rub(m), part, own(m, end), sizes or feet(p) or feet(over), empty, dead, near=head if len(hits) > 1 else '') | {'many': len(chains) > 1} | ({'date': written, 'title': f'письмо от {written:%d.%m.%Y}'} if moved and written and not when else {}))
+                    out.append(item(rub(m), part, own(m, end), sizes or feet(p) or feet(over), empty, dead, near=head if len(hits) > 1 else '') | {'many': len(chains) > 1, 'label': head if before and not behind and len(chains) < 2 else ''} | ({'date': written, 'title': f'письмо от {written:%d.%m.%Y}'} if moved and written and not when else {}))
                     before = m.end()
     return out
 
 
-SOME = r'(?<![\w№./,-])(?<!\d )(\d{1,3}|' + '|'.join(sorted(COUNT, key=len, reverse=True)) + r')(?!(?![xх]\s?(?:20|40|45))[\w/]|[.,]\d|\s\d{3}(?!\d)|-\d)(?:\s*\([^)\d]*\))?'
+SOME = r'(?<![\w№./,-])(?<!\d )(\d{1,3}|' + '|'.join(sorted(COUNT, key=len, reverse=True)) + r')(?!(?![xх]\s?(?:20|40|45))[\w/]|[.,]\d|\s\d{3}(?!\d)|-\d|[\'’])(?:\s*\([^)\d]*\))?'
 FEET = r"(?:20|40|45)(?:\s*['’](?:\s?(?:hc|hq|dc|dv|gp)\b)?|\s*-?\s*(?:ти|х)?\s*фут\w*\.?|\s*ф\b\.?|\s?(?:hc|hq|dc|dv|gp|ft|pw|rf|fr|ot|nor)\b)"
 NOT_BOXES = rf'(?!\s*(?:-?(?:ти|х)\s*)?(?:фут|ф\b|hc|hq|dc|dv|gp|ft|кг|kg|т\b|тонн|%|сут|дн|час|руб|₽|x\s?\d|м3|м³|м2|куб|литр|экз|[а-я]*(?:январ|феврал|март|апрел|ма[йя]\b|июн|июл|август|сентябр|октябр|ноябр|декабр))|\s+(?:[а-я]+\s+)?{PIECE})'
 
@@ -486,6 +624,18 @@ def fewer(docs):
 BOX_KIND = re.compile(rf'{SOME}\s*(?:шт\.?\s*)?(?:[xх×*]\s*|контейнер\w*\s*(?:по\s*)?)?(?P<feet>20|40|45)\s*[\'’]?\s?(?P<kind>hc|hq|dc|dv|gp|rf|ot|фут\w*)(?![а-яa-z])')
 
 
+def _rows(lines, rows):
+    """Таблица товаров, где в каждой строке свои контейнеры: «1 | плитка | 2 x 20DC | 48», «2 | плитка | 1 x 20DC | 22». Складывать их можно, если то же число стоит в «Итого» или строки пронумерованы под названием товара."""
+    if any(len(some) != 1 or len(_cells(line)) < 3 for _, line, some in rows):
+        return False
+    count, last = sum(some[0][0] for *_, some in rows), rows[-1][0]
+    for line in lines[last + 1:last + 3]:
+        if re.match(r'\W*(?:итого|всего|total)', low(line)):
+            return any(re.fullmatch(rf'{count}(?:[.,]0+)?(?:\s*(?:шт|конт|ктк|[xх×*])\D.*|\s*(?:шт|конт|ктк)\.?)?', low(c)) for c in _cells(line)[1:])
+    head = low(' '.join(lines[max(0, rows[0][0] - 2):rows[0][0]]))
+    return bool(re.search(r'груз|товар|наименован|продукц|goods|commodit|description', head)) and [re.sub(r'\W', '', _cells(line)[0]) for _, line, _ in rows] == [str(i + 1) for i in range(len(rows))]
+
+
 def mixed(docs):
     """В одной заявке контейнеры двух видов: «кирпич, 2х20DC, 26 паллет, и кровля, 1х40HC, 30 паллет» → {поле: (сумма, слагаемые, файл, строка)}. Места и веса складываются, если их столько же, сколько видов."""
     for name, text in docs:
@@ -497,13 +647,13 @@ def mixed(docs):
             if hits:
                 rows = rows + [(i, line, hits)] if rows and i - rows[-1][0] == 1 else rows if sum(len(x) for *_, x in rows) > 1 else [(i, line, hits)]
         hits = [x for *_, some in rows for x in some]
-        if len(hits) < 2 or len({x[1:] for x in hits}) != len(hits):  # каждый вид назван один раз
+        if len(hits) < 2 or len({x[1:] for x in hits}) != len(hits) and not _rows(lines, rows):  # каждый вид назван один раз
             continue
         part = '\n'.join(line for _, line, _ in rows)
         out = {'containers': (sum(x[0] for x in hits), [x[0] for x in hits], name, rows[0][1])}
         t = latest(soft(low(part)))
         for key, rx in (('places', rf'({INTEGER})\s*(?:[а-я]+\s+)?{PIECE}'), ('net_kg', rf'(?:{KINDS["net_kg"]})\D{{0,12}}?({NUMBER})\s*({TONS}|кг|kg)'), ('gross_kg', rf'(?:{KINDS["gross_kg"]})\D{{0,12}}?({NUMBER})\s*({TONS}|кг|kg)')):
-            some = [amount(m[1]) * (1 if key == 'places' or re.match('кг|kg', m[2]) else 1000) for m in re.finditer(rx, t)]
+            some = [amount(m[1], key != 'places' and not re.match('кг|kg', m[2])) for m in re.finditer(rx, t)]
             if len(some) == len(hits):
                 out[key] = (amount(str(round(sum(some), 3))), some, name, rows[0][1])
         return out
@@ -534,35 +684,41 @@ def limit(docs):
     return {}
 
 
-DEAL = r'\W*(?:договор(?!\W{0,3}заявк|\s*[|:])|(?:коммерческое|ценовое) предложение|приложение|дополнительное соглашение|протокол|спецификация|тариф)\b'  # договор, приложение или тариф, а не заявка
+DEAL, deal = sroki.DEAL, sroki.deal
 
 
-def deal(text):
-    """Договор, приложение или тариф, а не заявка. «Договор № 5 от…» отдельной строкой посреди письма это ссылка на договор."""
-    t = low(text)
-    if re.search('именуем', t):
-        return True
-    lines = [x for x in t.split('\n') if x.strip()]
-    at = next((i for i, x in enumerate(lines) if re.match(DEAL, x)), None)
-    asks = next((i for i, x in enumerate(lines) if re.match(r'\W*(?:заявк|запрос|заказ|поручени|перевозка\s+(?:груза\s+)?(?:№\s*)?\d|письмо|просьба|инструкци|отгрузочн|request|booking|shipping|order|re:|fw|тема|кому:|от:)', x)), None)
-    return at is not None and (asks is None or at < asks) and at < 12
+GOODS = re.compile(r'(?:^|[.;|(]\s*)\W*(?:\d{1,2}[.)]\s*)?(?:(?:наименование|описание|вид|род)\s+(?:груза|товара)|наименование|груз|товар|номенклатура|commodity|description(?: of goods)?|goods|cargo)\s*(?:\([^)]*\)\s*)?(?:[:|]|\s[–—-]\s)\s*([^|;]*[а-яa-z]{3}[^|;]*)')
 
 
-def empty(docs):
-    """Везут порожние контейнеры или груз: ('Да' | 'Нет', (файл, строка), точно ли) или None. В договоре и тарифах порожние упоминаются всегда, поэтому решают письма и заявки."""
+def empty(docs, cargo=''):
+    """Везут порожние контейнеры или груз: ('Да' | 'Нет', (файл, строка), точно ли) или None. В договоре и тарифах порожние упоминаются всегда, поэтому решают письма и заявки. cargo: груз, который назвал ИИ."""
     asks = [(n, t) for n, t in docs if not deal(t)]
     form = [((n, x), bool(re.match('порожн|пуст', m[1]))) for n, t in asks for x in t.split('\n') if (m := re.search(r'(?:контейнер\w*|состояни\w*|статус\w*|груж[её]н\w*\s*(?:/|или)\s*порожн\w*|порожн\w*\s*(?:/|или)\s*груж[её]н\w*)\s*(?:\([^)]*\)\s*)?[:|–—-]\s*(порожн\w*|пуст(?:ой|ые)|груж[её]н\w*)\b(?!\s*(?:/|или))', low(x)))]
     if form and len({x for _, x in form}) == 1:  # бланк: «Состояние контейнеров: порожние», «Порожний/гружёный: гружёный»
         return ('Да' if form[0][1] else 'Нет'), form[0][0], True
     if not any('порожн' in low(t) for _, t in docs):
         return 'Нет', ('', ''), False
+    lines, bare = [(n, x) for n, t in asks for x in t.split('\n')], r'порожн|пуст(?:ой|ые|ых|ым)|\bempty|\bempties'
+    named = [(place, m[1], re.split(r'[,.(]', m[1])[0]) for place in lines if (m := GOODS.search(low(place[1])))]
+    if place := next((p for p, whole, first in named if re.search(bare, first) or re.search('контейнер|container', first) and re.search(bare, whole)), None):  # «Груз: порожние контейнеры»
+        return 'Да', place, True
+    known = [w[:6] for w in re.findall('[а-яёa-z]{4,}', low(cargo))] if not re.search(bare + '|контейнер|container', low(cargo)) else []
+    loaded = next((p for p, _, first in named if not re.search(r'контейнер|container|\bнет\b|без груза|отсутств', first)), None) or next((p for p in [(n, x) for n, t in docs for x in t.split('\n')] if any(re.search(rf'(?<![а-яёa-z]){re.escape(w)}', low(p[1])) for w in known)), None)
+    if loaded:  # «Груз: кирпич. Порожние контейнеры подайте 5 августа»
+        return 'Нет', loaded, True
+    papers = [(n, t) for n, t in docs if not deal(t) or re.match(r'\W*спецификац', low(t))]
+    box, place, batch = weights(papers)
+    heavy = {'net_kg', 'gross_kg'} & set(place) or any(x[0] > 5000 and not re.search(r'тар[аыуе]\b|порожн|\btare', low(x[2])) for k in ('net_kg', 'gross_kg', 'cargo_kg') for x in [*([box[k]] if k in box else []), *batch.get(k, {}).values()]) \
+        or any(t['sums'].get('net_kg', 0) > 5500 * len(t['rows']) for t in tables(papers))  # «2 x 20DC, 24 mt net», «20 big bags of 1.2 mt net», таблица с весами: в письме есть вес груза
     goods = next(((n, x) for n, t in asks for x in t.split('\n') if re.search(r'вэд|\bhs\b|нетто|\bn\.?w\b', low(x)) and re.search(r'\d{4}', re.sub(r'\s', '', x))), None)
     hollow = next(((n, x) for n, t in asks for x in t.split('\n') if not re.search(r'порожн\w*\s*(?:/|или)\s*груж|груж[её]н\w*\s*(?:/|или)\s*порожн', low(x)) and re.search(r'порожн\w+\s+(?:\S+\s+){0,3}?(?:контейнер|парк|кти?к|кцт)|контейнер\w*\s+порожн|порожний\s+(?:парк|рейс|пробег)', low(x)) and not re.search(r'после выгрузк|после разгрузк|включ|возврат\w* порожн|порожн\w*(?: контейнер\w*)?(?: нам)?(?: сейчас)? не\b|(?:\bне|кроме|без) порожн|прибыти\w* порожн|(?:подач\w*|подать|выдач\w*|завоз\w*) порожн', low(x))), None)
-    if goods and not hollow:
-        return 'Нет', ('', ''), True
+    if (goods or heavy) and not hollow:
+        return 'Нет', ('', ''), bool(goods)
     if not hollow and not goods:  # «Просим организовать возврат порожних контейнеров», а груза нет
         hollow = next(((n, x) for n, t in asks for x in t.split('\n') if re.search(r'(?:прос\w+|организ\w+|заявк\w+|нужно|надо|необходимо)\s+(?:[а-я]+\s+){0,3}(?:возврат|вывоз|перевоз|отправ|верн|вывез)\w*\s+(?:[а-я\d]+\s+){0,2}порожн', low(x)) or re.search(r'^\W*(?:возврат|возвраща|вывоз|вывез|перегон|отправ|перевоз|подсыл)\w*\s+(?:[а-я\d]+\s+){0,2}порожн', low(x)) and not re.search(r'за сч[её]т|включ|вход[ия]т|в течени|не позднее|обяз|бесплатн|груз\w*\s*[:|]', low(x))), None)
-    return ('Да', hollow, not goods) if hollow else None
+    if not hollow and not goods and not any(re.search(r'(?:груз|товар|наименование)\w*(?:\s+груз\w*)?\s*[:|]', low(t)) for _, t in asks) and any(re.search(r'отправ|верн|вывез|перевез|перегна|забра', low(t)) for _, t in asks):
+        hollow = next(((n, x) for n, t in asks for x in t.split('\n') if re.search(r'(?:остал|стоят|скопил|простаива|освобод|числ|наход|накопил)\w*\s+(?:[а-я]+\s+){0,3}порожн\w+\s+(?:[а-я]+\s+)?(?:контейнер|ктк)', low(x))), None)  # «после выгрузки остались наши порожние контейнеры, их надо отправить обратно»
+    return ('Да', hollow, not goods and not heavy) if hollow else None
 
 
 CODES = (('tnved', r'[тt][нh]\W{0,3}вэд|\bh\.?s\.?(?:\W{0,2}code)?\b|\bcn\W?code|\bhts\b|commodity code|tariff code|код товара|海关编码|编码'), ('gng', r'\bгнг\b|\bnhm\b'), ('etsng', r'\bетснг\b'))
@@ -624,7 +780,7 @@ ROW = re.compile(rf'^[\s\d.)•*–—-]*{CHAIN.pattern}\s*[:;,–—-]?\s*(?P<s
 
 
 def station(x):
-    """Название станции без «ст.», сетевого кода, пометки «(экспорт)» и начала следующего предложения."""
+    """Название станции без «ст.», сетевого кода, пометки «(экспорт)» и начала следующего предложения. «Достык (эксп.)» остаётся: так пишут и в самих поручениях."""
     x = re.sub(WAY_NOTE, '', x)
     if inner := re.fullmatch(r'\W*[А-ЯЁA-Z][^()\d]{1,40}\(\s*(?:ж/?д\.?\s*)?ст(?:анция|\.)\s*([^()]{3,40}?)\s*\)\W*', x):  # «Воронеж (ст. Придача)»
         x = inner[1]
@@ -632,7 +788,7 @@ def station(x):
     return re.sub(rf'^\W*{KIND}(?:(?:Маршрут\w*|Направлени\w*|Путь|По|От|Из|До|Rout(?:e|ing)|Rail|From)\s+)?{KIND}', '', x).strip(' .')
 
 
-WAY_NOTE = r'\s*\((?:экспорт|импорт|транзит|туда|обратно|export|import|transit|eastbound|westbound)[^)]*\)'
+WAY_NOTE = r'\s*\((?:(?:эксп(?!\.?\))|имп|транзит|туда|обратно|export|import|transit|eastbound|westbound)[^)]*|[А-ЯЁ]{2,4}|[^)]{0,25}(?:ж\.?\s?/?\s?д\.?|железн\w+ дорог\w*))\)'
 
 
 def root(x):
@@ -684,12 +840,27 @@ SAID = [(re.compile(rf'(?:{a})\W{{1,3}}({STATION})'), n) for a, n in (
     (r'(?:[Сс]танци[яи]|[Сс]т\.) (?:назначения|выгрузки)|[Пп]орт (?:назначения|выгрузки)|(?:до|на) станци[июя]|(?:до|на) ст\.|в порт', 1))]
 
 
+def one_case(text):
+    """Письмо целиком прописными буквами"""
+    big = len(re.findall('[А-ЯЁA-Z]', text))
+    return big > 60 and big > 5 * len(re.findall('[а-яёa-z]', text))
+
+
+def known_stops(docs):
+    """Станции из тарифов, длинные названия вперёд"""
+    return sorted({s for w in routes([d for d in docs if deal(d[1])]) for s in w[0]}, key=len, reverse=True)
+
+
 def ends(docs):
     """Откуда и куда едет груз по заявке: ([станции отправления], [станции назначения]). Тарифы и договоры не в счёт."""
-    out = [], []
+    out, stops = ([], []), known_stops(docs) if any(one_case(t) for _, t in docs) else []
     for name, text in docs:
         if deal(text):
             continue
+        if one_case(text):
+            text = text.lower()
+            for s in stops:
+                text = re.sub(rf'(?<![\w-]){re.escape(s.lower())}(?![\w-])', s, text)
         for line in text.split('\n'):
             cells = _cells(line) or [x.strip() for x in line.split(':', 1)]
             for label, value in zip(cells, cells[1:]):

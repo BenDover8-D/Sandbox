@@ -17,7 +17,9 @@ import pypdfium2
 import xlrd
 from PIL import Image, ImageOps
 
+import bukvy
 import formaty
+import foto
 import ramki
 import stolbcy
 
@@ -193,7 +195,7 @@ def _tsv(image, sure):
 
 def ocr(image):
     """Страница скана для stolbcy.join: строки слов, таблицы, размер шрифта"""
-    image = ImageOps.exif_transpose(image).convert('L')
+    image = foto.sheet(ImageOps.exif_transpose(image).convert('L'), 3000)
     if max(image.size) < 1800:  # мелкие фото читаются лучше после увеличения
         k = 1800 / max(image.size)
         image = image.resize((int(image.width * k), int(image.height * k)))
@@ -212,8 +214,10 @@ def _page_words(image):
     for sheet, starts in ramki.column(pictures):
         texts = [[] for _ in starts]
         for top, bottom, words in _tsv(sheet, sure):
-            texts[max(0, bisect.bisect(starts, (top + bottom) / 2) - 1)].append(' '.join(w[0] for w in words))
+            texts[max(0, bisect.bisect(starts, (top + bottom) / 2) - 1)].append((' '.join(w[0] for w in words), words[0][1] - ramki.GAP, words[-1][2] - ramki.GAP))
         cells += texts
+    pad = min((x[1] for c in cells for x in c), default=0)
+    cells = [stolbcy.mended([(t, b - a) for t, a, b in c], p.width - 2 * max(0, pad)) for c, p in zip(cells, pictures)]
     lines = _tsv(image, sure)
     em = 1.4 * statistics.median([b - a for a, b, _ in lines] or [30])
     return (lines, [(top, [[[] if c is None else cells[c] for c in row] for row in rows]) for top, *_, rows in tables], em), sure
@@ -231,16 +235,32 @@ def _russian(text):
     return ''.join(bytes([ord(c)]).decode('cp1251', 'replace') if 127 < ord(c) < 256 else c for c in text) if strange > 20 and strange > len(re.findall('[a-zA-Zа-яА-Я]', text)) else text
 
 
+def _mended(page, t, texts):
+    """Слова, оборванные в узких ячейках, снова целые."""
+    torn = lambda c: len(c) > 1 and any(a.strip() and b.strip() and len(a.split()[-1] + b.split()[0]) >= max(map(len, c)) for a, b in zip(c, c[1:]))
+    if not any(torn(c) for row in texts for c in row):
+        return texts
+    pad = min((min(w['x0'] for w in inside) - box[0] for r in t.rows for box in r.cells if box and (inside := [w for w in page.extract_words(x_tolerance=1.5) if box[0] <= w['x0'] < box[2] and box[1] <= w['top'] < box[3]])), default=0) if len(texts) * len(texts[0]) < 200 else 5
+    for r, row in zip(t.rows, texts):
+        for i, (box, c) in enumerate(zip(r.cells, row)):
+            if box and torn(c):
+                seen = page.crop(box, strict=False).extract_text_lines(x_tolerance=1.5, strip=True, return_chars=False)
+                if [x['text'] for x in seen] == [x.strip() for x in c if x.strip()]:
+                    row[i] = stolbcy.mended([(x['text'], x['x1'] - x['x0']) for x in seen], box[2] - box[0] - 2 * max(0, pad))
+    return texts
+
+
 def _page(page):
     """Страница PDF для stolbcy.join. Таблицы в рамках читаются по ячейкам, остальное складывается из слов."""
     words = page.extract_words(x_tolerance=1.5)
     if not words:
         return [], [], 10
     em, tables = statistics.median(w['bottom'] - w['top'] for w in words), []
-    if 5 < len(page.edges) < 5000:
+    if 4 < len(page.edges) < 5000:
         for t in page.find_tables():
             if max(len(r.cells) for r in t.rows) > 1 and sum(map(bool, t.cells)) > 1:
-                tables.append((t.bbox, [[_russian(c or '').split('\n') for c in row] for row in t.extract(x_tolerance=1.5)]))
+                texts = [[_russian(c or '').split('\n') for c in row] for row in t.extract(x_tolerance=1.5)]
+                tables.append((t.bbox, _mended(page, t, texts)))
     inside = lambda w, box: box[0] <= (w['x0'] + w['x1']) / 2 <= box[2] and box[1] <= (w['top'] + w['bottom']) / 2 <= box[3]
     rest = [(w['text'], w['x0'], w['x1'], w['top'], w['bottom']) for w in words if not any(inside(w, box) for box, _ in tables)]
     return stolbcy.lines(rest, em), [(box[1], rows) for box, rows in tables], em
@@ -419,7 +439,7 @@ def read(name, data):
         raise ReadError('файл закрыт паролем. Снимите пароль и пришлите ещё раз.') from e
     except Exception as e:
         raise ReadError('файл не открывается. Возможно, он повреждён или защищён паролем.') from e
-    text = re.sub(r'[ \t\u00a0]{3,}', '  ', clean(formaty.signs(text)))
+    text = re.sub(r'[ \t\u00a0]{3,}', '  ', clean(formaty.signs(bukvy.scanned(text) if scan else text)))
     text = re.sub(r'\n\s*\n+', '\n', text).strip()
     if not text:
         raise ReadError('в файле не нашлось текста.')

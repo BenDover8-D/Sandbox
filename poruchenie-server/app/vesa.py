@@ -5,7 +5,7 @@ from check import digits
 from sroki import COUNT, latest
 from strany import NTH, RUB, low
 
-PLACES = (r'(?<!в)(?!(?<=на )месте)мест(?!н|о[а-я])|меш(?:к|ок)|кип(?!р|я)|рулон|пач[ек]|пакет|пал+ет|поддон|короб|ящик|боч(?:к|ек)|бэг|барабан|канистр|связ[ок]|бухт|бобин|\bкор\b|\bпал\b'
+PLACES = (r'(?<!в)(?!(?<=на )месте)мест(?!н|о[а-я])|меш(?:к|ок)|кип(?!р|я)|рулон|пач[ек]|пакет|пал+ет|поддон|короб|упаковок|\bкарт(?:онов|оны)?\b\.?(?! \d)|ящик|боч(?:к|ек)|бэг|барабан|канистр|связ[ок]|бухт|бобин|\bкор\b|\bпал\b'
           r'|\bctns?\b|\bplts?\b|cartons|cases|packages|\bpkgs?\b|pallets|\bbags\b|drums|\brolls\b|bales|crates|bundles|\bcoils\b')
 NET = r'нетто|\bn\.? ?w\b|\bnet\b|чист\w+ (?:вес|масс)\w*|(?:вес|масс)\w* чист\w+|\bчистый(?=\W{0,3}\d)|без (?:учета )?упаковк\w*(?=\W{0,3}(?:кг|т|тонн\w*)?\W{0,4}\d)'
 GROSS, TARE = r'брутто|\bg\.? ?w\b|\bgross\b|\b(?:с учетом|вместе с|с) (?:упаковк\w*|грузом)(?=\W{0,3}(?:кг|т|тонн\w*)?\W{0,4}\d)', r'\bтара|(?<!учетом )(?<!учета )(?<!включая )(?<!без )\bтары|\bтаре|собственн\w+ (вес|масс)|\btare\b'
@@ -246,6 +246,8 @@ def weights(docs):
                         if kind and (';' in t[b:m.start()] or t[b:m.start()].count('|') > 1 or m.start() - b > 60):
                             kind = None
                     n, sign = _kg(m), re.search(rf'({PIECE}|контейнер\w*|ктк)(?:\s+[xх]|\s*[×*])\s*$|=\s*$', t[:m.start()])
+                    if n <= 60 and re.search(r'(?:вес|масса)\s+(?:сам\w+\s+|одн\w+\s+|кажд\w+\s+|пуст\w+\s+)?(?:поддон|пал+ет)\w*\W{0,4}$', t[:m.start()]):  # столько весит пустой поддон, а не груз на нём
+                        continue
                     owner = sign and ('все' if not sign[1] else 'контейнер' if re.match('контейнер|ктк', sign[1]) else 'место') or next((who for a, b, who in spans if a <= m.start() < b), None) or _owner(t, m.start(), m.end(), marks, near if kind and not re.search(WHOLE, t) else '')
                     if owner == 'все' and re.search(rf'{PIECE}\s+общ(?:им|ей)\s+(?:вес|масс)\w+\W*$', t[:m.start()]):
                         owner = next((x[2] for x in reversed(marks) if x[0] < m.start() and x[2] != 'все'), owner)
@@ -255,7 +257,10 @@ def weights(docs):
                         owner = ''
                     if owner == 'место' and n > 30500:
                         owner = ''
-                    whole, boxed_ = owner == 'все', bool(re.search(WITH_BOX, t[max(0, m.start() - 60, numbers[i - 1].end() if i else 0):m.start()] + '|' + t[m.end():m.end() + 25])) and 'без ' not in t[max(0, m.start() - 30):m.end() + 12]
+                    then = re.search(WITH_BOX, t[m.end():m.end() + 25])
+                    if then and re.search(r'[,;|]', t[m.end():m.end() + then.start()]) and re.match(r'[^\d;|]{0,45}\d', t[m.end() + then.end():]):  # «нетто 25 200 кг на контейнер, VGM каждого контейнера 29 460 кг»: VGM относится к следующему числу
+                        then = None
+                    whole, boxed_ = owner == 'все', bool(then or re.search(WITH_BOX, t[max(0, m.start() - 60, numbers[i - 1].end() if i else 0):m.start()])) and 'без ' not in t[max(0, m.start() - 30):m.end() + 12]
                     if boxed_ and kind != 'tare_kg' and (whole or not owner) and n > (3000 if re.search(r'\bvgm\b|контейнер|container', t) else 32500):
                         batch.setdefault('with_box', {}).setdefault(n, (n, name, line, whole))
                     elif kind in ('net_kg', 'gross_kg') and (whole or not owner) and n >= 100:
@@ -310,7 +315,13 @@ def _counts(t, marks):
             if any(a < y and x < b for x, y in taken) or not 0 < (n := amount(m[1])) <= 10 ** 6 or re.search(INSIDE, t[:a]):  # 9405110090 это код товара
                 continue
             taken.append((a, b))
+            if re.search(r'(?<![а-я])(?:до|не более|не больше|не свыше|максимум|макс\.?|max\.?|up to)\s+$', t[:a]):  # «в контейнер войдёт до 26 паллет» это предел
+                continue
             if re.search(r'(?<!состоит )(?<!состоящая )(?<!состоящей )(?<!состоящую )\bиз\s+$', t[:a]) and re.search(r'\d', t[b:]):  # «из 60 пачек готовы 48»
+                continue
+            if (kit := re.search(r'(?<!в )(?<!на )\bкажд(?:ый|ая|ое)\s+(?!контейнер|ктк|вагон|платформ)([а-я-]{4,})(?:\s+[а-я]+){0,3}\s+(?:в|на|из)\s+$', t[:a])):  # «4 комплекта, каждый комплект упакован в 3 ящика»: ящиков всего 12
+                if not re.match(PIECE, kit[1]) and (sets := re.search(rf'(?<![\d.,/№-])(?<!\d )({INTEGER})\s+(?:[а-я]+\s+){{0,2}}{kit[1][:5]}', t[:kit.start()])):
+                    out.append((amount(sets[1]) * n, 'все'))
                 continue
             by = bool(re.search(r'\bпо\s+$', t[:a]))
             if by and out and _owner(t, a, b, marks) != 'контейнер' and re.fullmatch(rf'\s*[а-я-]*\s*{PIECE}\s+по\s+', t[taken[-2][1]:a] if len(taken) > 1 else ''):
@@ -357,7 +368,7 @@ def listed(docs):
     out = []
     for name, text in docs:
         lines = text.split('\n')
-        found = [(x, m[1]) for x in lines if ' | ' not in x and (m := re.match(r'\W*(?:(?:контейнер|ктк|конт\.|container|cntr)\s*(?:№|no\.?|#)?\s*(?:\d{1,2}|[a-z]{4}\s?\d{7})|(?:\d{1,2}(?:\s*-?\s*(?:й|ый|ой|ий))?|' + NTH + r')\s+(?:контейнер|ктк)|(?:\d{1,2}[.)]\s*)?[a-z]{3}u\s?\d{7}(?=\s+[а-яa-z(]|\W))\s*(?:\([^)]*\)\s*)?(?:[:.)–—,-]|(?<=\d)\s)\s*(.*\d.*)', low(x)))]
+        found = [(x, m[1]) for x in lines if x.count(' | ') < 2 and (m := re.match(r'\W*(?:(?:контейнер|ктк|конт\.|container|cntr)\s*(?:№|no\.?|#)?\s*(?:\d{1,2}|[a-z]{4}\s?\d{7})|(?:\d{1,2}(?:\s*-?\s*(?:й|ый|ой|ий))?|' + NTH + r')\s+(?:контейнер|ктк)|(?:\d{1,2}[.)]\s*)?[a-z]{3}u\s?\d{7}(?=\s+[а-яa-z(]|\W))\s*(?:\([^)]*\)\s*)?(?:[:.)–—,|-]|(?<=\d)\s)\s*(.*\d.*)', low(x)))]
         boxes = len(found) > 1
         if not boxes:  # «1) 20 мест, 25 000 кг нетто», «2) …»
             found = [(x, m[1]) for x in lines if ' | ' not in x and (m := re.match(rf'\W*\d{{1,2}}[.)]\s+(?=.*{PIECE})(?=.*{WEIGHT})(.*)', low(x)))]

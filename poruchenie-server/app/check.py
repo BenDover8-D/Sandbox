@@ -2,6 +2,8 @@
 import re
 from datetime import date
 
+import opechatki
+import tovary
 from fields import COUNTRY, DATES, DIGITS, FIELDS, NAMES, NUMBERS
 from strany import COUNTRIES, LETTERS, RUB, TITLES, country, low, named
 
@@ -144,7 +146,7 @@ def spelled(value, docs):
     for w in re.findall('[А-ЯЁа-яёA-Za-z-]{5,}', value) if len(value.split()) > 1 else ():
         if low(w) not in words:
             near = [x for x in words if x[0] == low(w)[0] and _slip(low(w), x)]
-            if len(near) != 1:
+            if len(near) != 1 or country(w) and not country(near[0]):  # «Воронеж» у ИИ, а в скане «Воронех»: ошибся не ИИ
                 return None
             out = out.replace(w, near[0].capitalize() if w[1:].islower() and w[0].isupper() else near[0] if w.islower() else words[near[0]])
     return out if out != value and squash(out) in squash(text) else None
@@ -229,7 +231,11 @@ def fields(answer, docs):
             value = str(full[0])
         place = locate(key, value, docs)
         if not place and key not in DATES + NUMBERS + DIGITS + COUNTRY + ('empty',) and (right := spelled(value, docs)):
-            value, place = right, locate(key, right, docs)
+            place = locate(key, right, docs)
+            if key == 'cargo' and any(x != y and not tovary.known(y) and (tovary.known(x) or opechatki.odd(y) and not opechatki.odd(x)) for x, y in zip(re.findall(r'[^\W\d_]+', value), re.findall(r'[^\W\d_]+', right))):  # «ткпнь полиэфирная» в письме это опечатка, а ИИ написал верно
+                out[key] = {'value': value, 'status': 'check', 'file': place[0] if place else '', 'line': place[1].strip()[:300] if place else '', 'note': f'в документе написано «{right[:80]}»: сверьте'}
+                continue
+            value = right
         if key in ('number', 'date') and not (place and re.search('поручени', place[1], re.I)):
             # номер и дату заявки или договора ИИ принимает за номер и дату поручения
             out[key] = {'value': '', 'status': 'missing', 'file': '', 'line': '', 'note': 'в документах не указано, впишите сами'}
@@ -264,6 +270,8 @@ def containers(docs):
         for line in text.split('\n'):
             found = list(re.finditer(r'(?<![A-ZА-Я])([A-ZАВСЕНКМОРТХУ]{3}[UJZ])[ -]?(\d{6})[ -]?(\d)(?!\d)', line))
             for m in found:
+                if re.search(r'(?:коносамент|накладн|смгс|букинг|брон[ьи]|booking|waybill|bill of lading|\bb/?l)\w*\W{0,4}(?:№|no\b\.?|number)?\W{0,4}$', line[:m.start()].lower()):  # «Коносамент № MEDU1234567» это не контейнер
+                    continue
                 number = m[1].translate(LOOKALIKE) + m[2] + m[3]
                 rest = line[m.end():]
                 kg = [n for n in (to_number(x) for x in re.findall(r'\d{1,3}(?:[ \u00a0]\d{3})+|\d+(?:[.,]\d+)?', rest))

@@ -196,3 +196,14 @@ def test_scan_on_its_side(angle):
     Image.open(path).rotate(angle, expand=True).save(out, 'JPEG', quality=95)
     seen = reader.read('скан.jpg', out.getvalue())[0]
     assert 'Заявка № 1207 от 09.08.2027' in seen and 'Отправитель: АО «Пермская Бумага Тест»' in seen
+
+
+def test_table_of_one_row_in_pdf():
+    """Тариф одной строкой в рамке: число не смешивается с соседней ячейкой."""
+    assert 'Силикатная – Забайкальск – Чэнсян, 40 футов | гружёный 232 000 рублей, порожний 74 000 рублей.' in text('odna_stroka.pdf').split('\n')
+
+
+def test_words_broken_inside_narrow_cells_of_pdf():
+    head, row = (next(x for x in text('uzkie_yachejki.pdf').split('\n') if x.startswith(y)) for y in ('№ п/п', '1 | '))
+    assert head.count(' | ') == row.count(' | ') == 14 and 'Дата погрузки | Грузоотправитель' in head
+    assert '| 07.06.2027 |' in row and 'Стекло листовое | 36 | 72,5 | 74,3 | 3 |' in row and 'ул. Стекольная-Тестовая, 2' in row

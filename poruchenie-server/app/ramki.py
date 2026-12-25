@@ -102,7 +102,10 @@ def read(image):
     return image, tables, pictures
 
 
-def column(pictures, gap=36, limit=30000):
+GAP = 36  # поле вокруг каждой ячейки
+
+
+def column(pictures, gap=GAP, limit=30000):
     """Ячейки одна под другой: [(картинка, [где по высоте начинается каждая ячейка])]"""
     out, part, high = [], [], 0
     for p in [*pictures, None]:
