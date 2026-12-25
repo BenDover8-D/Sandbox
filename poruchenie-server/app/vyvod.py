@@ -262,7 +262,10 @@ def _cargo(found, docs, numbers, value, number, sure, literal):
                 else:
                     settle(key, tare * count, f'порожние контейнеры, вес это их тара: {human(tare)} кг × {human(count)}', ('', ''), {tare})
         return
-    if (whole := uliki.packages(docs)) and 'places' not in one and (not sure('places') or number('places') == count):
+    whole = uliki.packages(docs)
+    if any('places' in t['sums'] for t in [*boxed, *many]):  # в таблице есть столбец мест: «Поддоны деревянные | 441520» это груз и его код
+        whole = {n: x for n, x in whole.items() if ' | ' not in x[2]}
+    if whole and 'places' not in one and (not sure('places') or number('places') == count):
         n, *place = whole.get(number('places')) or next(iter(whole.values()))
         if len(whole) == 1:
             literal('places', n, place)
@@ -285,6 +288,8 @@ def _cargo(found, docs, numbers, value, number, sure, literal):
             ways.append((one['cargo_kg'][0] * count, f'{human(one["cargo_kg"][0])} кг в одном контейнере × {human(count)}, нетто это или брутто, не сказано', one['cargo_kg'][1:]))
         wrong = {*(traps if key != 'places' else {count}), *(t['same'].get(key) for t in many if len(t['rows']) > 1), *([one[key][0]] if key in one and (count or 0) > 1 else []),
                  *([piece[key][0], piece[key][0] * (count or 1)] if key in piece else []), *([one['with_box'][0], one['with_box'][0] * (count or 1)] if 'with_box' in one else [])}
+        if key == 'places':  # 9405110090 это код товара, а не места
+            ways = [w for w in ways if w[0] <= 10 ** 6]
         if key != 'places' and count and value('empty') != 'Да':  # больше 30 т в контейнер не положить: значит, множитель чужой
             ways = [w for w in ways if w[0] / count <= HEAVY]
         if key != 'places' and not ways and count and (total := batch.get('row', {}).get((key, count))):

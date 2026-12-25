@@ -240,7 +240,7 @@ def test_archive_on_the_page(server):
     send = lambda path, name, data: call('POST', path, data, {'X-Name': urllib.parse.quote(name)})
     _, files, _ = load('b')
     status, answer = send('/api/file', 'Перевозка.zip', archive({('Заявка 118/' + n).encode('cp866'): d for n, d in files.items()} | {'акт.doc'.encode('cp866'): b'1'}))
-    assert status == 200 and json.loads(answer)['bad'] == ['акт.doc: старый формат Word. Откройте файл в Word и сохраните как .docx или PDF.']
+    assert status == 200 and json.loads(answer)['bad'] == ['акт.doc: файл не открывается. Возможно, он повреждён или защищён паролем.']
     docs = json.loads(call('GET', '/api/state')[1])['docs']
     assert [x['name'] for x in docs] == list(files) and {x['folder'] for x in docs} == {'Заявка 118'}
     status, answer = send('/api/file', 'x.zip', archive({b'x.txt': b'1'}, flag=1))

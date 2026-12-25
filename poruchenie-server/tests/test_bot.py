@@ -66,7 +66,7 @@ def test_archive_in_chat(chat, monkeypatch):
     zipped = archive({('Заявка 118/' + n).encode('cp866'): d for n, d in files.items()} | {'акт.doc'.encode('cp866'): b'1'})
     tg.write(ANNA, file=('Перевозка.zip', zipped))
     text = tg.wait(ANNA, f'документов: {len(files)}')['text']
-    assert text.count('папка «Заявка 118»') == len(files) and 'Не прочитал:\n• акт.doc: старый формат Word' in text
+    assert text.count('папка «Заявка 118»') == len(files) and 'Не прочитал:\n• акт.doc: файл не открывается' in text
     tg.write(ANNA, bot.FILL)
     tg.wait(ANNA, 'Документы я забыл')
     tg.write(ANNA, file=('x.zip', archive({b'x.txt': b'1'}, flag=1)))

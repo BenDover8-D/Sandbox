@@ -305,7 +305,7 @@ def _counts(t, marks):
                rf'{PIECE}(?:\s*\([^)\d]*\))?(?:,\s*(?:шт\w*\.?|всего|итого|ед\w*\.?))?[^|\d.;,()№]{{0,40}}?\s*(?:[|:=–—-]\s*)?(?<!\d )({INTEGER})\s*(?:шт\b)?{NOT_COUNT}(?!\s+{word}{PIECE})'):
         for m in re.finditer(rx, t):
             a, b = m.span(1)
-            if any(a < y and x < b for x, y in taken) or not (n := amount(m[1])) or re.search(INSIDE, t[:a]):
+            if any(a < y and x < b for x, y in taken) or not 0 < (n := amount(m[1])) <= 10 ** 6 or re.search(INSIDE, t[:a]):  # 9405110090 это код товара
                 continue
             taken.append((a, b))
             by = bool(re.search(r'\bпо\s+$', t[:a]))

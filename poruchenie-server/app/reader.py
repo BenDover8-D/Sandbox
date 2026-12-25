@@ -10,20 +10,20 @@ import unicodedata
 import zipfile
 import zlib
 
-import docx
 import openpyxl
 import pdfplumber
 import pypdfium2
 import xlrd
-from docx.table import Table
-from docx.text.paragraph import Paragraph
 from PIL import Image, ImageOps
 
+import formaty
 import ramki
 import stolbcy
 
-IMAGES = ('.jpg', '.jpeg', '.png', '.tif', '.tiff', '.bmp')
-SUPPORTED = ('.pdf', '.docx', '.xlsx', '.xlsm', '.xls', '.txt', '.csv') + IMAGES
+IMAGES = ('.jpg', '.jpeg', '.jfif', '.png', '.tif', '.tiff', '.bmp', '.webp')
+OFFICE = ('.docx', '.docm', '.doc', '.rtf', '.xlsx', '.xlsm', '.xls', '.txt', '.csv', '.htm', '.html')
+MAIL = ('.eml', '.msg', '.mht', '.mhtml')
+SUPPORTED = ('.pdf',) + OFFICE + IMAGES
 MAX_FILE, MAX_UNZIPPED, MAX_ZIPPED = 50 * 1024 * 1024, 200 * 1024 * 1024, 200  # размер одного файла, всех вместе и сколько файлов может быть в архиве
 MAX_SCAN_PAGES = 40
 WORKERS = max(1, (os.cpu_count() or 4) // 2)  # столько страниц распознаётся сразу, остальной процессор остаётся другим программам
@@ -63,17 +63,67 @@ def _zip_name(i):
     return unicodedata.normalize('NFC', name.replace('\\', '/'))
 
 
+def _logo(name, data):
+    """Картинка из подписи письма: логотип, значок, полоска."""
+    if not name.lower().endswith(('.gif', *IMAGES)):
+        return False
+    try:
+        with Image.open(io.BytesIO(data)) as image:
+            return min(image.size) <= 400
+    except Exception:
+        return name.lower().endswith('.gif')
+
+
 def unpack(name, data):
-    """([(имя, содержимое, папка внутри архива)], [что пропущено и почему]). Обычный файл возвращается как есть. Архив раскрывается только в памяти."""
+    """([(имя, содержимое, папка внутри архива)], [что пропущено и почему]). Обычный файл возвращается как есть. Архив раскрывается только в памяти.
+    Письмо .eml или .msg раскрывается так же: его текст и каждое вложение становятся отдельными документами."""
     ext = os.path.splitext(name)[1].lower()
     if ext in ('.rar', '.7z', '.tar', '.gz', '.tgz'):
         raise ReadError(f'архивы {ext} программа не открывает. Сделайте обычный архив ZIP или пришлите сами файлы.')
-    if ext != '.zip':
+    if ext not in ('.zip', *MAIL):
         return [(file_name(name), data, '')], []
     files, bad, left = [], [], MAX_UNZIPPED
 
-    def walk(data, where, depth):
+    def take(title, got, folder, depth):
         nonlocal left
+        left -= len(got)
+        if left < 0:
+            raise ReadError(f'в архиве больше {MAX_UNZIPPED // 1024 ** 2} МБ файлов. Разделите его на части.')
+        if len(got) > MAX_FILE:
+            bad.append(f'{title}: файл больше {MAX_FILE // 1024 ** 2} МБ')
+        elif title.lower().endswith(('.zip', *MAIL)):
+            if not depth:
+                bad.append(f'{title}: архив внутри архива слишком глубоко')
+                return
+            try:
+                if title.lower().endswith('.zip'):
+                    walk(got, [*folder, os.path.splitext(title)[0]], depth - 1)
+                else:
+                    post(title, got, folder, depth - 1)
+            except ReadError as e:
+                if left < 0 or len(files) + len(bad) >= MAX_ZIPPED:
+                    raise
+                bad.append(f'{title}: {e}')
+        else:
+            files.append((title, got, ' / '.join(folder)[-150:]))
+
+    def post(title, data, folder, depth):
+        try:
+            text, inside = formaty.mail(title, data)
+        except Exception as e:
+            raise ReadError('письмо не открывается, возможно, оно повреждено.') from e
+        if text.strip():
+            files.append((os.path.splitext(title)[0] + '.txt', text.encode('utf-8', 'ignore'), ' / '.join(folder)[-150:]))
+        for n, got in inside:
+            n = file_name(n)
+            if n.lower() == 'winmail.dat':
+                bad.append(f'{n}: вложения спрятаны внутри, попросите прислать их ещё раз обычным письмом')
+            elif got and not n.lower().endswith(('.p7s', '.ics', '.vcf', '.asc')) and not _logo(n, got):
+                if len(files) + len(bad) >= MAX_ZIPPED:
+                    raise ReadError(f'в письме больше {MAX_ZIPPED} файлов.')
+                take(n, got, folder, depth)
+
+    def walk(data, where, depth):
         try:
             z = zipfile.ZipFile(io.BytesIO(data))
         except (zipfile.BadZipFile, ValueError, OSError) as e:
@@ -93,26 +143,13 @@ def unpack(name, data):
             except (NotImplementedError, zipfile.BadZipFile, zlib.error, EOFError, OSError, RuntimeError):
                 bad.append(f'{title}: не распаковывается')
                 continue
-            left -= len(got)
-            if left < 0:
-                raise ReadError(f'в архиве больше {MAX_UNZIPPED // 1024 ** 2} МБ файлов. Разделите его на части.')
-            if len(got) > MAX_FILE:
-                bad.append(f'{title}: файл больше {MAX_FILE // 1024 ** 2} МБ')
-            elif title.lower().endswith('.zip'):
-                if depth:
-                    try:
-                        walk(got, [*folder, os.path.splitext(title)[0]], depth - 1)
-                    except ReadError as e:
-                        if left < 0 or len(files) + len(bad) >= MAX_ZIPPED:
-                            raise
-                        bad.append(f'{title}: {e}')
-                else:
-                    bad.append(f'{title}: архив внутри архива слишком глубоко')
-            else:
-                files.append((title, got, ' / '.join(folder)[-150:]))
-    walk(data, [], 2)
+            take(title, got, folder, depth)
+    if ext == '.zip':
+        walk(data, [], 2)
+    else:
+        post(file_name(name), data, [], 2)
     if not files and not bad:
-        raise ReadError('архив пустой.')
+        raise ReadError('архив пустой.' if ext == '.zip' else 'в письме нет ни текста, ни вложений.')
     return files, bad
 
 
@@ -129,8 +166,8 @@ def _tesseract():
     return (exe, {**env, 'TESSDATA_PREFIX': os.path.join(own, 'tessdata')}) if os.path.exists(exe) else ('tesseract', env)
 
 
-def _tsv(image):
-    """Слова с картинки по строкам: [(верх, низ, [(слово, слева, справа)])]"""
+def _tsv(image, sure):
+    """Слова с картинки по строкам: [(верх, низ, [(слово, слева, справа)])]. sure: сюда добавляется по каждому слову, уверенно ли оно прочитано."""
     page = io.BytesIO()
     image.save(page, 'PNG', compress_level=1)
     exe, env = _tesseract()
@@ -149,6 +186,7 @@ def _tsv(image):
         if len(c) > 11 and c[11].strip():
             x, y, w, h = map(int, c[6:10])
             lines.setdefault(tuple(map(int, c[1:5])), []).append((c[11].strip(), x, x + w, y, y + h))
+            sure.append(len(c[11].strip()) > 3 and float(c[10]) > 70)
     return [(statistics.median(w[3] for w in row), statistics.median(w[4] for w in row), sorted((w[:3] for w in row), key=lambda w: w[1])) for _, row in sorted(lines.items())]
 
 
@@ -158,16 +196,26 @@ def ocr(image):
     if max(image.size) < 1800:  # мелкие фото читаются лучше после увеличения
         k = 1800 / max(image.size)
         image = image.resize((int(image.width * k), int(image.height * k)))
+    page, sure = _page_words(image)
+    for angle in (180, 90, 270):  # лист могли положить в сканер боком или вверх ногами: тогда уверенно прочитанных слов почти нет
+        if sum(sure) > max(3, 0.15 * len(sure)):
+            break
+        other, words = _page_words(image.rotate(angle, expand=True))
+        page, sure = (other, words) if sum(words) > sum(sure) + 3 else (page, sure)
+    return page
+
+
+def _page_words(image):
     image, tables, pictures = ramki.read(image)
-    cells = []
+    cells, sure = [], []
     for sheet, starts in ramki.column(pictures):
         texts = [[] for _ in starts]
-        for top, bottom, words in _tsv(sheet):
+        for top, bottom, words in _tsv(sheet, sure):
             texts[max(0, bisect.bisect(starts, (top + bottom) / 2) - 1)].append(' '.join(w[0] for w in words))
         cells += texts
-    lines = _tsv(image)
+    lines = _tsv(image, sure)
     em = 1.4 * statistics.median([b - a for a, b, _ in lines] or [30])
-    return lines, [(top, [[[] if c is None else cells[c] for c in row] for row in rows]) for top, *_, rows in tables], em
+    return (lines, [(top, [[[] if c is None else cells[c] for c in row] for row in rows]) for top, *_, rows in tables], em), sure
 
 
 def _broken(text):
@@ -197,8 +245,38 @@ def _page(page):
     return stolbcy.lines(rest, em), [(box[1], rows) for box, rows in tables], em
 
 
+def _flat(data):
+    """Заполненные поля формы PDF и надписи, добавленные поверх страницы, становятся её обычным текстом."""
+    pdf, raw = pypdfium2.PdfDocument(data), pypdfium2.raw
+    try:
+        def written(page):
+            for i in range(raw.FPDFPage_GetAnnotCount(page)):
+                note = raw.FPDFPage_GetAnnot(page, i)
+                try:
+                    if raw.FPDFAnnot_GetSubtype(note) in (raw.FPDF_ANNOT_WIDGET, raw.FPDF_ANNOT_FREETEXT):
+                        return True
+                finally:
+                    raw.FPDFPage_CloseAnnot(note)
+            return False
+        pages = [i for i in range(len(pdf)) if written(pdf[i])]
+        if not pages:
+            return data
+        pdf.init_forms()
+        for i in pages:
+            page = pdf[i]
+            page.flatten()
+            page.close()
+        out = io.BytesIO()
+        pdf.save(out)
+        return out.getvalue()
+    except Exception:  # лучше прочитать файл без полей, чем не прочитать совсем
+        return data
+    finally:
+        pdf.close()
+
+
 def _pdf(data):
-    pages, scans = [], []
+    pages, scans, data = [], [], _flat(data)
     pictures = pypdfium2.PdfDocument(data)
     try:
         with pdfplumber.open(io.BytesIO(data)) as pdf, concurrent.futures.ThreadPoolExecutor(WORKERS) as pool:
@@ -234,72 +312,54 @@ def _pictures(data):
     return stolbcy.join(out)
 
 
-def _words(cell):
-    """Абзацы ячейки Word. Перенос строки и табуляция внутри абзаца тоже разделяют слова."""
-    out = ['']
-    for t in cell.iter():
-        tag = t.tag.rsplit('}', 1)[-1] if isinstance(t.tag, str) else ''
-        if tag == 'p':
-            out.append('')
-        out[-1] += (t.text or '') if tag == 't' else ' ' if tag in ('br', 'cr', 'tab') else ''
-    return out
-
-
 def _docx(data):
-    d, out = docx.Document(io.BytesIO(data)), []
-    for section in d.sections:
-        out += [p.text for p in section.header.paragraphs]
-    for block in d.iter_inner_content():
-        if isinstance(block, Paragraph):
-            out.append(block.text)
-        elif isinstance(block, Table):
-            rows = []
-            for row in block.rows:
-                cells = [c._tc for c in row.cells]  # объединённые ячейки повторяются
-                rows.append([[] if i and tc is cells[i - 1] else _words(tc) for i, tc in enumerate(cells)])
-            out += stolbcy.table(rows)
+    return formaty.word(data)
+
+
+def _sheets(sheets):
+    out = []
+    for name, lines in sheets:
+        out += [f'Лист «{name}»', *formaty.rows([[formaty.cell(v) for v in row] for row in lines])]
     return '\n'.join(out)
-
-
-def _cell(v):
-    if v is None:
-        return ''
-    if hasattr(v, 'strftime'):
-        return v.strftime('%d.%m.%Y')
-    if isinstance(v, float) and v.is_integer():
-        return str(int(v))
-    return str(v)
-
-
-def _rows(rows):
-    """Строки листа Excel. Столбцы, пустые на всём листе, пропускаются, остальные стоят на своих местах: по ним видно, к какому заголовку относится число."""
-    rows = [r for r in rows if any(r)]
-    used = [i for i in range(max(map(len, rows), default=0)) if any(i < len(r) and r[i].strip() for r in rows)]
-    return [' | '.join(r[i] if i < len(r) else '' for i in used).rstrip(' |') for r in rows]
 
 
 def _xlsx(data):
-    wb, out = openpyxl.load_workbook(io.BytesIO(data), data_only=True, read_only=True), []
-    for ws in wb:
-        out.append(f'Лист «{ws.title}»')
-        out += _rows([_cell(v) for v in row] for row in ws.iter_rows(values_only=True))
-    return '\n'.join(out)
+    try:
+        wb = openpyxl.load_workbook(io.BytesIO(data), data_only=True, read_only=True)
+        pages = [ws for ws in wb.worksheets if ws.sheet_state == 'visible'] or wb.worksheets  # скрытые листы человек не видит, там бывают старые данные
+        for ws in pages:
+            ws.reset_dimensions()  # размер листа в файле бывает записан неверно, и тогда строки теряются
+        return _sheets((ws.title, list(ws.iter_rows(values_only=True))) for ws in pages)
+    except Exception:
+        return _sheets(formaty.sheets(data))
 
 
 def _xls(data):
-    wb, out = xlrd.open_workbook(file_contents=data), []
-    for ws in wb.sheets():
-        out.append(f'Лист «{ws.name}»')
-        out += _rows([_cell(xlrd.xldate_as_datetime(c.value, wb.datemode) if c.ctype == xlrd.XL_CELL_DATE else c.value)
-                      for c in ws.row(r)] for r in range(ws.nrows))
-    return '\n'.join(out)
+    wb = xlrd.open_workbook(file_contents=data, logfile=io.StringIO())
+    pages = [ws for ws in wb.sheets() if not ws.visibility] or wb.sheets()
+    when = lambda x: x.time() if x.year < 1900 else x  # в ячейке только время
+    value = lambda c: when(xlrd.xldate_as_datetime(c.value, wb.datemode)) if c.ctype == xlrd.XL_CELL_DATE else '' if c.ctype == xlrd.XL_CELL_ERROR else c.value
+    return _sheets((ws.name, [[value(c) for c in ws.row(r)] for r in range(ws.nrows)]) for ws in pages)
 
 
-def _plain(data):
-    try:
-        return data.decode('utf-8-sig')
-    except UnicodeDecodeError:
-        return data.decode('cp1251', errors='replace')
+def _office(ext, data):
+    """Содержимое важнее расширения: «договор.doc» бывает и новым Word, и RTF, и веб-страницей, а «отчёт.xls» из 1С бывает .xlsx."""
+    if data.startswith(formaty.ZIP):
+        with zipfile.ZipFile(io.BytesIO(data)) as z:
+            if sum(i.file_size for i in z.infolist()) > MAX_UNZIPPED:
+                raise ReadError('файл слишком большой.')
+            sheet = any(n.lower().startswith('xl/') or n.lower().startswith('xl\\') for n in z.namelist())
+        return _xlsx(data) if sheet else _docx(data)
+    if data.startswith(formaty.OLE):
+        return _xls(data) if ext.startswith('.xl') else formaty.doc(data)
+    if data.lstrip().startswith(formaty.RTF):
+        return formaty.rtf(data)
+    if re.match(rb'\s*(?:\xef\xbb\xbf)?\s*<', data) or re.search(rb'<(?:html|table|body)\b', data[:4000], re.I):
+        return formaty.page(data)
+    if ext not in ('.txt', '.csv', '.htm', '.html') and (ext not in ('.doc', '.xls') or len(data) < 40 or data.count(0)):
+        raise ValueError('неизвестное содержимое')
+    text = formaty.decode(data)
+    return formaty.table(text) if ext in ('.csv', '.xls') else text
 
 
 def read(name, data):
@@ -307,25 +367,23 @@ def read(name, data):
     ext, scan = os.path.splitext(name)[1].lower(), False
     if len(data) > MAX_FILE:
         raise ReadError(f'файл больше {MAX_FILE // 1024 ** 2} МБ.')
-    if ext == '.doc':
-        raise ReadError('старый формат Word. Откройте файл в Word и сохраните как .docx или PDF.')
+    if ext in ('.heic', '.heif'):
+        raise ReadError('снимок iPhone в формате HEIC. Пришлите его в Telegram как фото, а не файлом, или сохраните как JPEG.')
     if ext not in SUPPORTED:
-        raise ReadError('такой формат программа не читает. Подойдут PDF, Word (.docx), Excel, фото или архив ZIP с ними.')
+        raise ReadError('такой формат программа не читает. Подойдут PDF, Word, Excel, письма (.eml, .msg), фото или архив ZIP с ними.')
     try:
-        if ext in ('.docx', '.xlsx', '.xlsm'):
-            with zipfile.ZipFile(io.BytesIO(data)) as z:
-                if sum(i.file_size for i in z.infolist()) > MAX_UNZIPPED:
-                    raise ReadError('файл слишком большой.')
         if ext in IMAGES:
             text, scan = stolbcy.join([ocr(Image.open(io.BytesIO(data)))]), True
         elif ext == '.pdf':
             text, scan = _pdf(data)
         else:
-            text = {'.docx': _docx, '.xlsx': _xlsx, '.xlsm': _xlsx, '.xls': _xls, '.txt': _plain, '.csv': _plain}[ext](data)
-            if ext in ('.docx', '.xlsx', '.xlsm') and len(re.sub(r'(?m)^Лист «.*»$|\W', '', text)) < 30 and (seen := _pictures(data)).strip():
+            text = _office(ext, data)
+            if data.startswith(formaty.ZIP) and len(re.sub(r'(?m)^Лист «.*»$|\W', '', text)) < 30 and (seen := _pictures(data)).strip():
                 text, scan = text + '\n' + seen, True
     except ReadError:
         raise
+    except formaty.Locked as e:
+        raise ReadError('файл закрыт паролем. Снимите пароль и пришлите ещё раз.') from e
     except Exception as e:
         raise ReadError('файл не открывается. Возможно, он повреждён или защищён паролем.') from e
     text = re.sub(r'[ \t\u00a0]{3,}', '  ', clean(text))

@@ -103,6 +103,8 @@ def tables(docs):
                     if kind and kind not in values and re.fullmatch(NUMBER, c.strip()):
                         unit = low(title)
                         n = amount(c, bool(re.search(TONS, unit)))
+                        if n > (10 ** 6 if kind == 'places' else 5 * 10 ** 7):  # это код товара, а не количество
+                            continue
                         values[kind] = n * 1000 if kind != 'places' and n < 60 and not re.search(TONS + r'|кг|kg', unit) else n
                 if values and total:
                     if table:
