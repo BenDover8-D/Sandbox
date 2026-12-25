@@ -15,7 +15,8 @@ class Unknown(Exception):
 
 BUYERS = ('клиент', 'заказчик', 'покупатель', 'грузоотправитель', 'грузополучатель')  # так договор называет того, кто платит: это не наш случай
 NUMBER = lambda word, digits: re.compile(rf'(?i)(?<![а-я]){word}(?![а-яё])[^\d\n]{{0,40}}({digits})(?!\d)')
-INN, KPP, OGRN, PAIR = NUMBER('ИНН', r'\d{12}|\d{10}'), NUMBER('КПП', r'\d{9}'), NUMBER('ОГРН(?:ИП)?', r'\d{15}|\d{13}'), re.compile(r'(?i)ИНН\s*/\s*КПП[^\d\n]{0,20}(\d{10})\s*/\s*(\d{9})')
+INN, KPP, OGRN, PAIR = NUMBER('ИНН', r'\d{12}|\d{10}'), NUMBER('КПП', r'\d{9}'), NUMBER('ОГРН(?:ИП)?', r'\d{15}|\d{13}'), re.compile(r'(?i)ИНН\s*/\s*КПП[^\d\n]{0,20}(\d{10}|\d{12})\s*/\s*(\d{9})')
+NAMED = re.compile(rf'(?:{uliki.FORM}|(?i:{"|".join(x for _, x in uliki.LONG)}))\s*[«"“]\s*([^»"”\n]{{3,80}})')
 PLACE = re.compile(r'(?i)(?:адрес\s+(?:регистрации|места\s+нахождения|\(место\s+нахождения\))|юридический\s+адрес|юр\.\s*адрес|место\s+нахождения|(?<!почтовый )(?<!фактический )(?<!электронный )\bадрес(?=\s*:))[^:\w\n]{0,4}[:–—-]?\s*([^\n]{12,300})')
 
 
@@ -41,7 +42,20 @@ def requisites(docs, name):
             if len(key) < 4 or key not in core(line):
                 continue
             got, at = {}, line.lower().replace('ё', 'е').find(name.lower().replace('ё', 'е').split('«')[-1].strip(' »"')[:12])
-            for x in [line[max(at, 0):], *lines[i + 1:i + 16]]:
+            near = [line[max(at, 0):], *lines[i + 1:i + 16]]
+            cells = line.split('|')
+            col = next((c for c, x in enumerate(cells) if key in core(x)), 0)
+            if len(cells) > 1 and any(c != col and NAMED.search(x) for c, x in enumerate(cells)):  # реквизиты сторон двумя столбцами: берём только свой
+                head = not NAMED.search(cells[0])  # первый столбец с подписями «ИНН / КПП», «Адрес»
+                near = [cells[col]]
+                for x in lines[i + 1:i + 16]:
+                    if (row := x.split('|')) and len(row) == len(cells):
+                        near.append((row[0].strip() + ': ' if head and col else '') + row[col].strip())
+                    elif '|' in x or NAMED.search(x):
+                        break
+            for j, x in enumerate(near):
+                stranger = next((m for m in NAMED.finditer(x) if (c := core(m[1])) and c not in key and key not in c), None)  # дальше речь о другой компании
+                x = x[:stranger.start()] if stranger else x
                 if m := PAIR.search(x):
                     now = {'ИНН': m[1], 'КПП': m[2]}
                 else:
@@ -50,8 +64,14 @@ def requisites(docs, name):
                     break
                 got.update(now)
                 if 'адрес' not in got and 'ИНН' in got | now and (m := PLACE.search(x)) and '@' not in m[1]:
-                    where = re.split(r'(?i),?\s*(?:ИНН|ОГРН|КПП|именуем|р/с|тел)', m[1])[0]
+                    where = m[1]
+                    if j + 1 < len(near) and re.search(r'(?:,|\b(?:г|ул|обл|д|пер|пр|пос|р-н|стр|корп|оф)\.)\s*$', where) and not re.match(r'\W*(?:ИНН|ОГРН|КПП|адрес|тел|\w+:)', near[j + 1], re.I):  # строка перенесена
+                        where += ' ' + near[j + 1]
+                    where = NAMED.split(where)[0]
+                    where = re.split(r'(?i)[,;.]?\s*\b(?:ИНН|ОГРН|КПП|именуем|р/с|тел\b|телефон|в лице|далее|\(далее)', where)[0].lstrip(' :')
                     got['адрес'] = re.sub(r'^(?:Российская Федерация|Россия|РФ)\s*,\s*', '', where.strip(' []()')).strip(' ,;.[]')
+                if stranger:
+                    break
             if 'ИНН' in got and len(got) > len(best):
                 best = got
     return ', '.join([titled([t for _, t in docs], name), *(f'{k} {best[k]}' for k in ('ИНН', 'КПП', 'ОГРН') if k in best), *([f'адрес: {best["адрес"]}'] if 'адрес' in best else [])]) if best else ''

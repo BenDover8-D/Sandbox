@@ -231,3 +231,12 @@ def test_missing_customer_is_asked(server):  # noqa: F811
 def test_customer_is_seen_from_the_contract():
     assert partner.sells([('Договор.docx', DEAL), ('Заявка.docx', ASK)], US)
     assert not partner.sells([('Договор.docx', DEAL.replace('«Клиент»', '«X»').replace('«Экспедитор»', '«Клиент»').replace('«X»', '«Экспедитор»'))], US) and not partner.sells([('Заявка.docx', ASK)], US)
+
+
+def test_requisites_never_come_from_the_other_side():
+    table = f'Договор № 5 от 01.02.2027\n | Клиент | Экспедитор\nНаименование | АО «Кирпичный Завод Тест» | ООО «Наша Логистика Тест»\nИНН / КПП | 9900083831 / 990001033 | 9900001010 / 990001011\nАдрес | 614000, г. Пермь, ул. Заводская-Тестовая, 5 | 000001, г. Москва'
+    assert partner.requisites([('д', table)], 'Кирпичный Завод Тест') == THEM_FULL
+    plain = 'АО «Кирпичный Завод Тест» (Клиент) и ООО «Наша Логистика Тест», ИНН 9900001010, адрес: г. Москва'
+    assert partner.requisites([('д', plain)], 'Кирпичный Завод Тест') == ''  # чужой ИНН хуже пустого поля
+    wrapped = 'АО «Кирпичный Завод Тест», ИНН 9900083831, КПП 990001033, адрес: 614000, г.\nПермь, ул. Заводская-Тестовая, 5, именуемое в дальнейшем «Клиент», и ООО «Наша Логистика Тест»'
+    assert partner.requisites([('д', wrapped)], 'Кирпичный Завод Тест') == THEM_FULL

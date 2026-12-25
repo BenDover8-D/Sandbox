@@ -21,7 +21,7 @@ from proverka import mark  # noqa: E402
 
 out = os.path.abspath(os.path.expanduser(sys.argv[1]))
 sets = (sys.argv[2] if len(sys.argv) > 2 else 'r1,r2,r3,r4').split(',')
-parts = (sys.argv[3] if len(sys.argv) > 3 else 'поручения,пачка,правка,договор,бот').split(',')
+parts = (sys.argv[3] if len(sys.argv) > 3 else 'поручения,партнёр,пачка,правка,договор,бот').split(',')
 os.makedirs(out, exist_ok=True)
 look = lambda: {n: (s.st_size, s.st_mtime) for n in os.listdir(MINE) if n not in ('models', 'ii.log') and (s := os.stat(os.path.join(MINE, n)))}
 before = look()
@@ -120,6 +120,21 @@ try:
             give(folder, name, s['result']['fields'], s['result']['containers'], s['result']['remarks'])
             call('POST', '/api/memory/clear')  # иначе следующее поручение получит номер по порядку, а в ответах номера нет
         print(f'ИТОГ: верно {total[0]} полей из {total[1]} ({100 * total[0] / total[1]:.1f}%), ошибок без пометки {total[2]}')
+
+    if 'партнёр' in parts:
+        print('\nЗАКАЗЧИК ПАРТНЁР, ЭКСПЕДИТОР МЫ')  # те же документы глазами экспедитора: поручение должно выйти то же самое
+        for name, us in {'r1': 'АО «Магистраль-Тест»', 'r2': 'АО «ВостокКонтейнер Демо»'}.items():
+            call('POST', '/api/company', {'company': us})
+            load(name)
+            s, seconds = fill()
+            check(bool(s['result'] and s['result']['partner'] and 'Наша Логистика' in s['result']['partner']), f'{name}: заказчик определён сам: {s["result"] and s["result"]["partner"]}')
+            show(name, s['result']['fields'], seconds)
+            print('     вопросы:', *(q['text'][:110] for q in s['asks']), sep='\n       ')
+            values = {k: f['value'] for k, f in s['result']['fields'].items()}
+            r = json.loads(call('POST', '/api/xml', {'order': s['open'], 'values': {**values, 'number': values['number'] or '1'}, 'containers': s['result']['containers'], 'signer': '', 'transport': '4'})[1])
+            check(bool(r['xml']), f'{name}: файл XML для партнёра' + ('' if r['xml'] else f', не хватает: {r["stop"]}'))
+            call('POST', '/api/memory/clear')
+        call('POST', '/api/company', {'company': want(sets[0])['company']})
 
     if 'пачка' in parts:
         print('\nДВЕ ПЕРЕВОЗКИ ОДНОЙ ПАЧКОЙ')
