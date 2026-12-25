@@ -137,6 +137,7 @@ TERMS = [line.split('=') for line in '''
 形式发票=Проформа-инвойс
 增值税发票=Счёт-фактура
 发票=Инвойс
+致:=Кому:
 合同编号=Договор №
 合同号码=Договор №
 合同号=Договор №
@@ -403,6 +404,9 @@ TRADE = {'国际': 'International', '航运': 'Shipping', '海运': 'Shipping', 
          '工业': 'Industrial', '集装箱': 'Container', '货运代理': 'Freight Forwarding', '货运': 'Freight', '运输': 'Transport', '服务': 'Service', '汽车': 'Automobile', '家具': 'Furniture', '纺织': 'Textile', '服装': 'Garment', '建材': 'Building Materials', '钢铁': 'Steel', '木业': 'Wood', '塑料': 'Plastic', '农业': 'Agriculture', '医药': 'Pharmaceutical'}
 FORMS = (('股份有限公司', 'Joint Stock Co., Ltd'), ('有限责任公司', 'Co., Ltd'), ('有限公司', 'Co., Ltd'), ('集团公司', 'Group'), ('公司', 'Company'), ('集团', 'Group'), ('工厂', 'Factory'))
 _WORDS = dict(TERMS) | dict(PLACES)
+# рядом то же поле уже названо по-английски или по-русски: «发货人 Shipper:», «委托人 / Клиент:»
+TWIN = re.compile(r'''(?i)(?:[ ]?/|[ ]?\(?(?:shipper|sender|consign|receiver|buyer|seller|client|customer|forwarder|carrier|agent|dates?\b|cargo|goods|commodity|description|packag|pkgs|quantity|qty|n\.?w|g\.?w|net\b|gross|weight|volume|container|from\b|to\b|
+    |border|via\b|route|place|port\b|station|latest|ready|deliver|load|per\b|price|rate\b|amount|total|currency|hs\b|code|origin|name|address|tel\b|contact|contract|invoice|no\b|number|remark|note|type|size|seal|attn|клиент|экспедитор|отправител|получател|груз|дата|вес))'''.replace('\n    |', ''))
 _WORD = re.compile('|'.join(map(re.escape, sorted(_WORDS, key=len, reverse=True))))
 _TRADE = re.compile('|'.join(sorted(TRADE, key=len, reverse=True)))
 _CITY = re.compile('|'.join(sorted((k for k, _ in PLACES), key=len, reverse=True)))
@@ -445,7 +449,7 @@ def russian(text):
     """Текст документа, где китайские названия полей, единицы, даты, города и страны записаны по-русски, а компании и адреса латиницей. Остальное переводит ИИ."""
     if not has(text):
         return text
-    text, kept = simple(text), []
+    text, kept = simple(text.replace('：', ': ')), []
 
     def keep(s):
         kept.append(s)
@@ -454,12 +458,15 @@ def russian(text):
     def company(m):
         lead = re.match(r'(?:(?:发货|收货|托运|委托|承运|代理)[人方]|[甲乙卖买]方)?(?:名称)?(?:为|是|与|和|由|向|致)?', m[0])[0]
         after = text[m.end():m.end() + 90]
+        if re.search(r'[A-Za-z.]\s?\($', text[max(0, m.start() - 4):m.start()]):  # рядом уже есть название латиницей
+            return keep(m[0]).strip()
         return lead + (keep(m[0][len(lead):]) if re.match(r'[\s,/|()]{0,4}[A-Z(][\w.&\'’ -]{3,}', after) and re.match(r"[\s,/|(]*[A-Z][^\n|]*?\b(?:Co|Ltd|LLC|Inc|Corp|JSC|Limited)\b", after) else keep(f'{firm(m[0][len(lead):])} ({m[0][len(lead):]})'))
     text = FIRMS.sub(company, text)
     text = STREET.sub(lambda m: keep(street(m[0])) if len(m[0]) > 5 else m[0], text)
     day = lambda y, mo, d: f'{int(d):02}.{int(mo):02}.{y}'
     text = re.sub(r'(20\d\d)[ ]?年[ ]?(\d{1,2})[ ]?月[ ]?(\d{1,2})[ ]?[日号]?[ ]?(?:至|到|-|–|—|~)[ ]?(?:(\d{1,2})[ ]?月[ ]?)?(\d{1,2})[ ]?[日号]', lambda m: f' {day(m[1], m[2], m[3])} – {day(m[1], m[4] or m[2], m[5])} ', text)
     text = re.sub(r'(20\d\d)[ ]?年[ ]?(\d{1,2})[ ]?月[ ]?(\d{1,2})[ ]?[日号]?[ ]?(之前|以前|前)?', lambda m: f' {"до " if m[4] else ""}{day(m[1], m[2], m[3])} ', text)
+    text = re.sub(r'(?<![\d年])(\d{1,2})[ ]?月[ ]?(\d{1,2})[ ]?[日号](?:[ ]?(?:至|到|-|–|—|~)[ ]?(?:(\d{1,2})[ ]?月[ ]?)?(\d{1,2})[ ]?[日号])?', lambda m: f' {int(m[2]):02}.{int(m[1]):02}' + (f' – {int(m[4]):02}.{int(m[3] or m[1]):02} ' if m[4] else ' '), text)
     text = re.sub(r'(\d+)[ ]?(?:个工作日|工作日)内?', r'\1 рабочих дней ', text)
     text = re.sub(r'(\d+)[ ]?(?:个)?(?:自然日|日历日|天)内?', r'\1 дней ', text)
     text = re.sub(r'(\d{2})[ ]?(?:英尺|尺)[ ]?(?:高箱|高柜|超高箱)', r' \1HC ', text)
@@ -472,7 +479,22 @@ def russian(text):
     text = re.sub(rf'(\d)[ ]?({"|".join(sorted(PACKS, key=len, reverse=True))})(?![\u4e00-\u9fff])', lambda m: f'{m[1]} {PACKS[m[2]]} ', text)
     text = re.sub(r'第[ ]?([\w/-]*\d[\w/-]*)[ ]?号[ ]?(合同|协议)[ ]?(?:的)?附件[ ]?(\d*)', lambda m: f'Приложение № {m[3] or "1"} к договору № {m[1]} ', text)
     text = re.sub(r'(补充协议书?|附件)[ ]?(?:第)?[ ]?(?:№|No\.?)?[ ]?(\d+)', lambda m: f'{_WORDS[m[1]]} № {m[2]} ', text)
-    text = _WORD.sub(lambda m: f' {_WORDS[m[0]]} ', text)
+    text = _WORD.sub(lambda m: m[0] if TWIN.match(text, m.end()) else f' {_WORDS[m[0]]} ', text)
     text = re.sub(r'\ue000(.)', lambda m: kept[ord(m[1]) - 0xe100], text)
     text = re.sub(r'[ \t]+', ' ', re.sub(r'(?m)^[ \t]+|[ \t]+$', '', text))
     return re.sub(r' (?=[,.;:)、。])|(?<=\() ', '', re.sub(r'(\b\w[\w-]{3,}) \(\1\)', r'\1', text.replace('。', '. ').replace('、', ', ').replace('；', '; '))).strip()
+
+
+def goods(docs):
+    """Как груз назван по-китайски, чтобы человек мог сверить перевод."""
+    for _, text in docs:
+        lines = text.split('\n')
+        for i, line in enumerate(lines):
+            if m := re.search(r'Наименование груза[^\u4e00-\u9fff\n]{0,12}([\u4e00-\u9fff][^|\n,;]{0,40})', line):
+                return m[1].strip()
+            if '|' in line and 'Наименование груза' in line and i + 1 < len(lines):
+                at = [j for j, c in enumerate(line.split('|')) if 'Наименование груза' in c][0]
+                cells = lines[i + 1].split('|')
+                if at < len(cells) and has(cells[at]):
+                    return cells[at].strip()
+    return ''

@@ -865,7 +865,7 @@ class Chat:
         for x in sorted(docs, key=lambda x: dogovor.is_sheet(x['text'])):
             try:
                 if dogovor.is_sheet(x['text']):
-                    row = self.rows.add_sheet(x['name'], x['data'], x['text'])
+                    row = self.rows.add_sheet(x['name'], x['data'], x.get('raw', x['text']))
                 elif spisok.is_list(x['name'], x['data']):
                     raise BotError('это сам список договоров, его добавлять не нужно')
                 elif not self.app.engine.model():
@@ -873,7 +873,7 @@ class Chat:
                 else:
                     with self.bot.line.place((lambda ahead: None) if told else self.wait_text('Читаю договор, обычно это меньше минуты.')):
                         told = True
-                        row = self.rows.add_contract(x['name'], x['data'], x['text'], lambda *a: None, lambda: False)
+                        row = self.rows.add_contract(x['name'], x['data'], x.get('raw', x['text']), lambda *a: None, lambda: False)
                 touched[row['id']] = row
             except (BotError, llm.AIError) as e:
                 bad.append(f'{x["name"]}: {e}')

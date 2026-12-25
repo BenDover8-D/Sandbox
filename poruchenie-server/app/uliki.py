@@ -3,6 +3,7 @@ import re
 from datetime import timedelta
 
 import bukvy
+import kitai
 import opechatki
 import sroki
 from check import squash, to_date
@@ -264,7 +265,7 @@ def asked(text):
 def ours(docs):
     """В выгрузке из 1С бывают строки сразу по нескольким заявкам. Остаются строки той заявки, о которой говорят остальные документы."""
     key, out = lambda x: re.sub(r'\W', '', x), []
-    docs = [(name, tidy(name, text)) for name, text in docs]
+    docs = [(name, tidy(name, kitai.russian(text))) for name, text in docs]
     small = lambda t: len(re.findall('[а-яё]', t)) > 60 and len(re.findall('[А-ЯЁ]', t)) < 4  # в мессенджерах пишут без прописных букв: названия станций узнаются по тарифам
     if any(small(t) and not deal(t) for _, t in docs):
         for s in known_stops(docs):

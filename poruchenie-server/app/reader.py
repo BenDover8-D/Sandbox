@@ -180,8 +180,10 @@ def _tsv(image, sure, lang='rus+eng'):
     image.save(page, 'PNG', compress_level=1)
     exe, env = _tesseract()
     try:
-        r = subprocess.run([exe, 'stdin', 'stdout', '-l', lang, '--psm', '6', '-c', 'tessedit_create_tsv=1'], input=page.getvalue(), capture_output=True,
-                           timeout=240, creationflags=NO_WINDOW, env=env)
+        read = lambda lang: subprocess.run([exe, 'stdin', 'stdout', '-l', lang, '--psm', '6', '-c', 'tessedit_create_tsv=1'], input=page.getvalue(), capture_output=True,
+                                           timeout=240, creationflags=NO_WINDOW, env=env)
+        r = read(lang)
+        only = [c for row in read('chi_sim').stdout.decode('utf-8', errors='replace').split('\n')[1:] if len(c := row.split('\t')) > 11 and c[11].strip()] if lang.startswith('chi_sim+') else []
     except FileNotFoundError:
         raise ReadError('программа для чтения сканов не установлена.')
     except subprocess.TimeoutExpired:
@@ -193,6 +195,11 @@ def _tsv(image, sure, lang='rus+eng'):
         c = row.split('\t')
         if len(c) > 11 and c[11].strip():
             x, y, w, h = map(int, c[6:10])
+            if only and len(c[11].strip()) < 7 and re.fullmatch(r'[^\W\d_]+[:：]?', c[11].strip()) and not kitai.has(c[11]):  # «发货人» среди русского текста читается как «ЗАЛ»
+                same = [o for o in only if x - 3 <= int(o[6]) and int(o[6]) + int(o[8]) / 2 <= x + w + 3 and y - h / 2 <= int(o[7]) + int(o[9]) / 2 <= y + 1.5 * h]
+                same = [o for o in same if o[11].strip() not in ':：']
+                if sum(len(o[11].strip()) for o in same) > 1 and all(kitai.has(o[11]) and float(o[10]) > 50 for o in same):
+                    c[11], c[10] = ''.join(o[11].strip() for o in same) + ':' * (c[11].strip()[-1] in ':：'), str(min(float(o[10]) for o in same))
             lines.setdefault(tuple(map(int, c[1:5])), []).append((c[11].strip(), x, x + w, y, y + h))
             sure.append(Seen((len(c[11].strip()) > 3 or kitai.has(c[11])) and float(c[10]) > 70, float(c[10]) < 60, kitai.has(c[11]) and float(c[10]) > 70))
     return [(statistics.median(w[3] for w in row), statistics.median(w[4] for w in row), sorted((w[:3] for w in row), key=lambda w: w[1])) for _, row in sorted(lines.items())]
@@ -219,7 +226,10 @@ def ocr(image):
 
 
 def _chinese(image):
-    return _page_words(image, 'chi_sim+rus+eng')
+    try:
+        return _page_words(image, 'chi_sim+rus+eng')
+    except ReadError:  # китайского словаря рядом с программой нет: остаётся то, что прочиталось по-русски
+        return _page_words(image)
 
 
 def _page_words(image, lang='rus+eng'):

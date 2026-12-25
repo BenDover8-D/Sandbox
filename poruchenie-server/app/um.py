@@ -5,6 +5,7 @@ import json
 import re
 
 import check
+import kitai
 import pachka
 import pamyat
 import uliki
@@ -68,6 +69,10 @@ def doubts(found, docs):
         for k in keys:
             if v[k] and found[k]['status'] != 'check':
                 found[k].update(was=(found[k]['status'], found[k]['note']), status='check', note=why)
+
+    for k in ('cargo', 'service', 'route', 'destination', 'origin'):
+        if kitai.has(v[k]):
+            doubt('осталось по-китайски, нужно по-русски', k)
 
     count, loaded = n['containers'] or 0, v['empty'] != 'Да'
     batch = uliki.weights(docs)[2] if count > 1 and loaded else {}
@@ -288,6 +293,8 @@ def last(found, numbers, base, docs, past=(), memory=None, batch=(), company='',
             found[k].update(status='check', note=why)
         found[k].pop('was', None)
     pamyat.rest(found, base, past, batch=batch)
+    if (cargo := found['cargo'])['status'] == 'check' and cargo['note'].startswith('в документах такого нет') and (own := kitai.goods(docs)):
+        cargo['note'] = f'переведено с китайского: {own}, сверьте'
     if memory:
         memory.correct(found, docs)
     name, (deals, deal) = found['forwarder_name']['value'], pachka.payees(docs, company) if company else ([], None)

@@ -1542,7 +1542,7 @@ for p, to in pdfs:
     shutil.move(p[:-4] + 'pdf', to)
 for p, to in scans:
     im = pypdfium2.PdfDocument(p[:-4] + 'pdf')[0].render(scale=200 / 72).to_pil().convert('L').rotate(-0.5, fillcolor=255).filter(ImageFilter.GaussianBlur(0.6))
-    im.crop((0, 0, im.width, im.height // 2)).save(to, quality=70)
+    im.crop((0, 0, im.width, im.height * (3 if '/h' in to else 2) // 4)).save(to, quality=70)
 for kind in sorted({k for *_, k in olds}):
     subprocess.run(['soffice', '--headless', '--convert-to', kind, '--outdir', TMP, *[p for p, _, k in olds if k == kind]], check=True, capture_output=True)
 for p, to, kind in olds:

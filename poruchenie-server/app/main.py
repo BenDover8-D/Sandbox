@@ -24,6 +24,7 @@ else:
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import bot  # noqa: E402
 import epe  # noqa: E402
+import kitai  # noqa: E402
 import komputer  # noqa: E402
 import gotovyj  # noqa: E402
 import kontur  # noqa: E402
@@ -45,7 +46,7 @@ import um  # noqa: E402
 import voprosy  # noqa: E402
 from fields import FIELDS, LONG  # noqa: E402
 
-VERSION = '0.12.1'
+VERSION = '0.13'
 MAX_BODY, MAX_DOCS = 200 * 1024 * 1024, 100  # архив может быть больше одного файла
 QUIT_SECONDS = 10 * 60  # страницу закрыли, программа завершается сама
 FORGET_SECONDS = 10 * 60  # поручение выдано, документы и ответ забываются
@@ -226,7 +227,7 @@ class App:
             self.memory.add(*old)
             return {'text': '', 'scan': False, 'past': old[1], 'xml': data if name.lower().endswith('.xml') else None}
         text, scan = reader.read(name, data)
-        return {'text': text, 'scan': scan, 'past': None}
+        return {'text': kitai.russian(text), 'raw': text, 'scan': scan, 'past': None}  # raw: договору для списка нужен текст как есть
 
     def learn(self, name, data):
         """Прошлые поручения из Контура, по одному или архивом: только в память программы."""

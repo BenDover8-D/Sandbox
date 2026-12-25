@@ -177,7 +177,7 @@ try:
     if 'поиск' in parts:
         print('\nПОИСК ДОКУМЕНТОВ (фирмы и просьбы, которых не было при настройке)')
         import arhiv
-        docs, share, by = arhiv.corpus(7, firms=[*arhiv.NEW, *arhiv.LATE]), os.path.join(data, 'arhiv'), {}
+        docs, share, by = [*arhiv.corpus(7, firms=[*arhiv.NEW, *arhiv.LATE]), *arhiv.chinese(3, start=100000)], os.path.join(data, 'arhiv'), {}
         for d in docs:
             path = os.path.join(share, *d['path'].split('/')) + '.txt'
             os.makedirs(os.path.dirname(path), exist_ok=True)
@@ -189,7 +189,8 @@ try:
         while (f := state()['find'])['read'] < len(docs) and time.time() - t < 300:
             time.sleep(0.5)
         check(f['read'] == len(docs), f'прочитано документов: {f["read"]} из {len(docs)} за {time.time() - t:.0f} с')
-        for title, asks in (('прежние просьбы', arhiv.ASKS), ('новые просьбы', [(q, k, f + len(arhiv.NEW)) for q, k, f in arhiv.LATE_ASKS])):
+        for title, asks in (('прежние просьбы', arhiv.ASKS), ('новые просьбы', [(q, k, f + len(arhiv.NEW)) for q, k, f in arhiv.LATE_ASKS]),
+                            ('китайские документы', [(q, k, f + 100) for q, k, f in arhiv.CHINESE_ASKS])):
             words = ai = 0
             for query, kind, firm in asks:
                 right = lambda x: (d := by[os.path.relpath(x['folder'], share)])['kind'] == kind and d['firm'] == firm
@@ -215,7 +216,7 @@ try:
         while not state()['bot']['asks'] and time.time() - t < 30:
             time.sleep(0.5)
         check(bool(state()['bot']['asks']), 'незнакомый человек попросил доступ')
-        call('POST', '/api/bot/allow', {'id': who, 'name': 'Сотрудник'})
+        call('POST', '/api/bot/allow', {'id': who, 'name': 'Сотрудник', 'role': 'admin'})
         name = sets[1 % len(sets)]
         for n in files(name):
             tg.write(who, file=(n, raw(name, n)), group='g1')
@@ -248,10 +249,30 @@ try:
             with open(os.path.join(out, 'XML для партнёра от бота.xml'), 'wb') as f:
                 f.write(m['data'])
         if 'поиск' in parts:
-            call('POST', '/api/find/share', {'path': share, 'on': True})
-            call('POST', '/api/bot/right', {'id': who, 'right': 'find'})
-            tg.wait(who, 'какой документ нужен', 30)
-            tg.sent.clear()
+            call('POST', '/api/find/share', {'path': share, 'role': 'lawyer', 'on': True})
+            tg.write(who, bot.STAFF)
+            tg.wait(who, 'Сотрудники.', 30)
+            other = 222222
+            tg.write(other, '/start')
+            t = time.time()
+            while not state()['bot']['asks'] and time.time() - t < 30:
+                time.sleep(0.5)
+            tg.write(who, bot.STAFF)
+            menu = tg.wait(who, '🆕', 30)
+            tg.write(who, press=(menu, f'a:{other}:r:lawyer'))
+            tg.wait(other, 'какой документ нужен', 30)
+            check(True, 'админ впустил юриста кнопкой в боте, юристу включён только поиск')
+            tg.write(other, bot.FILL)
+            tg.wait(other, bot.CLOSED['order'], 30)
+            may = lambda: next(x['may'] for x in state()['bot']['people'] if x['id'] == other)
+            for on in (1, 0):
+                tg.write(who, press=(menu, f'a:{other}:f:order:{on}'))
+                t = time.time()
+                while ('order' in may()) != bool(on) and time.time() - t < 30:
+                    time.sleep(0.2)
+            check(may() == ['find'], 'админ включил и снова выключил юристу поручения')
+            admin, who = who, other
+            tg.sent[:] = [menu]
             tg.write(who, 'последний акт от золотого колоса')
             found = tg.wait(who, 'Вот что нашлось', 60)
             tg.press(who, found, '1')
@@ -260,7 +281,12 @@ try:
             check(m['data'].decode() == d['text'], 'бот нашёл последний акт и прислал файл')
             tg.write(who, bot.GET)
             time.sleep(2)
-            check(len([m for m in tg.sent if m['file']]) == 1, 'список договоров человеку только с поиском бот не прислал')
+            check(len([m for m in tg.sent if m['file']]) == 1, 'список договоров юристу бот не прислал')
+            tg.write(admin, press=(menu, f'a:{other}:f:find:0'))
+            time.sleep(2)
+            tg.write(who, 'акт от золотого колоса')
+            tg.wait(who, 'ничего не включено', 30)
+            check(True, 'админ выключил поиск, и он перестал работать сразу')
         call('POST', '/api/bot/off', {'forget': True})
 finally:
     if os.path.exists(run):

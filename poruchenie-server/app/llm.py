@@ -17,6 +17,7 @@ import urllib.request
 
 import certifi
 
+import kitai
 from fields import FIELDS
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
