@@ -84,7 +84,8 @@ def test_order_goes_to_kontur(chat, monkeypatch):
     tg.write(ANNA, bot.FILL)
     done = tg.wait(ANNA, 'Документы я забыл')
     tg.press(ANNA, done, 'XML для Контура')
-    assert all(x in tg.wait(ANNA, 'Не хватает')['text'] for x in ('• Номер поручения\n', '• Кто подписывает', 'Номер поручения: 35\nПодписывает: Иванов'))
+    text = tg.wait(ANNA, 'Не нашёл в документах: номер поручения')['text']  # спрашивает по одному, но ответить можно и сразу на всё
+    assert 'дата' not in text
     tg.write(ANNA, 'Номер поручения: 35\nДата поручения: 24.12.2026\n\nПодписывает: Петров Пётр Петрович')
     file = tg.wait(ANNA, lambda m: (m['file'] or '').endswith('.xml'))
     assert file['file'].startswith('ON_POREXPKLT_') and 'НомДок="35"' in file['data'].decode() and 'Фамилия="Петров"' in file['data'].decode()
@@ -262,3 +263,119 @@ def test_token(chat, tmp_path):
     assert app.bot.on and main.App().bot.on
     app.bot.turn_off(True)
     assert not app.bot.state()['token'] and tg.token not in open(tmp_path / 'bot.json').read()
+
+
+def test_questions_one_by_one(chat, monkeypatch):
+    app, tg, _ = chat
+    want, files, _ = load('b')
+    monkeypatch.setattr(app.engine, 'extract', lambda *a: want['fields'])
+    tg.write(ANNA, file=next(iter(files.items())))
+    tg.wait(ANNA, 'документов: 1')
+    tg.write(ANNA, bot.FILL)
+    done = tg.wait(ANNA, 'Документы я забыл')
+    assert 'Клиент (заказчик): ООО «Наша Логистика Тест»' in done['text'] and list(done['buttons']) == ['XML для Контура', bot.SWAP, bot.RIGHT]
+    ask = tg.wait(ANNA, 'Не нашёл в документах: номер')
+    assert list(ask['buttons']) == [bot.SKIP]
+    next(iter(app.bot.chats[ANNA].orders.values()))['values']['cargo'] = ''
+    tg.write(ANNA, 'спасибо')
+    tg.wait(ANNA, 'Нужен номер')
+    tg.write(ANNA, '35')
+    tg.wait(ANNA, 'наименование груза')
+    tg.write(ANNA, 'Картон тарный')
+    tg.wait(ANNA, 'Вопросов больше нет')
+    assert not ask['buttons'] and 'Ответ: 35' in ask['text']
+    tg.press(ANNA, done, 'XML для Контура')
+    tg.wait(ANNA, 'Кто подписывает поручение?')
+    tg.write(ANNA, 'Петров Пётр Петрович')
+    xml = tg.wait(ANNA, lambda m: (m['file'] or '').endswith('.xml'))['data'].decode()
+    assert 'НомДок="35"' in xml and 'Фамилия="Петров"' in xml
+
+
+def test_finished_file_for_partner(chat):
+    """Готовое поручение в XML и договор: стороны меняются без ИИ, вопросы по одному, ответы запоминаются."""
+    from test_partner import COLUMNS, FILE, US
+    app, tg, _ = chat
+    app.set_company(US)
+    monkey = {'Договор.txt': COLUMNS.encode(), 'Поручение.xml': FILE}
+    for n, d in monkey.items():
+        tg.write(ANNA, file=(n, d), group='g1')
+    assert f'нажмите «{bot.PARTNER}»' in tg.wait(ANNA, 'документов: 2')['text']
+    tg.write(ANNA, bot.PARTNER)
+    assert 'Клиент (заказчик): ПАО «Полимер Тест»\nЭкспедитор: ООО "Наша Логистика Тест"' in tg.wait(ANNA, 'взял из готового файла')['text']
+    ask = tg.wait(ANNA, 'Вес партии')
+    tg.press(ANNA, ask, '64 500 кг')
+    tg.press(ANNA, tg.wait(ANNA, 'похоже на опечатку'), 'Исправить')
+    tg.press(ANNA, tg.wait(ANNA, 'Договор продлён?'), 'Да, продлён')
+    tg.wait(ANNA, 'идентификатор в ЭДО')
+    tg.write(ANNA, '2BM-1234567890-1')
+    tg.wait(ANNA, 'Не похоже на идентификатор')
+    tg.write(ANNA, '2BM-9900083831-990001033-202001010000000000001')
+    file = tg.wait(ANNA, lambda m: (m['file'] or '').endswith('.xml'))
+    assert file['file'] in tg.wait(ANNA, 'Telegram сократил имя файла')['text']
+    xml = file['data'].decode()
+    assert '_2BM-9900083831-990001033-202001010000000000001_0_' in file['file'] and 'ВесБрутто="64500"' in xml and 'ПодпИнфКлнт' not in xml
+    assert xml.index('9900083831', xml.index('<СвКлнт')) < xml.index('<СвЭксп') and 'Отправьте файл партнёру' in tg.wait(ANNA, 'Проверьте в файле')['text']
+    tg.write(ANNA, press=(ask, 'q:' + next(iter(app.bot.chats[ANNA].orders)) + ':0'))  # старый вопрос второй раз не срабатывает
+    tg.sent.clear()
+    for n, d in monkey.items():
+        tg.write(ANNA, file=(n, d), group='g2')
+    tg.write(ANNA, bot.FILL)  # по договору видно, что экспедитор мы: кнопка не важна
+    tg.press(ANNA, tg.wait(ANNA, 'Вес партии'), bot.ENOUGH)
+    assert 'ВесБрутто="11700"' in tg.wait(ANNA, lambda m: (m['file'] or '').endswith('.xml'))['data'].decode() and any('уже ответили' in x for x in tg.alerts)
+    assert not app.memory.fixes
+
+
+def test_order_for_partner_from_documents(chat, monkeypatch):
+    from test_partner import AI, ASK, US
+    app, tg, _ = chat
+    app.set_company(US)
+    monkeypatch.setattr(app.engine, 'extract', lambda model, docs, company, *a, **k: dict(AI) if len(a) < 4 else {})
+    tg.write(ANNA, file=('Заявка.txt', ASK.encode()))
+    tg.wait(ANNA, 'документов: 1')
+    tg.write(ANNA, 'Заказчик: ООО «Другой Партнёр Тест», ИНН 9900083831')
+    tg.wait(ANNA, 'Записал')
+    tg.write(ANNA, bot.PARTNER)
+    done = tg.wait(ANNA, 'Документы я забыл')
+    assert 'Клиент (заказчик): ООО «Другой Партнёр Тест»\nЭкспедитор: ООО «Наша Логистика Тест»' in done['text'] and list(done['buttons'])[0] == bot.FOR
+    tg.wait(ANNA, 'нет реквизитов экспедитора')
+    tg.write(ANNA, 'ООО «Наша Логистика Тест», ИНН 9900001010, КПП 990001011, адрес: 000001, г. Москва, ул. Примерная, д. 10')
+    tg.wait(ANNA, 'номер поручения')
+    tg.press(ANNA, done, bot.SWAP)
+    back = tg.wait(ANNA, 'Поменял')
+    assert 'Клиент (заказчик): ООО «Наша Логистика Тест»\nЭкспедитор: ООО «Другой Партнёр Тест»' in back['text'] and list(back['buttons'])[0] == bot.XML
+    tg.write(ANNA, bot.PARTNER)  # документов уже нет, но поручение готово: нужен файл для партнёра
+    tg.wait(ANNA, lambda m: m['id'] > back['id'] and 'Клиент (заказчик): ООО «Другой' in m['text'])
+    tg.wait(ANNA, lambda m: m['id'] > back['id'] and 'номер поручения' in m['text'])
+    tg.write(ANNA, 'Номер поручения: 12\nДата поручения: 02.03.2028')
+    tg.press(ANNA, tg.wait(ANNA, 'идентификатор в ЭДО'), 'Не знаю, поставить временный')
+    xml = tg.wait(ANNA, lambda m: (m['file'] or '').endswith('.xml'))['data'].decode()
+    assert 'НомДок="12"' in xml and 'ПодпИнфКлнт' not in xml and not app.memory.fixes
+    tg.write(ANNA, file=('Заявка.txt', ASK.encode()))  # свои реквизиты второй раз не спрашивает
+    tg.wait(ANNA, 'документов: 1')
+    tg.write(ANNA, 'Заказчик: ООО «Другой Партнёр Тест», ИНН 9900083831')
+    tg.sent.clear()
+    tg.write(ANNA, bot.PARTNER)
+    tg.wait(ANNA, 'идентификатор в ЭДО')
+    assert not any('нет реквизитов экспедитора' in m['text'] for m in tg.sent)
+
+
+def test_partner_from_our_own_request(chat, monkeypatch):
+    """В пачке договор и с заказчиком, и с нашим экспедитором. Файл для партнёра: клиент в нём наш заказчик. Без договора с заказчиком стороны просто меняются."""
+    app, tg, _ = chat
+    want, files, _ = load('b')
+    monkeypatch.setattr(app.engine, 'extract', lambda *a: want['fields'])
+    for n, d in files.items():
+        tg.write(ANNA, file=(n, d), group='g1')
+    tg.wait(ANNA, f'документов: {len(files)}')
+    tg.write(ANNA, bot.PARTNER)
+    done = tg.wait(ANNA, 'Документы я забыл')
+    assert 'Клиент (заказчик): ООО «Северный Картон Тест»\nЭкспедитор: ООО «Наша Логистика Тест»' in done['text'] and list(done['buttons'])[0] == bot.FOR
+    tg.wait(ANNA, 'номер поручения')
+    tg.write(ANNA, bot.RESET)
+    tg.wait(ANNA, 'Забыл всё')
+    tg.sent.clear()
+    name = next(n for n in files if n.startswith('3-'))
+    tg.write(ANNA, file=(name, files[name]))
+    tg.wait(ANNA, 'документов: 1')
+    tg.write(ANNA, bot.PARTNER)
+    assert 'Клиент (заказчик): АО «Магистраль-Тест»\nЭкспедитор: ООО «Наша Логистика Тест»' in tg.wait(ANNA, 'Документы я забыл')['text']

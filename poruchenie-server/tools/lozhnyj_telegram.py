@@ -1,6 +1,7 @@
 """Ложный Telegram для проверок: отвечает боту на этом же компьютере, настоящая сеть и токен не нужны."""
 import http.server
 import json
+import os
 import re
 import threading
 import time
@@ -79,7 +80,8 @@ class Telegram:
         return {'message_id': m['id']}
 
     def sendDocument(self, p, f):
-        return self.sendMessage(p, {}, f['document'])
+        stem, ext = os.path.splitext(f['document'][0])
+        return {**self.sendMessage(p, {}, f['document']), 'document': {'file_name': stem[:64] + ext}}  # длинные имена он может сократить
 
     def editMessageText(self, p, f):
         with self.lock:
@@ -123,7 +125,7 @@ class Telegram:
         """Ждёт сообщение, которое подходит: test это часть текста или функция."""
         ok = test if callable(test) else lambda m: test in m['text']
         with self.lock:
-            assert self.lock.wait_for(lambda: any(m['chat'] == who and ok(m) for m in self.sent), seconds), [m['text'] for m in self.sent]
+            assert self.lock.wait_for(lambda: any(m['chat'] == who and ok(m) for m in self.sent), seconds), [m['text'][-300:] for m in self.sent][-4:]
             return [m for m in self.sent if m['chat'] == who and ok(m)][-1]
 
 

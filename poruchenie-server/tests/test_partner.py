@@ -240,3 +240,31 @@ def test_requisites_never_come_from_the_other_side():
     assert partner.requisites([('д', plain)], 'Кирпичный Завод Тест') == ''  # чужой ИНН хуже пустого поля
     wrapped = 'АО «Кирпичный Завод Тест», ИНН 9900083831, КПП 990001033, адрес: 614000, г.\nПермь, ул. Заводская-Тестовая, 5, именуемое в дальнейшем «Клиент», и ООО «Наша Логистика Тест»'
     assert partner.requisites([('д', wrapped)], 'Кирпичный Завод Тест') == THEM_FULL
+
+
+def test_swap_button_on_a_ready_order(server, monkeypatch):  # noqa: F811
+    app, call = server
+    o, _ = ready(app, monkeypatch)
+    now = lambda: {k: app.state()['edit']['values'][k] for k in ('client', 'forwarder_name', 'forwarder_inn')}
+    route = o['result']['fields']['route']['value']
+    assert o['result']['partner'] == THEM
+    call('POST', '/api/swap', {'order': o['id']})
+    assert 'Наша Логистика' in now()['client'] and now()['forwarder_name'] == THEM and now()['forwarder_inn'] == '9900083831' and app.order()['result']['partner'] is None
+    call('POST', '/api/swap', {'order': o['id']})
+    assert '9900083831' in now()['client'] and now()['forwarder_name'] == 'ООО «Наша Логистика Тест»' and now()['forwarder_inn'] == '9900001010' and app.order()['result']['partner'] == THEM
+    v = app.state()['edit']['values']
+    r = json.loads(call('POST', '/api/xml', {'order': o['id'], 'values': {**v, 'number': '3'}, 'containers': [], 'remarks': [], 'signer': 'Иванов Иван Иванович', 'transport': '4'})[1])
+    assert read({**r, 'xml': r['xml'].encode()}).find('.//СвКлнт//СвЮЛУч').get('ИННЮЛ') == '9900083831' and v['route'] == route
+    assert not any(f['key'] in ('client', 'forwarder_name', 'forwarder_inn', 'forwarder_details') for f in app.memory.fixes)
+
+
+def test_swap_when_both_sides_are_us(server):  # noqa: F811
+    app, call = server
+    app.company, app.partner = US, False
+    app.add('Поручение.xml', FILE)
+    app.docs.append({'no': 9, 'name': 'Договор.docx', 'folder': '', 'text': COLUMNS, 'scan': False, 'past': None})
+    app.fill()
+    assert app.order()['result']['partner'] is None
+    call('POST', '/api/swap', {'order': ''})
+    v = app.state()['edit']['values']
+    assert v['client'].startswith('ПАО «Полимер Тест», ИНН 9900083831') and 'Наша Логистика' in v['forwarder_details'] and app.order()['result']['partner'] == 'ПАО «Полимер Тест»'

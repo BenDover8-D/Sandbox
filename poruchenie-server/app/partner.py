@@ -77,12 +77,21 @@ def requisites(docs, name):
     return ', '.join([titled([t for _, t in docs], name), *(f'{k} {best[k]}' for k in ('ИНН', 'КПП', 'ОГРН') if k in best), *([f'адрес: {best["адрес"]}'] if 'адрес' in best else [])]) if best else ''
 
 
+TERM = re.compile(r'(?i)(?:окончание\s+действия|действу\w+|действителен|срок\s+действия)[^.\d]{0,80}?(?:до|по|:)\s*«?(\d{1,2}[.\s»]+(?:\d{1,2}|[а-я]{3,8})[.\s]+\d{4})')
+LONGER = re.compile(r'(?i)пролонг|автоматически\s+продл|продл[её]н\w*\s+на')
+
+
+def terms(docs):
+    """Только фразы о сроке договора, чтобы после ответа не держать сами документы."""
+    return [(n, '\n'.join(m[0] for m in TERM.finditer(t))) for n, t in docs if not LONGER.search(t) and TERM.search(t)]
+
+
 def expired(docs, date):
     """Договор закончился раньше, чем выписано поручение, а о продлении в нём ни слова: дата окончания."""
     day = to_date(date or '')
     for _, text in docs:
-        if day and not re.search(r'(?i)пролонг|автоматически\s+продл|продл[её]н\w*\s+на', text):
-            for m in re.finditer(r'(?i)(?:окончание\s+действия|действу\w+|действителен|срок\s+действия)[^.\d]{0,80}?(?:до|по|:)\s*«?(\d{1,2}[.\s»]+(?:\d{1,2}|[а-я]{3,8})[.\s]+\d{4})', text):
+        if day and not LONGER.search(text):
+            for m in TERM.finditer(text):
                 if (end := to_date(re.sub('[»«]', '', m[1]))) and end < day:
                     return f'{end:%d.%m.%Y}'
     return ''

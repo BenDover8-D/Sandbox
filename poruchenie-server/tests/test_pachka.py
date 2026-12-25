@@ -335,7 +335,7 @@ def test_batch_in_chat(talk, ai):
     done = tg.wait(ANNA, 'Готово, поручений: 2 из 2')
     assert ai.asked == [['а.txt', 'выгрузка.csv', 'договор.txt'], ['б.txt', 'Письмо.txt', 'выгрузка.csv', 'договор.txt']] and 'ответьте на файл' in done['text']
     one, two = (tg.wait(ANNA, lambda m, i=i: m['file'] and m['text'].startswith(f'{i} из 2.')) for i in (1, 2))
-    assert one['file'] == 'Поручение, Заявка № 118 от 14.01.2027.xlsx' and 'Не нашёл:' in one['text'] and list(two['buttons']) == ['XML для Контура', 'Всё верно, запомнить']
+    assert one['file'] == 'Поручение, Заявка № 118 от 14.01.2027.xlsx' and 'Не нашёл:' in one['text'] and list(two['buttons']) == ['XML для Контура', bot.SWAP, 'Всё верно, запомнить']
     tg.write(ANNA, 'Вес нетто, кг: 78000')
     tg.wait(ANNA, 'Поручений несколько')
     tg.write(ANNA, 'Номер поручения: 40\nВес нетто, кг: 78000', reply=two['id'])
@@ -370,7 +370,7 @@ def test_wrong_layout_in_chat(talk, ai):
     tg.wait(ANNA, 'Документы я забыл')
     assert ai.asked == [['а.txt'], ['а.txt', 'б.txt']] and not any('Готово, поручений' in m['text'] for m in tg.sent) and len([m for m in tg.sent if m['file']]) == 1
     tg.write(ANNA, 'Вес нетто, кг: 78000')  # поручение одно, отвечать на него не нужно
-    tg.wait(ANNA, 'Исправил. ')
+    tg.wait(ANNA, 'Исправил.')
 
 
 def test_batch_is_stopped_or_repeated(talk, ai):

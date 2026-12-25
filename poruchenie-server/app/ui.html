@@ -59,7 +59,7 @@ summary{cursor:pointer}
 <div id="plan" class="notes" style="margin-top:14px" hidden></div><ul id="docs"></ul><div id="fileErr" class="err" hidden></div>
 <div style="margin-top:14px"><label for="company">Наша компания (чтобы ИИ не путал нас с экспедитором)</label>
 <input type="text" id="company" placeholder="Например: ООО «Название»"></div>
-<div style="margin-top:14px"><label for="side">Кто заказчик в этом поручении</label><select id="side"><option value="">Программа определит сама</option><option value="мы">Мы заказчик, экспедитор другая компания</option><option value="партнёр">Партнёр заказчик, экспедитор мы (XML для партнёра)</option></select></div>
+<div style="margin-top:14px"><label for="side"><b>Кто заказчик в этом поручении</b></label><select id="side"><option value="">Программа определит сама</option><option value="мы">Мы заказчик, экспедитор другая компания</option><option value="партнёр">Партнёр заказчик, экспедитор мы (XML для партнёра)</option></select></div>
 <div id="pBox" style="margin-top:14px" hidden><label for="pName">Партнёр (можно не заполнять, программа найдёт его в договоре)</label><input type="text" id="pName" placeholder="Например: ООО «Партнёр»" maxlength="200"></div>
 <div class="row"><button class="main" id="fill">Заполнить поручение</button><button id="reset">Начать заново</button></div>
 <div id="job" hidden><div class="bar"><i></i></div><span id="jobText"></span> <button class="link" id="cancel">Остановить</button></div>
@@ -69,6 +69,7 @@ summary{cursor:pointer}
 <div class="row"><button id="zip">Скачать все Excel одним архивом</button></div></section>
 
 <section class="card" id="resultCard" hidden><h2 id="rTitle"></h2>
+<div class="noprint" id="sides" style="border:1px solid var(--line);border-radius:8px;padding:12px 14px;margin:0 0 14px"><div id="sWho"></div><button id="swap" style="margin-top:10px">Поменять местами клиента и экспедитора</button></div>
 <div id="asks" class="notes noprint" role="group" aria-label="Вопрос по поручению" hidden></div><p id="summary" class="noprint"></p><div id="notes" class="notes noprint" hidden></div><div id="form"></div>
 <h3>Контейнеры <span class="soft" id="ccount"></span></h3>
 <div class="soft small noprint">По одному в строке: номер и, если известен, вес груза в кг.</div><textarea id="cont" rows="6" aria-label="Контейнеры"></textarea>
@@ -213,6 +214,8 @@ const openOrder=async id=>{await flush();opened=id;shown='';await tick()};
 $('next').onclick=()=>{const x=S.orders.filter(o=>o.state==='ready');openOrder(x[(x.findIndex(o=>o.id===opened)+1)%x.length].id)};
 $('again').onclick=()=>post('/api/fill',{order:opened}).then(tick);$('zip').onclick=async()=>{await flush();save(await(await post('/api/bundle')).blob(),'Поручения.zip');tick()};
 
+const drawSides=()=>{if(!$('f_client'))return;const s=k=>$('f_'+k).value.split(/,\s*(?:ИНН|БИН|КПП|ОГРН|адрес)/)[0]||'не указан';$('sWho').replaceChildren('Клиент (заказчик): ',el('b',{textContent:s('client')}),el('br'),'Экспедитор: ',el('b',{textContent:s('forwarder_name')}))};
+$('swap').onclick=async()=>{const b=$('swap');b.disabled=true;await flush();await post('/api/swap',{order:opened});shown='';asked='';await tick();b.disabled=false};
 // Вопросы по одному: программа спрашивает только то, чего нет в документах или что в них противоречит само себе
 let asked='';function drawAsks(){const q=(S.asks||[])[0],now=JSON.stringify([opened,S.asks]);show('asks',q);if(now===asked)return;asked=now;if(!q)return;
 const bad=el('div',{className:'err',role:'alert',hidden:true}),reply=async v=>{await flush();const a=await post('/api/answer',{order:opened,question:q.id,reply:v});if(!a.ok){bad.textContent=(await a.json()).error;bad.hidden=false;return}asked='';shown='';await tick()};
@@ -228,10 +231,10 @@ for(const f of S.fields){const v=r.fields[f.key],now=was.values?.[f.key]??v.valu
 const i=f.long?el('textarea',{rows:Math.min(8,1+Math.floor(now.length/75))}):el('input',{type:'text'});i.value=now;i.id='f_'+f.key;
 const tag=el('div',{className:'tag '+v.status,textContent:T[v.status]});const box=el('div',{className:'f '+v.status},el('label',{htmlFor:i.id,textContent:f.name}),i,tag);
 const src=[v.note,v.file&&v.file+': '+v.line].filter(Boolean).join('. ');if(src)box.append(el('div',{className:'src',textContent:src}));
-const edited=()=>{box.className='f';tag.className='tag edited';tag.textContent='исправлено вами'};if(now!==v.value)edited();i.oninput=()=>{edited();later()};$('form').append(box)}
+const edited=()=>{setTimeout(drawSides);box.className='f';tag.className='tag edited';tag.textContent='исправлено вами'};if(now!==v.value)edited();i.oninput=()=>{edited();later()};$('form').append(box)}
 $('summary').textContent=`Заполнено ${S.fields.length-n.missing} полей из ${S.fields.length} за ${Math.floor(r.seconds/60)} мин ${r.seconds%60} с. Из документов: ${n.ok}, додумано: ${n.thought}, из прошлых поручений: ${n.past}, проверить: ${n.check}, не найдено: ${n.missing}. `
 +(r.base?`За основу взято похожее ${r.base}. `:'')+(r.reserve?r.reserve+' ':'')+'Под полем написано, откуда значение. Просмотрите все поля, даже с пометкой «есть в документе»: значение могло относиться к другому полю.';
-show('kBad',0);show('kOk',0);show('kErr',0);cmp=null;drawCompare();show('qErr',0);$('cont').value=(was.containers||r.containers).map(c=>c.number+(c.cargo_kg?' '+c.cargo_kg:'')).join('\n');notes(was.remarks||r.remarks);$('resultCard').scrollIntoView({behavior:'smooth'})}
+show('kBad',0);show('kOk',0);show('kErr',0);cmp=null;drawCompare();show('qErr',0);$('cont').value=(was.containers||r.containers).map(c=>c.number+(c.cargo_kg?' '+c.cargo_kg:'')).join('\n');notes(was.remarks||r.remarks);drawSides();$('resultCard').scrollIntoView({behavior:'smooth'})}
 const values=()=>Object.fromEntries(S.fields.map(f=>[f.key,$('f_'+f.key).value]));
 const conts=()=>$('cont').value.split('\n').map(s=>s.trim()).filter(Boolean).map(s=>{const m=s.match(/^([A-Za-z]{4}[ -]?\d{6}[ -]?\d)\s*(.*)$/);return m?{number:m[1].replace(/[ -]/g,'').toUpperCase(),cargo_kg:m[2]}:{number:s,cargo_kg:''}});
 const points=(t,x)=>[el('b',{textContent:t}),el('ul',{},...x.map(y=>el('li',{textContent:y})))];

@@ -196,6 +196,27 @@ try:
         check(m['data'][:2] == b'PK', f'бот прислал заполненное поручение за {time.time() - t:.0f} с')
         with open(os.path.join(out, 'Поручение от бота.xlsx'), 'wb') as f:
             f.write(m['data'])
+        tg.write(who, bot.RESET)
+        tg.wait(who, 'Забыл всё')
+        tg.sent.clear()
+        for n in files(name):
+            tg.write(who, file=(n, raw(name, n)), group='g2')
+        tg.wait(who, f'документов: {len(files(name))}', 120)
+        t, asked = time.time(), []
+        tg.write(who, bot.PARTNER)
+        while time.time() - t < 1200 and not any((m['file'] or '').endswith('.xml') for m in tg.sent):
+            time.sleep(0.5)
+            if ask := next((m for m in list(tg.sent) if any(v.startswith('q:') for v in m['buttons'].values()) and m['id'] not in asked), None):
+                asked.append(ask['id'])
+                word = 'Номер поручения: 12' if 'номер поручения' in ask['text'] else 'Дата поручения: 02.03.2028' if 'дата поручения' in ask['text'] else ''
+                tg.write(who, word) if word else tg.press(who, ask, next(iter(ask['buttons'])))
+            if any(m['text'].startswith('Не хватает') or 'Не хватает:' in m['text'] for m in tg.sent):
+                break
+        m = next((m for m in tg.sent if (m['file'] or '').endswith('.xml')), None)
+        check(bool(m), f'бот прислал XML для партнёра за {time.time() - t:.0f} с, вопросов задал {len(asked)}' if m else 'бот не прислал XML для партнёра: ' + tg.sent[-1]['text'][:300])
+        if m:
+            with open(os.path.join(out, 'XML для партнёра от бота.xml'), 'wb') as f:
+                f.write(m['data'])
         call('POST', '/api/bot/off', {'forget': True})
 finally:
     if os.path.exists(run):

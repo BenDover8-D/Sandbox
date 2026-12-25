@@ -4,7 +4,7 @@ import re
 import epe
 import gotovyj
 import partner
-from check import inn_ok, to_number
+from check import DATES, inn_ok, normal
 from fields import FIELDS, NAMES
 from spisok import number_key
 
@@ -37,6 +37,9 @@ def ask(o, values, docs, facts):
     if o['result'].get('partner') and not client.get('inn') and 'other' not in client:
         deal = epe.split_contract(values.get('contract', ''))
         add('поле client', 'Кто заказчик' + (f' по договору № {deal[1].lstrip("№ ")}' if deal else '') + '? ' + (f'В документах нашлось только название «{client["name"]}». ' if client['name'] else '') + 'Впишите название и ИНН или добавьте договор с ним.', hint=HINT['client'])
+    us = epe.split_party(values.get('forwarder_details', ''))
+    if o['result'].get('partner') and us.get('name') and not us.get('inn') and 'other' not in us:
+        add('поле forwarder_details', f'В документах нет реквизитов экспедитора, {us["name"]}. Напишите их одной строкой, я запомню.', hint='Например: ООО «Компания», ИНН 0000000000, КПП 000000000, адрес: 000000, г. Москва, ул. Примерная, д. 1')
     if xml and (bad := gotovyj.weights(xml, values)):
         gross, cargo, count, tare = bad
         add('вес', f'Вес партии {spaced(gross)} кг' + (f' равен весу пустых контейнеров ({count} по {spaced(tare)} кг)' if tare else '') + f', а по контейнерам выходит {spaced(cargo)} кг. Какой вес верный?',
@@ -71,8 +74,12 @@ def answer(question, reply, values):
             raise Wrong(f'Не похоже на идентификатор: он начинается с 2BM-{inn}.')
         return {}, ('members', inn, text)
     k = id.removeprefix('поле ')
-    if k == 'client' and not ((inn := epe.split_party(text).get('inn')) and inn_ok(inn)):
+    if k in ('client', 'forwarder_details') and not ((inn := epe.split_party(text).get('inn')) and inn_ok(inn)):
         raise Wrong('Нужны название и ИНН из 10 или 12 цифр, контрольная цифра должна сходиться.')
-    if k in ('places', 'net_kg', 'gross_kg', 'containers', 'tare_kg') and to_number(text) is None:
-        raise Wrong('Нужно число.')
-    return {k: text}, None
+    if k == 'number' and not re.search(r'\d', text):
+        raise Wrong('Нужен номер.')
+    if k == 'forwarder_details':
+        return {k: text, 'forwarder_name': re.split(r',\s*(?:ИНН|КПП|ОГРН|адрес)', text)[0], 'forwarder_inn': inn}, None
+    if (value := normal(k, text)) is None:
+        raise Wrong('Нужна дата в виде ДД.ММ.ГГГГ.' if k in DATES else 'Нужно число.')
+    return {k: value}, None

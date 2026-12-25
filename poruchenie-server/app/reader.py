@@ -44,7 +44,10 @@ class ReadError(Exception):
 
 
 def file_name(name):
-    return ''.join(ch for ch in os.path.basename(name.replace('\\', '/')) if ch not in '<>"\r\n')[:150] or 'файл'
+    name = ''.join(ch for ch in os.path.basename(name.replace('\\', '/')) if ch not in '<>"\r\n')
+    stem, ext = os.path.splitext(name)
+    stem, ext = (stem, ext) if len(ext) < 12 else (name, '')
+    return stem[:(230 if name.isascii() else 150) - len(ext)] + ext or 'файл'  # имена файлов Контура длинные, а без .xml их не узнать
 
 
 def _zip_name(i):
