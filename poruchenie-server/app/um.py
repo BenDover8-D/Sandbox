@@ -98,7 +98,7 @@ def doubts(found, docs):
             doubt('это экспедитор, которому пишется поручение', *along(k))
     if v['rate'] and found['rate']['status'] == 'check' and v['rate'] in re.sub(r'\D', '', v['service']):
         doubt('ставка под вопросом', 'service')
-    way, land = vyvod.stations(v['route']), lambda x: (vyvod.country(x) or [''])[0]
+    way, land = vyvod.stations(v['route']), vyvod.stop
     first, last = (land(way[0]), land(way[-1])) if len(way) > 1 else ('', '')
     s, r = v['sender_country'], v['receiver_country']
     if s and r and s != r and (first, last) == (r, s):

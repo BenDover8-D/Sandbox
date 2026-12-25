@@ -9,7 +9,7 @@ import bukvy
 import sroki
 import uliki
 from check import date_in, misread, normal, numbers_in, squash, to_date, to_number
-from strany import COUNTRIES, RUB, alike, country, low
+from strany import COUNTRIES, RUB, alike, country, low, stop
 from uliki import amount, human
 
 THOUGHT = 'thought'
@@ -158,7 +158,7 @@ def _swapped(found, docs, value, literal):
     owned = lambda k, name: len(squash(value(k))) > 5 and bool(full := uliki.company(docs, value(name).split(',')[0])) and squash(value(k)) in squash(full[0])  # адрес стоит в реквизитах этой компании
     beside = lambda k, name: bool(value(k)) and core(value(name).split(',')[0])[:12] in squash(found[k]['line'])
     way, land = stations(value('route')), lambda x: (country(x) or [''])[0]
-    lands = [land(way[0]), land(way[-1])] if len(way) > 1 else ['', '']
+    lands = [stop(way[0]), stop(way[-1])] if len(way) > 1 else ['', '']
     live = [land(value(f'{x}_address')) or land(value(f'{x}_name')) or value(f'{x}_country') for x in ('sender', 'receiver')]
     turned = all(lands) and lands[0] != lands[1] and live == lands[::-1] and not any(now[k] and alike(now[k], core(x[0])) for k, x in said.items()) \
         and any(same(w[0][0], way[0]) and same(w[0][-1], way[-1]) for w in uliki.routes(docs))  # груз едет из России в Китай, а отправителем стоит китайская компания
@@ -280,7 +280,8 @@ def _cargo(found, docs, numbers, value, number, sure, literal):
     one, piece = one | late[0], piece | late[1]
     boxed = [t for t in many if t['boxes']]
     lone = uliki.single(docs)
-    firm = lambda: sure('containers') and (number('containers') != 1 or lone)  # единица есть почти в любом тексте: «за 1 контейнер»
+    per = r'\b(?:в|на|за|для)\s+(?:один|одном|одного|1)\s+(?:[а-я]+\s+)?(?:(?:20|40|45)\S*\s+(?:фут\w*\s+)?)?(?:контейнер\w*|ктк)\W{0,3}(?:[|:–—-]|\d|по\s|\w+\s+(?:по\s+)?\d)'  # «в одном контейнере 20 биг-бэгов» говорит о каждом, а не о том, что он один
+    firm = lambda: sure('containers') and (number('containers') != 1 or lone and not re.search(per, low(lone[1])))  # единица есть почти в любом тексте: «за 1 контейнер»
     if numbers and number('containers') != len(numbers) and not firm():
         put(found, 'containers', len(numbers), 'посчитаны номера контейнеров в документах')
     elif numbers and number('containers') == len(numbers) and not sure('containers'):
@@ -447,8 +448,8 @@ def _places(found, value, sure):
         key, name, address = f'{who}_country', value(f'{who}_name'), value(f'{who}_address')
         end = way[0 if who == 'sender' else -1] if way else ''
         place = country(address) or country(name)
-        if not place and end and not value(key) and (place := country(end)):
-            place = place[0], f'по станции: {end}'
+        if not place and end and not value(key) and stop(end):
+            place = stop(end), f'по станции: {end}'
         if place and value(key) != place[0]:
             put(found, key, place[0], place[1] + (f'. В документе стоит «{value(key)}», но адрес {title} в другой стране' if value(key) else ''))
         elif place and not sure(key):
@@ -512,7 +513,7 @@ def _money(found, docs, value, number, sure):
         if value(k) and found[k]['status'] != 'past' and elsewhere(found[k]['line'], now, ways):
             put(found, k, '', '', 'missing')
     if now and not meets(now, finish, -1):  # ИИ списал первую строку тарифа, а в заявке другая станция назначения или получатель в другой стране
-        abroad, land = value('receiver_country'), lambda way: (country(way[-1]) or [''])[0]
+        abroad, land = value('receiver_country'), lambda way: stop(way[-1])
         better = [w for w in ways if meets(w[0], finish, -1) and (not start or meets(w[0], start, 0))] if finish else \
             [w for w in ways if same(w[0][0], now[0]) and land(w[0]) == abroad] if abroad and land(now) not in ('', abroad) and not any(squash(now[-1]) in squash(t) for n, t in docs if n not in {w[1] for w in ways}) else []
         better = [w for w in better if w[1] in deals] or better
@@ -532,7 +533,7 @@ def _money(found, docs, value, number, sure):
         if only(better):
             put(found, 'route', ' - '.join(better[0][0]), 'по месту отправления в заявке', THOUGHT, better[0][1:])
             now = better[0][0]
-    if len(now) > 1 and not again and value('sender_country') != value('receiver_country') and [(country(now[i]) or [''])[0] for i in (-1, 0)] == [value('sender_country'), value('receiver_country')]:  # ИИ взял обратный путь
+    if len(now) > 1 and not again and value('sender_country') != value('receiver_country') and [stop(now[i]) for i in (-1, 0)] == [value('sender_country'), value('receiver_country')]:  # ИИ взял обратный путь
         better = [w for w in ways if w[1] in deals and same(w[0][0], now[-1]) and same(w[0][-1], now[0])]
         if only(better) and 'check' not in {found[k]['status'] for k in ('sender_name', 'receiver_name')}:
             put(found, 'route', ' - '.join(better[0][0]), f'груз едет из страны отправителя: {value("sender_country")}', THOUGHT, better[0][1:])
@@ -563,6 +564,15 @@ def _money(found, docs, value, number, sure):
         twins = {' - '.join(w[0]) for w in ways if w[1] in deals and same(w[0][-1], now[-1]) and same(w[0][0], now[0]) and middle(w[0]) and middle(w[0]) != middle(now)}
         if twins:
             found['route'].update(status='check', note=f'в тарифе есть и другой путь: {sorted(twins)[0]}. В заявке не сказано, каким везти', quiet=True)
+    if len(now) > 2 and not again and found['route']['status'] != 'check':
+        both = {' - '.join(w[0]) for w in ways if w[1] in deals and same(w[0][-1], now[-1]) and same(w[0][0], now[0]) and middle(w[0]) and middle(w[0]) != middle(now)
+                and any(re.search(r'\bили\b|\bлибо\b|\bлюб(?:ой|ая|ую|ым|ое)\b|на выбор|\bor\b|\beither\b', t) and all(re.search(uliki.root(x), t) for x in (*w[0][1:-1], *now[1:-1])) for t in asks)}
+        tail = {' - '.join(w[0]) for w in ways if w[1] in deals and 1 < len(w[0]) < len(now) and same(w[0][-1], now[-1]) and same(w[0][0], now[-len(w[0])])
+                and any(re.search(rf'(?:\bот|\bиз|\bсо?|\bfrom)\s+(?:(?:порта|станции|города|г\.|порт|the|port|of)\s+){{0,2}}(?:{uliki.root(w[0][0])})[^.;]{{0,45}}\b(?:просим|прошу|просьба|нужно|надо|вез[её]те|повез|отвез|довез|вывез|забра|забер|please|need)', t) for t in asks)}
+        if both:  # «переход любой, Достык или Алтынколь»
+            found['route'].update(status='check', note=f'в заявке разрешён и другой путь: {sorted(both)[0]}. Сверьте, каким везти', quiet=True)
+        elif tail:  # «до Владивостока везём сами, от Владивостока просим вас»
+            found['route'].update(status='check', note=f'в заявке просят везти от станции {sorted(tail)[0].split(" - ")[0]}, такой путь в тарифе тоже есть: сверьте', quiet=True)
     got = rate(found, docs, ways)
     if not got:
         alive = [r for r in uliki.rates(docs) if r['sum'] == number('rate')]
@@ -629,11 +639,15 @@ def _dates(found, docs, value, day, sure):
     way = stations(value('route'))
     names = lambda line, x: re.search(uliki.root(x), low(line)) or any(alike(w, x) for w in re.findall('[A-Za-z]{4,}', line))
     loads, comes = ({d for s in sroki.periods(asks, words) for d in s[:2] if d} for words in (sroki.READY, sroki.ARRIVE))
+    heads = [uliki.HEADING.match(low(x)) for _, t in docs for x in t.split('\n')[:12]]
+    titles = {*(sroki.written(t) for _, t in docs), *(to_date(m[2]) for m in heads if m)} - {None}  # даты писем, заявок и приложений
     for key in ('ready_from', 'ready_to', 'delivery_from', 'delivery_to'):
         now = day(key)
         same_day = {(d, s[2], s[3]) for words in ('', sroki.READY, sroki.ARRIVE) for s in sroki.periods(asks, words) for d in s[:2] if now and d and (d.day, d.month) == (now.day, now.month)}
         if now and same_day and len({x[0] for x in same_day}) == 1 and (d := min(same_day))[0] != now:  # день верный, а год ИИ взял не тот
             put(found, key, f'{d[0]:%d.%m.%Y}', 'год взят по дате документа', place=d[1:])
+        elif now and sure(key) and key.startswith('ready') and now not in loads and now in titles and not sroki.stated(asks, now):
+            found[key].update(status='check', note='это дата самого документа, а о погрузке в этот день не сказано: сверьте')
         elif now and now in (comes - loads if key.startswith('ready') else loads - comes) and sure(key):
             found[key].update(status='check', note='в документах это срок доставки' if key.startswith('ready') else 'в документах это день погрузки, а не доставки')
     for a, b, words in (('ready_from', 'ready_to', sroki.READY), ('delivery_from', 'delivery_to', sroki.ARRIVE)):
@@ -648,10 +662,12 @@ def _dates(found, docs, value, day, sure):
         if at is not None:
             first, last, file, line, guessed = said[at][0]
             where = [news[at]] if at < len(news) else asks
-            on_line = lambda k: day(k) and (day(k).day, day(k).month) in sroki.named(line)  # но не «5 контейнеров с 19 по 21 июля» и не «вместо 22-го»
+            when = next((sroki.written(t) for n, t in where if n == file), None)
+            on_line = lambda k: day(k) and (day(k).day, day(k).month) in sroki.named(sroki._which(line, when))  # но не «5 контейнеров с 19 по 21 июля» и не «вместо 22-го»
+            spot = lambda d: (file, line) if (d.day, d.month) in sroki.named(sroki._which(line, when)) else (sroki.stated(where, d) or (file, line))  # крайний срок бывает и в другой строке
             if first and first < last and day(a) == day(b) and day(a) in (first, last):  # «погрузка 14–18 февраля», а ИИ списал один день
                 for key, d in ((a, first), (b, last)):
-                    put(found, key, d.strftime('%d.%m.%Y'), 'год взят по дате документа' if guessed else '', THOUGHT if guessed else 'ok', (file, line))
+                    put(found, key, d.strftime('%d.%m.%Y'), 'год взят по дате документа' if guessed else '', THOUGHT if guessed else 'ok', spot(d))
             for key, d in ((a, first), (b, last)):
                 if not d and day(key) in others - {last}:  # вместо срока доставки ИИ повторил день погрузки
                     d = last
@@ -659,7 +675,7 @@ def _dates(found, docs, value, day, sure):
                     if day(key) and day(key) not in others and (seen := sroki.stated(where, day(key))) and seen[1] != line:  # ИИ прочитал срок в другой строке, спорить с ним программа не берётся
                         found[key].update(status='check', note=f'в документах названо ещё и {d:%d.%m.%Y}: сверьте', file=seen[0], line=seen[1])
                         continue
-                    put(found, key, d.strftime('%d.%m.%Y'), 'год взят по дате документа' if guessed else '', THOUGHT if guessed else 'ok', (file, line))
+                    put(found, key, d.strftime('%d.%m.%Y'), 'год взят по дате документа' if guessed else '', THOUGHT if guessed else 'ok', spot(d))
         else:
             named = [s for some in said[len(news):] for s in some]
             spans = {s[:2]: s for s in named if s[0] and s[0] < s[1] and day(a) in s[:2]}
