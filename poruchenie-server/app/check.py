@@ -169,7 +169,8 @@ def locate(key, value, docs):
                     weak, ok = weak or (n, line, False), False
             elif key in NUMBERS:
                 ok = number_in(to_number(value), line) or number_in(to_number(value), digits(low(line)))
-                if ok and not re.search(NEAR[key], line, re.I):
+                tail = key == 'places' and re.fullmatch(r'\d{3}', value) and not re.search(rf'(?<![\d.,])(?<!\d[ \u00a0\u202f]){value}(?!\d)', line)  # «500» из «1 500 мешков»
+                if ok and (tail or not re.search(NEAR[key], line, re.I)):
                     weak, ok = weak or (n, line, False), False
             elif key in DIGITS:
                 ok = value in re.sub(r'(?<=\d)[ \u00a0](?=\d)', '', line) or key in ('tnved', 'gng') and value in re.sub(r'(?<=\d)[ \u00a0.](?=\d)', '', line)  # «8429.51.99»

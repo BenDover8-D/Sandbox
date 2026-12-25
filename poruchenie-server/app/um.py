@@ -90,11 +90,19 @@ def doubts(found, docs):
     core = {k: pamyat.core(v[k].split(',')[0]) for k in ('sender_name', 'receiver_name', 'forwarder_name')}
     if core['sender_name'] and core['sender_name'] == core['receiver_name']:
         doubt('отправитель и получатель одинаковые', 'sender_name', 'receiver_name')
+    along = lambda k: (k, k.replace('name', 'address'), k.replace('name', 'country'), *(['sender_inn'] if k == 'sender_name' else []))  # вместе с названием неверны адрес, страна и ИНН
     for k in ('sender_name', 'receiver_name'):
         if core[k] and core[k] == pamyat.core(v['client'].split(',')[0]) and not re.search('отправител|получател|shipper|consign', low(found[k]['line'])):
-            doubt('это наша компания, она заказывает перевозку, а груз обычно отдаёт и получает другая', k)
+            doubt('это наша компания, она заказывает перевозку, а груз обычно отдаёт и получает другая', *along(k))
         if core[k] and core[k] == core['forwarder_name'] and not re.search('отправител|получател|shipper|consign', low(found[k]['line'])):
-            doubt('это экспедитор, которому пишется поручение', k)
+            doubt('это экспедитор, которому пишется поручение', *along(k))
+    if v['rate'] and found['rate']['status'] == 'check' and v['rate'] in re.sub(r'\D', '', v['service']):
+        doubt('ставка под вопросом', 'service')
+    way, land = vyvod.stations(v['route']), lambda x: (vyvod.country(x) or [''])[0]
+    first, last = (land(way[0]), land(way[-1])) if len(way) > 1 else ('', '')
+    s, r = v['sender_country'], v['receiver_country']
+    if s and r and s != r and (first, last) == (r, s):
+        doubt('путь ведёт из страны получателя в страну отправителя: не перепутаны ли они', *along('sender_name'), *along('receiver_name'))
     if len(vyvod.stations(v['route'])) == 1:
         doubt('названа одна станция, а нужен путь от отправления до назначения', 'route')
 
@@ -105,7 +113,7 @@ def questions(found, docs):
     abroad = found['sender_country']['value'] not in ('', 'Россия')
     for k, (about, _) in TIPS.items():
         f = found[k]
-        if f['value'] and f['status'] != 'check' or not re.search(about, text) or k == 'sender_inn' and abroad:
+        if f['value'] and (f['status'] != 'check' or f.get('quiet')) or not re.search(about, text) or k == 'sender_inn' and abroad:
             continue
         out[k] = f['value'] and (f['note'] or 'значение не нашлось в документах')
     return out
@@ -209,7 +217,7 @@ def merge(found, answer, docs):
             found[k]['guess'] = True  # рассуждение ИИ слабее того, что было в прошлом поручении
 
 
-FORWARDER = re.compile(r'^\W*Экспедитор(?:ская компания)?\s*[:|–—-]\s*((?:ООО|АО|ПАО|ТОО|ИП|СП)\s*[«"“][^»"”\n]{2,60}[»"”])', re.M | re.I)
+FORWARDER = re.compile(r'^\W*Экспедитор(?:у|ская компания)?\s*[:|–—-]\s*((?:ООО|АО|ПАО|ТОО|ИП|СП)\s*[«"“][^»"”\n]{2,60}[»"”])', re.M | re.I)
 
 
 def parties(found, docs, company):
@@ -222,6 +230,11 @@ def parties(found, docs, company):
         vyvod.put(found, 'client', names[0], 'из настроек программы', 'ok')
     deals = {f['who']: f for f in pachka.families([(n, t) for n, t in docs if pachka.kind(t, n) == 'договор'], ours) if f['ours'] and f['ours'] not in pachka.SELLERS and f['who']}
     name = pamyat.core(found['forwarder_name']['value'])
+    if name and (any(o in name or name in o for o in ours if len(o) > 3) or any(name in pamyat.core(x[0].split(',')[0]) for some in (uliki.labels(whole), uliki.sides(whole)) for k, x in some.items() if k in ('sender_name', 'receiver_name'))):  # мы заказчик, а не экспедитор, и сам себе он груз не везёт
+        for k in ('forwarder_name', 'forwarder_details', 'forwarder_inn'):
+            if name in pamyat.core(found[k]['value']) or name in check.squash(found[k]['line']):
+                found[k] = {'value': '', 'status': 'missing', 'file': '', 'line': '', 'note': ''}
+        name = ''
     f = next(iter(deals.values())) if len(deals) == 1 else deals.get(name) or deals and pachka.payees(docs, company)[1]
     if f and name != f['who']:
         if full := uliki.company(whole, f['name']):
