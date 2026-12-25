@@ -3,12 +3,14 @@ import http.client
 import io
 import json
 import os
+import re
 import subprocess
 import sys
 import threading
 import time
 import urllib.parse
 import zipfile
+from pathlib import Path
 
 import docx
 import openpyxl
@@ -372,3 +374,9 @@ def test_simple_copy_of_ai(monkeypatch, tmp_path):
     for _ in range(2):
         exe = llm.simple(str(tmp_path / 'llama-server.exe'))
     assert os.path.basename(exe) == 'llama-server.exe' and sorted(os.listdir(os.path.dirname(exe))) == ['ggml-cpu-haswell.dll', 'ggml-cpu-x64.dll', 'llama-server.exe', 'llama.dll']
+
+
+def test_every_element_id_on_the_page_is_unique():
+    html = (Path(check.__file__).parent / 'ui.html').read_text(encoding='utf-8')
+    ids = re.findall(r'\sid="?([\w-]+)', html)
+    assert ids and sorted(ids) == sorted(set(ids))
