@@ -174,6 +174,35 @@ try:
             status, body = call('POST', '/api/list/write', {'id': i['id'], 'row': i['row'], 'values': {k: f['value'] for k, f in i['found'].items()}, 'seen': x['rows'].get(str(i['row'])), 'force': False})
             check(status == 200, 'строка записана в «Список договоров»' + ('' if status == 200 else ': ' + body.decode()))
 
+    if 'поиск' in parts:
+        print('\nПОИСК ДОКУМЕНТОВ (фирмы и просьбы, которых не было при настройке)')
+        import arhiv
+        docs, share, by = arhiv.corpus(7, firms=arhiv.NEW), os.path.join(data, 'arhiv'), {}
+        for d in docs:
+            path = os.path.join(share, *d['path'].split('/')) + '.txt'
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, 'w', encoding='utf-8') as f:
+                f.write(d['text'])
+            by[os.path.relpath(os.path.dirname(path), share)] = d
+        call('POST', '/api/find/add', {'path': share})
+        t = time.time()
+        while (f := state()['find'])['read'] < len(docs) and time.time() - t < 300:
+            time.sleep(0.5)
+        check(f['read'] == len(docs), f'прочитано документов: {f["read"]} из {len(docs)} за {time.time() - t:.0f} с')
+        words = ai = 0
+        for query, kind, firm in arhiv.ASKS:
+            right = lambda x: (d := by[os.path.relpath(x['folder'], share)])['kind'] == kind and d['firm'] == firm
+            t = time.time()
+            call('POST', '/api/find', {'query': query})
+            j = state()['find']['job']
+            first, quick = bool(j['results']) and right(j['results'][0]), time.time() - t
+            while (j := state()['find']['job'])['stage']:
+                time.sleep(0.3)
+            top = bool(j['results']) and right(j['results'][0])
+            words, ai = words + first, ai + top
+            print(f'  {query}: словами {"да" if first else "нет"} ({quick:.1f} с), с ИИ {"да" if top else "НЕТ"} ({time.time() - t:.0f} с). {j["why"] or j["error"]}', flush=True)
+        check(ai >= words, f'первым показан нужный документ: словами {words} из {len(arhiv.ASKS)}, с ИИ {ai} из {len(arhiv.ASKS)}')
+
     if 'бот' in parts:
         print('\nБОТ (Telegram ложный, на этом компьютере)')
         import bot
@@ -217,6 +246,20 @@ try:
         if m:
             with open(os.path.join(out, 'XML для партнёра от бота.xml'), 'wb') as f:
                 f.write(m['data'])
+        if 'поиск' in parts:
+            call('POST', '/api/find/share', {'path': share, 'on': True})
+            call('POST', '/api/bot/right', {'id': who, 'right': 'find'})
+            tg.wait(who, 'какой документ нужен', 30)
+            tg.sent.clear()
+            tg.write(who, 'последний акт от золотого колоса')
+            found = tg.wait(who, 'Вот что нашлось', 60)
+            tg.press(who, found, '1')
+            m = tg.wait(who, lambda m: m['file'], 60)
+            d = max((d for d in docs if d['kind'] == 'акт' and d['firm'] == 5), key=lambda d: d['m'])
+            check(m['data'].decode() == d['text'], 'бот нашёл последний акт и прислал файл')
+            tg.write(who, bot.GET)
+            time.sleep(2)
+            check(len([m for m in tg.sent if m['file']]) == 1, 'список договоров человеку только с поиском бот не прислал')
         call('POST', '/api/bot/off', {'forget': True})
 finally:
     if os.path.exists(run):
