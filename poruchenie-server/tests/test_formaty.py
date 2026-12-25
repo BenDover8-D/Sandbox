@@ -80,6 +80,54 @@ def test_text_in_any_encoding(body, want):
     assert reader.read('a.txt', body)[0] == want
 
 
+@pytest.mark.parametrize('page', [b'1251', b'1252', b'10000', b'99999'])
+def test_rtf_with_strange_code_page(page):
+    body = b'{\\rtf1\\ansi\\ansicpg' + page + b'{\\fonttbl{\\f0\\fcharset204 Arial;}}\\f0 ' + ''.join(f"\\'{x:02x}" for x in 'Груз: чай'.encode('cp1251')).encode() + b'\\par \\u1052?\\u1077?\\u1089?\\u1090?: 5}'
+    assert reader.read('a.rtf', body)[0] == 'Груз: чай\nМест: 5'
+
+
+@pytest.mark.parametrize('name', ['blank.docx', 'blank.doc'])
+def test_old_form_with_ticks_and_struck_text(name):
+    """Галочки трёх видов, выпадающий список, стрелка из «-->», знак умножения из шрифта Symbol, зачёркнутое и скрытое."""
+    assert text(name).split('\n') == ['Заявка на перевозку № 21 от 05.06.2028', 'Состояние: ☐ порожний ☒ гружёный', 'Опасный груз: ☐ да ☒ нет', 'Тип контейнера: 40HC, количество 4 шт.',
+                                      'Маршрут: Ворсино → Чэнду', 'Груз готов 15.06.2028', 'Вес брутто  22 400 кг', 'Количество: 4 × 40HC']
+
+
+def test_rtf_ticks():
+    body = rb'{\rtf1\ansi\ansicpg1251{\fonttbl{\f0\fcharset204 Arial;}{\f14\fcharset2 Wingdings;}}\f0 ' + 'Порожний '.encode('cp1251') + \
+        rb'{\field{\*\fldinst {\fs20 FORMCHECKBOX {\*\formfield{\fftype1\ffres1\fftypetxt0\ffhps20{\*\ffname A}\ffdefres0}}}}{\fldrslt }}' + 'да, '.encode('cp1251') + \
+        rb'{\field{\*\fldinst {\fs20 FORMCHECKBOX {\*\formfield{\fftype1\ffres25\ffdefres0}}}}{\fldrslt }}' + 'нет, тип '.encode('cp1251') + \
+        rb'{\field{\*\fldinst {FORMDROPDOWN {\*\formfield{\fftype2\ffres1{\*\ffl 20DC}{\*\ffl 40HC}}}}}{\fldrslt }}\par{\field{\*\fldinst SYMBOL 254 \\f "Wingdings" \\s 12}{\fldrslt\f14\fs24}} ' + \
+        "груз {\\strike старый} {\\f14\\'fe} новый".encode('cp1251') + rb'\par}'
+    assert [' '.join(x.split()) for x in reader.read('a.rtf', body)[0].split('\n')] == ['Порожний ☒ да, ☐ нет, тип 40HC', '☒ груз ☒ новый']
+
+
+def test_html_struck_ticks_and_arrow():
+    body = '''<html><body><p>Груз готов <s>10.06.2028</s> 15.06.2028<p style="display:none">прежний текст<p>Вес <span style="color:red;text-decoration:line-through">21 000 <span>кг</span></span> 22 400 кг</p>
+        <div><input type=checkbox> порожний <input type="checkbox" checked> гружёный</div><p>Ворсино <span style="font-family:Wingdings">à</span> Чэнду</p></body></html>'''
+    assert [' '.join(x.split()) for x in reader.read('a.html', body.encode())[0].split('\n')] == ['Груз готов 15.06.2028', 'Вес 22 400 кг', '☐ порожний ☒ гружёный', 'Ворсино → Чэнду']
+
+
+@pytest.mark.parametrize('name', ['zacherk.xlsx', 'zacherk.xls'])
+def test_struck_cells_of_excel(name):
+    lines = text(name).split('\n')
+    assert 'TSTU1234565 | 20 | 21000' in lines and not any('TSTU7654321' in x or '10.06.2028' in x for x in lines), lines
+    assert any(x.split() == ['Готов', '15.06.2028'] for x in lines), lines
+
+
+def test_notes_and_ticks_over_excel_cells():
+    draw = '<x:wsDr xmlns:x="http://x" xmlns:a="http://a"><x:twoCellAnchor><x:sp><x:nvSpPr><x:cNvPr id="2" name="TextBox 1"/></x:nvSpPr><x:txBody><a:p><a:r><a:t>Погрузка не позднее </a:t></a:r><a:r><a:t>20.06.2028</a:t></a:r></a:p></x:txBody></x:sp></x:twoCellAnchor></x:wsDr>'
+    tick = '<v:shape><v:textbox><div><font>{}</font></div></v:textbox><x:ClientData ObjectType="Checkbox"><x:Checked>{}</x:Checked></x:ClientData></v:shape>'
+    out = io.BytesIO()
+    with zipfile.ZipFile(io.BytesIO(data('list.xlsx'))) as src, zipfile.ZipFile(out, 'w') as z:
+        for n in src.namelist():
+            z.writestr(n, src.read(n))
+        z.writestr('xl/drawings/drawing1.xml', draw)
+        z.writestr('xl/drawings/vmlDrawing1.vml', '<xml xmlns:v="urn:v" xmlns:x="urn:x">' + tick.format('порожний', 0) + tick.format('гружёный', 1) + '</xml>')
+    got = reader.read('a.xlsx', out.getvalue())[0]
+    assert got == text('list.xlsx') + '\nПогрузка не позднее 20.06.2028\n☐ порожний\n☒ гружёный'
+
+
 def test_csv():
     assert reader.read('a.csv', 'Контейнер;Мест;"Груз; примечание"\nTSTU0000014;5;"Чай ""Цейлон""\nв пачках"'.encode('cp1251'))[0] == 'Контейнер | Мест | Груз; примечание\nTSTU0000014 | 5 | Чай "Цейлон" в пачках'
 

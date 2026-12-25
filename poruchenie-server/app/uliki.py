@@ -17,6 +17,43 @@ def human(n):
 BOXED = re.compile(r'(?m)(^|\|)([ \t]*)\d{1,2}[.)]?[ \t]+(?=[А-ЯЁA-Z][^|:\n]{2,60}:)')  # «17 Кол-во мест: 780» в накладной: 17 это номер графы
 
 
+BOX_OFF, BOX_ON = r'(?:[☐□◻⬜❏❑]|\[ ?\])', r'(?:[☒☑✓✔✅■◼⊠]|\[ ?[xхvXХV+] ?\])'
+
+
+def ticked(text):
+    """В бланке с галочками остаётся только отмеченное: «☐ порожний ☒ гружёный» значит гружёный. Если не отмечено ничего, строка не меняется."""
+    if not re.search(BOX_ON, text) or not re.search(BOX_OFF, text):
+        return text
+    out, block = [], []
+
+    def one(line):
+        parts = re.split(f'({BOX_OFF}|{BOX_ON})', line)
+        if len(parts) < 5 or not re.search(BOX_ON, line):
+            return line
+        head, marks, words = parts[0], parts[1::2], parts[2::2]
+        if re.search(r'\w', head) and not re.search(r'\w', words[-1]):  # «порожний ☐ гружёный ☒»: подпись стоит перед галочкой
+            title = re.match(r'(.*:\s*)?(.*)', head, re.S)
+            head, words = title[1] or '', [title[2], *words[:-1]]
+        for mark, x in zip(marks, words):
+            x = re.sub(r'^\s*\|', '', x)
+            head += x if re.fullmatch(BOX_ON, mark) else ' ' + re.sub(r'^[^,;|]*', '', x)
+        return re.sub(r'(?:\s*\|)+\s*$', '', re.sub(r'\s+', ' ', head)).strip()
+
+    def flush():
+        some = any(re.search(BOX_ON, x) for x in block)
+        out.extend(re.sub(rf'\s*(?:\|\s*)?{BOX_ON}\s*(?:\|\s*)?', ' ', x).strip() for x in block if re.search(BOX_ON, x)) if some and len(block) > 1 else out.extend(block)
+        block.clear()
+
+    for line in text.split('\n'):
+        if len(re.findall(f'{BOX_OFF}|{BOX_ON}', line)) == 1 and not re.search('[■◼]', line):  # каждая галочка на своей строке, а квадратиками отмечают и простые списки
+            block.append(line)
+            continue
+        flush()
+        out.append(one(line))
+    flush()
+    return '\n'.join(out)
+
+
 def tidy(name, text):
     """Одно и то же пишут по-разному: «402.000 руб.», «402'000 р.», двойные пробелы, пустая строка через одну. Дальше и программа, и ИИ видят один вид."""
     t = re.sub('[\u00a0\u202f\u2007\u2009]', ' ', text)
@@ -40,7 +77,7 @@ def tidy(name, text):
     t = '\n'.join(lines)
     if len(lines) > 6 and sum(not x.strip() for x in lines) > 0.4 * len(lines):  # пустая строка после каждой
         t = '\n'.join(x for x in lines if x.strip())
-    return t
+    return ticked(t)
 
 
 def asked(text):
@@ -146,7 +183,8 @@ def paragraphs(text, kind='pdf'):
         fits = not 45 < wide < 130 or not wide * 0.8 < ends < wide * 1.5 or ends + len(line.split(' ')[0]) + 1 <= wide * 0.95  # следующее слово поместилось бы, значит строку закончили нарочно
         open_ = re.search(r'[^.;:!?|]$', last)
         cut = kind == 'pdf' and re.search(r'(^|\s)(г|ул|д|пр|пер|наб|обл|пос|стр|корп|офис|им)\.$|[,-]$', last)
-        soft = open_ and re.match(r'(?!\d{1,2}[.)]\s)[а-яёa-z0-9(«"]', line) and (kind == 'pdf' or not fits)  # «2) 20 мест» это новый пункт
+        label = kind == 'mail' and re.match(r'[^\W\d][^\s.:;,|()–—]*(?:\s+[^\s.:;,|()–—]+){0,3}\s*(?::|\s[–—-]\s)\s*\S', line) and not re.search(HANGING, last)  # «код груза – 081066» в письме начинает новую строку и с маленькой буквы
+        soft = open_ and re.match(r'(?!\d{1,2}[.)]\s)[а-яёa-z0-9(«"]', line) and (kind == 'pdf' or not fits and not label)  # «2) 20 мест» это новый пункт
         full = open_ and not fits and (kind == 'pdf' or re.search(HANGING, last)) and re.match(r'[А-ЯЁA-Z№]', line) and not re.match(r'\W*[А-ЯЁA-Z][^|:]{1,45}:|[А-ЯЁA-Z\W\d]{6,}$', line) and not HEADING.match(low(line)) and not HEADING.match(low(last))
         name = kind == 'pdf' and last.count('«') > last.count('»') and re.match('[^«]*»', line)  # «Наша Логистика» разрезано посреди названия
         if (len(last) > 45 and (cut or soft or full) or name) and ' | ' not in last + line:
@@ -350,6 +388,16 @@ def boxes(docs):
         out.pop(1, None)  # «1 контейнер» рядом с другим числом это пример расчёта на один контейнер
     if not out and len(rows := listed(docs)) == 1 and rows[0][3]:  # «Контейнер 1: …», «Контейнер 2: …»
         return rows[0][3], *rows[0][:2]
+    for name, text in docs if not out else ():  # в столбце стоят размеры «40HC», а в строке «Итого» под ними число контейнеров
+        sized = []
+        for line in text.split('\n') if not deal(text) else ():
+            cells = _cells(line)
+            if cells and re.match(r'\W*(?:итого|всего|total)', low(cells[0])):
+                if any(re.fullmatch(r'\d{1,3}', c) and int(c) == len(sized) and all(len(x) > i and re.fullmatch(rf'\W*{FEET}\W*', low(x[i])) for x in sized) for i, c in enumerate(cells) if i):
+                    return len(sized), name, line
+                sized = []
+            elif len(cells) > 2:
+                sized = [*sized, cells] if any(re.fullmatch(rf'\W*{FEET}\W*', low(c)) for c in cells) else []
     return next(iter(out.values())) if len(out) == 1 else None
 
 
@@ -382,10 +430,13 @@ def deal(text):
 def empty(docs):
     """Везут порожние контейнеры или груз: ('Да' | 'Нет', (файл, строка), точно ли) или None. В договоре и тарифах порожние упоминаются всегда, поэтому решают письма и заявки."""
     asks = [(n, t) for n, t in docs if not deal(t)]
+    form = [((n, x), bool(re.match('порожн|пуст', m[1]))) for n, t in asks for x in t.split('\n') if (m := re.search(r'(?:контейнер\w*|состояни\w*|статус\w*|груж[её]н\w*\s*(?:/|или)\s*порожн\w*|порожн\w*\s*(?:/|или)\s*груж[её]н\w*)\s*(?:\([^)]*\)\s*)?[:|–—-]\s*(порожн\w*|пуст(?:ой|ые)|груж[её]н\w*)\b(?!\s*(?:/|или))', low(x)))]
+    if form and len({x for _, x in form}) == 1:  # бланк: «Состояние контейнеров: порожние», «Порожний/гружёный: гружёный»
+        return ('Да' if form[0][1] else 'Нет'), form[0][0], True
     if not any('порожн' in low(t) for _, t in docs):
         return 'Нет', ('', ''), False
     goods = next(((n, x) for n, t in asks for x in t.split('\n') if re.search(r'вэд|\bhs\b|нетто|\bn\.?w\b', low(x)) and re.search(r'\d{4}', re.sub(r'\s', '', x))), None)
-    hollow = next(((n, x) for n, t in asks for x in t.split('\n') if re.search(r'порожн\w+\s+(?:\S+\s+){0,3}?(?:контейнер|парк|кти?к|кцт)|контейнер\w*\s+порожн|порожний\s+(?:парк|рейс|пробег)', low(x)) and not re.search(r'после выгрузк|после разгрузк|включ|возврат\w* порожн|порожн\w*(?: контейнер\w*)?(?: нам)?(?: сейчас)? не\b|(?:\bне|кроме|без) порожн|прибыти\w* порожн|(?:подач\w*|подать|выдач\w*|завоз\w*) порожн', low(x))), None)
+    hollow = next(((n, x) for n, t in asks for x in t.split('\n') if not re.search(r'порожн\w*\s*(?:/|или)\s*груж|груж[её]н\w*\s*(?:/|или)\s*порожн', low(x)) and re.search(r'порожн\w+\s+(?:\S+\s+){0,3}?(?:контейнер|парк|кти?к|кцт)|контейнер\w*\s+порожн|порожний\s+(?:парк|рейс|пробег)', low(x)) and not re.search(r'после выгрузк|после разгрузк|включ|возврат\w* порожн|порожн\w*(?: контейнер\w*)?(?: нам)?(?: сейчас)? не\b|(?:\bне|кроме|без) порожн|прибыти\w* порожн|(?:подач\w*|подать|выдач\w*|завоз\w*) порожн', low(x))), None)
     if goods and not hollow:
         return 'Нет', ('', ''), True
     if not hollow and not goods:  # «Просим организовать возврат порожних контейнеров», а груза нет

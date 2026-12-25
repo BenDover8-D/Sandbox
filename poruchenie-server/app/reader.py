@@ -11,6 +11,7 @@ import zipfile
 import zlib
 
 import openpyxl
+from openpyxl.cell.rich_text import CellRichText, TextBlock
 import pdfplumber
 import pypdfium2
 import xlrd
@@ -319,27 +320,59 @@ def _docx(data):
 def _sheets(sheets):
     out = []
     for name, lines in sheets:
-        out += [f'Лист «{name}»', *formaty.rows([[formaty.cell(v) for v in row] for row in lines])]
+        if lines := formaty.rows([[formaty.cell(v) for v in row] for row in lines]):
+            out += [f'Лист «{name}»', *lines]
     return '\n'.join(out)
+
+
+def _kept(c):
+    """Значение ячейки без зачёркнутого: зачёркнутое человек отменил."""
+    if c.value is None or c.font.strike:
+        return None
+    return ''.join(str(x) for x in c.value if not (isinstance(x, TextBlock) and x.font.strike)) if isinstance(c.value, CellRichText) else c.value
 
 
 def _xlsx(data):
     try:
-        wb = openpyxl.load_workbook(io.BytesIO(data), data_only=True, read_only=True)
+        with zipfile.ZipFile(io.BytesIO(data)) as z:
+            struck = any(b'<strike' in z.read(n) for n in z.namelist() if n.lower().endswith(('/styles.xml', '/sharedstrings.xml')))
+        wb = openpyxl.load_workbook(io.BytesIO(data), data_only=True, read_only=True, rich_text=struck)
         pages = [ws for ws in wb.worksheets if ws.sheet_state == 'visible'] or wb.worksheets  # скрытые листы человек не видит, там бывают старые данные
         for ws in pages:
             ws.reset_dimensions()  # размер листа в файле бывает записан неверно, и тогда строки теряются
-        return _sheets((ws.title, list(ws.iter_rows(values_only=True))) for ws in pages)
+        if struck:
+            text = _sheets((ws.title, [[_kept(c) for c in row] for row in ws.iter_rows()]) for ws in pages)
+        else:
+            text = _sheets((ws.title, list(ws.iter_rows(values_only=True))) for ws in pages)
     except Exception:
-        return _sheets(formaty.sheets(data))
+        text = _sheets(formaty.sheets(data))
+    try:
+        return '\n'.join([text, *formaty.drawn(data)])
+    except Exception:  # рисунок повреждён, а ячейки прочитаны
+        return text
 
 
 def _xls(data):
-    wb = xlrd.open_workbook(file_contents=data, logfile=io.StringIO())
+    wb, struck = xlrd.open_workbook(file_contents=data, logfile=io.StringIO()), set()
+    try:
+        if formaty.struck(data):
+            wb = xlrd.open_workbook(file_contents=data, logfile=io.StringIO(), formatting_info=True)
+            struck = {i for i, f in enumerate(wb.font_list) if f and f.struck_out}
+    except Exception:  # оформление записано с ошибкой, а сами значения читаются
+        pass
     pages = [ws for ws in wb.sheets() if not ws.visibility] or wb.sheets()
     when = lambda x: x.time() if x.year < 1900 else x  # в ячейке только время
     value = lambda c: when(xlrd.xldate_as_datetime(c.value, wb.datemode)) if c.ctype == xlrd.XL_CELL_DATE else '' if c.ctype == xlrd.XL_CELL_ERROR else c.value
-    return _sheets((ws.name, [[value(c) for c in ws.row(r)] for r in range(ws.nrows)]) for ws in pages)
+
+    def kept(ws, r, i, c):
+        own = c.value != '' and wb.xf_list[c.xf_index].font_index
+        runs = ws.rich_text_runlist_map.get((r, i)) or ()
+        if runs and isinstance(c.value, str):
+            edges = [(0, own), *runs, (len(c.value), 0)]
+            return ''.join(c.value[a:b] for (a, font), (b, _) in zip(edges, edges[1:]) if font not in struck)
+        return '' if own in struck and c.value != '' else value(c)
+
+    return _sheets((ws.name, [[kept(ws, r, i, c) if struck else value(c) for i, c in enumerate(ws.row(r))] for r in range(ws.nrows)]) for ws in pages)
 
 
 def _office(ext, data):
@@ -386,7 +419,7 @@ def read(name, data):
         raise ReadError('файл закрыт паролем. Снимите пароль и пришлите ещё раз.') from e
     except Exception as e:
         raise ReadError('файл не открывается. Возможно, он повреждён или защищён паролем.') from e
-    text = re.sub(r'[ \t\u00a0]{3,}', '  ', clean(text))
+    text = re.sub(r'[ \t\u00a0]{3,}', '  ', clean(formaty.signs(text)))
     text = re.sub(r'\n\s*\n+', '\n', text).strip()
     if not text:
         raise ReadError('в файле не нашлось текста.')

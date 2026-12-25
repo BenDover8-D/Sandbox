@@ -41,6 +41,27 @@ def decode(data):
         return max((data.decode(x, 'replace') for x in ('cp1251', 'cp866', 'koi8-r')), key=usual)
 
 
+# Значки шрифтов Wingdings и Symbol: галочки в бланках и стрелка, в которую Word сам превращает «-->»
+WINGDINGS = {0x6f: '☐', 0x71: '☐', 0x72: '☐', 0xa8: '☐', 0x78: '☒', 0xfd: '☒', 0xfe: '☒', 0xfc: '✓', 0xe0: '→', 0xe8: '→', 0xf0: '→', 0x6e: '■', 0xa7: '•', 0xd8: '•', 0x9f: '•', 0x76: '•'}
+WINGDINGS2 = {0x50: '✓', 0x51: '☒', 0x52: '☒', 0x53: '☒', 0x54: '☒', 0xa3: '☐', 0x2a: '☐'}
+SYMBOL = {0xb4: '×', 0xb0: '°', 0xb1: '±', 0xb7: '•', 0xae: '→', 0xde: '→'}
+
+
+def symbol(code, font=''):
+    """Знак по его номеру в шрифте со значками. Если шрифт неизвестен, подходит самый частый смысл номера."""
+    code, font = code & 0xff, font.lower()
+    if 'symbol' in font:
+        return SYMBOL.get(code) or (chr(code) if 0x20 < code < 0x40 else ' ')
+    return (WINGDINGS2 if 'wingdings 2' in font else WINGDINGS if 'wingdings' in font else {**SYMBOL, **WINGDINGS2, **WINGDINGS}).get(code, ' ')
+
+
+def signs(text):
+    """Те же значки, если от них остались только номера: «\uf0fe порожний». Стрелка из Outlook приходит буквой «à»."""
+    text = re.sub('[\uf020-\uf0ff]', lambda m: symbol(ord(m[0])).replace('•', ' '), text)
+    text = re.sub(r'(?<!\S)[þýü](?=\s*[А-ЯЁа-яё])', '☒', re.sub(r'(?<!\S)¨(?=\s*[А-ЯЁа-яё])', '☐', text)) if re.search(r'(?<!\S)¨(?=\s*[А-ЯЁа-яё])', text) else text
+    return text if re.search('[éèêçœ]', text) else re.sub(r'(?<=\S )à(?= \S)', '→', text)
+
+
 class Paper:
     """Собирает текст из абзацев и таблиц, пока файл читается подряд."""
 
@@ -118,13 +139,38 @@ def _child(x, *path):
     return x
 
 
-def _said(node):
-    """Абзац целиком: вместе с вставленными правками, полями форм, ссылками и «умными» метками дат и городов."""
+def _on(look, *names):
+    """Включено ли свойство: <w:strike/> да, <w:strike w:val="0"/> нет."""
+    return any((x := _child(look, n)) is not None and _attr(x, 'val', '1') not in ('0', 'false', 'off', 'none') for n in names)
+
+
+def _form(x):
+    """Галочка или список старого бланка Word: текста у них нет, есть только состояние."""
+    if (box := _child(x, 'ffData', 'checkBox')) is not None:
+        on = _child(box, 'checked') if _child(box, 'checked') is not None else _child(box, 'default')
+        return '☒ ' if on is not None and _attr(on, 'val', '1') not in ('0', 'false', 'off') else '☐ '
+    if (box := _child(x, 'ffData', 'ddList')) is not None:
+        some, now = [_attr(y, 'val') for y in box if _tag(y) == 'listEntry'], next((_attr(y, 'val') for n in ('result', 'default') if (y := _child(box, n)) is not None), '0')
+        return some[int(now)] if now.isdigit() and int(now) < len(some) else ''
+    return ''
+
+
+def _said(node, font=''):
+    """Абзац целиком: вместе с вставленными правками, полями форм, ссылками и «умными» метками дат и городов. Зачёркнутое и скрытое не читается."""
     out = ''
     for x in node:
         tag = _tag(x)
         if tag == 't':
-            out += x.text or ''
+            out += ''.join(symbol(ord(c), font) if c > ' ' else c for c in x.text or '') if font else x.text or ''
+        elif tag == 'sym':
+            out += symbol(int(_attr(x, 'char', '20') or '20', 16), _attr(x, 'font'))
+        elif tag == 'fldChar':
+            out += _form(x)
+        elif tag == 'r':
+            look = _child(x, 'rPr')
+            if not _on(look, 'strike', 'dstrike', 'vanish'):
+                own = _attr(_child(look, 'rFonts'), 'ascii').lower()
+                out += _said(x, own if own.startswith('wingdings') or own == 'symbol' else '')
         elif tag in ('br', 'cr'):
             out += '\n'
         elif tag == 'tab':
@@ -132,7 +178,7 @@ def _said(node):
         elif tag == 'noBreakHyphen':
             out += '-'
         elif tag not in GONE:
-            out += _said(x)
+            out += _said(x, font)
     return out
 
 
@@ -253,6 +299,40 @@ def rows(lines):
     return out
 
 
+def drawn(data):
+    """Надписи и галочки, лежащие поверх ячеек Excel."""
+    out = []
+    with zipfile.ZipFile(io.BytesIO(data)) as z:
+        names, read = _parts(z)
+        for low in sorted(names):
+            if re.fullmatch(r'xl/drawings/drawing\d*\.xml', low):
+                for x in read(low).iter():
+                    if _tag(x) == 'sp' and (body := _child(x, 'txBody')) is not None and _attr(_child(x, 'nvSpPr', 'cNvPr'), 'hidden') != '1':
+                        out += [' '.join(''.join(t.text or '' for t in p.iter() if _tag(t) == 't') for p in body if _tag(p) == 'p')]
+            elif re.fullmatch(r'xl/drawings/vmldrawing\d*\.vml', low):
+                for x in read(low).iter():
+                    look = _child(x, 'ClientData')
+                    if look is not None and _attr(look, 'ObjectType') in ('Checkbox', 'Radio'):
+                        label = ' '.join(' '.join(_child(x, 'textbox').itertext()).split()) if _child(x, 'textbox') is not None else ''
+                        on = _child(look, 'Checked')
+                        out.append(f'{"☒" if on is not None and (on.text or "0").strip() == "1" else "☐"} {label}')
+    return [x.strip() for x in out if re.search(r'\w', x)]
+
+
+def struck(data):
+    """Есть ли в старом .xls зачёркнутый шрифт."""
+    ole, i = CompDoc(data, logfile=io.StringIO()), 0
+    b = ole.get_named_stream('Workbook') or ole.get_named_stream('Book') or b''
+    while i + 4 <= len(b):
+        kind, size = struct.unpack_from('<HH', b, i)
+        if kind == 0x31 and size > 4 and b[i + 6] & 8:
+            return True
+        if kind == 0x0A:
+            return False
+        i += 4 + size
+    return False
+
+
 def sheets(data):
     """Листы .xlsx без openpyxl: он отказывается от файлов, где 1С и другие программы чуть отступили от формата. [(название, [[значение]])]"""
     with zipfile.ZipFile(io.BytesIO(data)) as z:
@@ -352,6 +432,29 @@ def _find(looks, at):
     return looks[a][2] if a < len(looks) and looks[a][0] <= at else {}
 
 
+def _choice(b):
+    """Галочка или список старого бланка в .doc: состояние лежит в отдельном потоке файла."""
+    if len(b) < 82 or b[4:6] != b'\x44\0' or b[68:72] != b'\xff\xff\xff\xff':
+        return ''
+    kind, now, i = b[72] & 3, b[72] >> 2 & 31, 78
+    if kind == 0:
+        return ''
+    i += 2 + 2 * int.from_bytes(b[i:i + 2], 'little') + 2  # имя поля
+    now = int.from_bytes(b[i:i + 2], 'little') if now == 25 else now
+    if kind == 1:
+        return '☒ ' if now else '☐ '
+    i += 2
+    for _ in range(5):  # формат, справка, подсказка и два макроса
+        i += 2 + 2 * int.from_bytes(b[i:i + 2], 'little') + 2
+    some, i = int.from_bytes(b[i + 2:i + 4], 'little') if b[i:i + 2] == b'\xff\xff' else 0, i + 6
+    for n in range(some):
+        size = int.from_bytes(b[i:i + 2], 'little')
+        if n == now:
+            return b[i + 2:i + 2 + 2 * size].decode('utf-16-le', 'replace')
+        i += 2 + 2 * size
+    return ''
+
+
 def doc(data):
     """Word 97–2003, а заодно Word 6 и 95."""
     ole = CompDoc(data, logfile=io.StringIO())
@@ -390,7 +493,8 @@ def doc(data):
             if c in '\x13\x14\x15':  # поле: код между первым и вторым знаком не виден, виден результат
                 hidden = hidden + [True] if c == '\x13' else hidden[:-1] + [False] if c == '\x14' else hidden[:-1]
             elif any(hidden):
-                continue
+                if c == '\x01' and len(far := _find(letters, at).get(0x6A03, b'')) == 4:
+                    paper.text(_choice(more[int.from_bytes(far, 'little'):]))
             elif c in '\r\x07\x0c':
                 look = _find(blocks, at)
                 inside, last = look.get(0x2416, b'\0')[0], look.get(0x2417, b'\0')[0]
@@ -406,8 +510,10 @@ def doc(data):
                 paper.text('\n')
             elif c in '\t\x1e':
                 paper.text('\t' if c == '\t' else '-')
-            elif c >= ' ' and not _find(letters, at).get(0x0800, b'\0')[0]:  # 0x0800: удалено правкой
-                paper.text(c)
+            elif c >= ' ':
+                look = _find(letters, at)
+                if not any(look.get(k, b'\0')[:1] == b'\1' for k in (0x0800, 0x083C, 0x0837, 0x2A53)):  # удалено правкой, скрыто, зачёркнуто
+                    paper.text(symbol(int.from_bytes(look[0x6A09][2:4], 'little')) if len(look.get(0x6A09, b'')) == 4 and look.get(0x0855, b'\1')[:1] == b'\1' else c)
         return paper.finish()
 
     once = lambda text: '\n'.join(dict.fromkeys(x for x in text.split('\n') if x.strip()))
@@ -421,19 +527,21 @@ def doc(data):
 SKIP = {b'fonttbl', b'colortbl', b'stylesheet', b'info', b'pict', b'object', b'themedata', b'colorschememapping', b'latentstyles', b'datastore', b'listtable', b'listoverridetable', b'rsidtbl',
         b'generator', b'xmlnstbl', b'fldinst', b'pntext', b'listtext', b'nonshppict', b'filetbl', b'revtbl', b'mmathPr', b'htmltag', b'pnseclvl', b'shprslt', b'sp'}
 SIGNS = {b'line': '\n', b'tab': '\t', b'emdash': '—', b'endash': '–', b'lquote': '‘', b'rquote': '’', b'ldblquote': '“', b'rdblquote': '”', b'bullet': '•', b'emspace': ' ', b'enspace': ' '}
-SETS = {204: 'cp1251', 238: 'cp1250', 161: 'cp1253', 162: 'cp1254', 186: 'cp1257', 134: 'gb18030', 128: 'cp932', 136: 'cp950', 129: 'cp949'}
+SETS = {2: 'symbol', 204: 'cp1251', 238: 'cp1250', 161: 'cp1253', 162: 'cp1254', 186: 'cp1257', 134: 'gb18030', 128: 'cp932', 136: 'cp950', 129: 'cp949'}
 TOKEN = re.compile(rb"\\([a-zA-Z]{1,32})(-?\d{1,10})? ?|\\'([0-9a-fA-F]{2})|\\(.)|([{}])|[\r\n]+|([^\\{}\r\n]+)", re.S)
 
 
 def rtf(data):
+    data = re.sub(rb'\{\\\*\\fldinst\s*(?P<own>\{(?:\\[a-z]+-?\d*\s*)*)?\s*SYMBOL\s+(\d+)\s+\\\\f\s*"([^"{}]*)"[^{}]*(?(own)\}\s*\}|\})', lambda m: b'{\\u%d?}' % ord(symbol(int(m[2]), m[3].decode('latin-1'))), data)
     paper, stack, fonts, page, raw, skip_next, edges, joined = Paper(), [], {}, 'cp1251', b'', 0, [0], set()
-    now = {'skip': False, 'uc': 1, 'font': None, 'inside': False, 'fonts': False, 'gone': False}
+    now = {'skip': False, 'uc': 1, 'font': None, 'inside': False, 'fonts': False, 'gone': False, 'item': False}
     code = lambda: fonts.get(now['font']) or page
+    form = {}  # галочка или список старого бланка
 
     def flush():
         nonlocal raw
         if raw:
-            paper.text(raw.decode(code(), 'replace'))
+            paper.text(''.join(symbol(b) if b > 32 else ' ' for b in raw) if code() == 'symbol' else raw.decode(code(), 'replace'))
             raw = b''
 
     for m in TOKEN.finditer(data):
@@ -456,14 +564,23 @@ def rtf(data):
             elif word in SKIP:
                 now['skip'], now['fonts'] = True, word == b'fonttbl'
             elif word == b'ansicpg' and number:
-                page = f'cp{number}' if number not in (0, 1252, 65001) else 'cp1251'
+                page = {10000: 'mac-roman', 10007: 'mac-cyrillic', 936: 'gb18030'}.get(number) or (f'cp{number}' if number in (437, 850, 852, 866, 874, 932, 949, 950, *range(1250, 1259)) and number != 1252 else 'cp1251')
             elif word == b'f':
                 now['font'] = number
             elif word == b'fcharset' and now['fonts']:
                 fonts[now['font']] = SETS.get(number)
+            elif word in (b'fftype', b'ffres', b'ffdefres'):
+                form[word] = number or 0
+            elif word == b'ffl':
+                now['item'] = True
+                form.setdefault('some', []).append(b'')
+            elif word == b'fldrslt':
+                some, at = form.get('some', []), form.get(b'ffdefres', 0) if form.get(b'ffres', 25) == 25 else form[b'ffres']
+                paper.text({1: '☒ ' if at else '☐ ', 2: some[at].decode(page, 'replace').strip() if at < len(some) else ''}.get(form.get(b'fftype'), ''))
+                form.clear()
             elif word == b'uc':
                 now['uc'] = number or 0
-            elif word in (b'deleted', b'htmlrtf'):
+            elif word in (b'deleted', b'htmlrtf', b'strike', b'striked', b'v'):  # удалено правкой, зачёркнуто или скрыто
                 now['gone'] = number != 0
             elif word == b'plain':
                 now['gone'] = False
@@ -495,6 +612,8 @@ def rtf(data):
         elif byte is not None:
             if skip_next:
                 skip_next -= 1
+            elif now['item']:
+                form['some'][-1] += bytes.fromhex(byte.decode())
             elif not now['skip'] and not now['gone']:
                 raw += bytes.fromhex(byte.decode())
         elif sign:
@@ -502,6 +621,8 @@ def rtf(data):
                 now['skip'] = True
             elif not now['skip'] and not now['gone']:
                 paper.text({b'~': ' ', b'_': '-', b'-': '', b'\n': '\n', b'\r': '\n'}.get(sign, sign.decode('latin-1')))
+        elif text and now['item']:
+            form['some'][-1] += text
         elif text and not now['skip'] and not now['gone']:
             text, skip_next = text[skip_next:], max(0, skip_next - len(text))
             raw += text
@@ -516,7 +637,7 @@ class _Html(HTMLParser):
 
     def __init__(self):
         super().__init__(convert_charrefs=True)
-        self.paper, self.off, self.depth, self.quote, self.span, self.hold = Paper(), 0, 0, 0, (1, 1), {}
+        self.paper, self.off, self.depth, self.quote, self.span, self.hold, self.gone = Paper(), 0, 0, 0, (1, 1), {}, None
 
     def end(self):
         if self.paper.now.strip() or self.paper.words:
@@ -543,6 +664,13 @@ class _Html(HTMLParser):
         self.span = 1, 1
 
     def handle_starttag(self, tag, attrs):
+        attrs = dict(attrs)
+        if self.gone and tag == self.gone[0]:
+            self.gone = None if tag in ('p', 'li', 'td', 'th', 'tr') else [tag, self.gone[1] + 1]  # <p> часто не закрывают
+        if not self.gone and tag not in ('br', 'hr', 'img', 'input', 'meta', 'link', 'col') and (tag in ('s', 'strike', 'del') or re.search(r'line-through|display\s*:\s*none|mso-hide\s*:\s*all', (attrs.get('style') or '').lower())):
+            self.gone = [tag, 1]  # зачёркнуто или не видно
+        if tag == 'input' and (attrs.get('type') or '').lower() in ('checkbox', 'radio'):
+            self.paper.text('☒ ' if 'checked' in attrs else '☐ ')
         if tag in ('script', 'style', 'head') and tag != 'title':
             self.off += tag != 'head'
         elif tag == 'table':
@@ -559,13 +687,15 @@ class _Html(HTMLParser):
         elif tag in ('td', 'th') and self.depth == 1:
             if self.paper.words or self.paper.now.strip():
                 self.cell()
-            size = lambda k: max(1, min(100, int(re.match(r'\d*', dict(attrs).get(k) or '1')[0] or 1)))
+            size = lambda k: max(1, min(100, int(re.match(r'\d*', attrs.get(k) or '1')[0] or 1)))
             self.span = size('colspan'), size('rowspan')
         elif tag in self.LINE:
             self.end()
             self.quote += tag == 'blockquote'
 
     def handle_endtag(self, tag):
+        if self.gone and tag == self.gone[0]:
+            self.gone = [tag, self.gone[1] - 1] if self.gone[1] > 1 else None
         if tag in ('script', 'style'):
             self.off = max(0, self.off - 1)
         elif tag in ('td', 'th') and self.depth == 1:
@@ -588,7 +718,7 @@ class _Html(HTMLParser):
             self.quote = max(0, self.quote - (tag == 'blockquote'))
 
     def handle_data(self, s):
-        if not self.off:
+        if not self.off and not self.gone:
             self.paper.text(re.sub(r'\s+', ' ', s))
 
 
