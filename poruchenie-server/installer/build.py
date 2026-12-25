@@ -69,7 +69,7 @@ T = r'C:\Program Files\Tesseract-OCR'
 os.makedirs(f'{W}/tesseract/tessdata')
 for p in glob.glob(T + r'\*.dll') + [T + r'\tesseract.exe']:
     shutil.copy(p, f'{W}/tesseract')
-for lang in ('rus', 'eng'):
+for lang in ('rus', 'eng', 'chi_sim'):
     with open(f'{W}/tesseract/tessdata/{lang}.traineddata', 'wb') as f:
         f.write(get(f'{TESSDATA}{lang}.traineddata'))
 

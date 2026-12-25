@@ -15,6 +15,7 @@ import time
 import zlib
 
 import chtenie
+import kitai
 import llm
 import slova
 import spisok
@@ -50,6 +51,7 @@ HEAD = 1500
 MOST = 100  # столько документов показывается, если просят список
 PARTY = re.compile(r'(?:\b(?:ООО|О\.О\.О\.|АО|ОАО|ПАО|ЗАО|ТОО|ИП|LLC|LLP|JSC|обществ\w+ с ограниченной ответственностью|акционерн\w+ обществ\w+|индивидуальн\w+ предпринимател\w+)\s*[«"“][^»"”\n]{2,80}[»"”]?'
                    r'|\b(?:ИП|IE|индивидуальн\w+ предпринимател\w+)\s+[А-ЯЁA-Z][\w.-]+(?:\s+[А-ЯЁA-Z][\w.]*){0,2}|(?:[A-Z][\w.&-]*,?\s+){1,7}(?:Co\b|Ltd|LLC|LLP|JSC|Inc|GmbH|Corp|Limited))')  # названия компаний в документе важнее остальных слов
+WORDS = 1  # растёт, когда меняется то, как из текста получаются слова
 NAMED, READ, SCAN, BAD = 0, 1, 2, 3  # известно только название; прочитан; скан ждёт распознавания; не читается
 
 
@@ -96,22 +98,27 @@ def kind_of(name, text):
     for line in text[:HEAD].split('\n')[:25]:
         if m := TITLE.match(line.strip(' «"“*#|-—№\t')):
             return list(KINDS)[int(m.lastgroup[1:])]
+        if k := kitai.kind(line):
+            return k
     text = re.sub(r'\s+', ' ', text[:HEAD])  # сканы: заголовок разорван или стоит не в начале строки
     if (seen := [m for m in TITLE.finditer(text) if m[0].isupper() and len(m[0]) > 2]):
         return list(KINDS)[int(seen[0].lastgroup[1:])]
-    return next((k for k, r in KIND.items() if r.search(name.lower().replace('_', ' '))), '')
+    return kitai.kind(os.path.splitext(name)[0].replace('_', ' ')) or next((k for k, r in KIND.items() if r.search(name.lower().replace('_', ' '))), '')
 
 
 def title_of(text):
     """Строка с заголовком и номером документа."""
-    return next((x.strip()[:140] for x in text[:HEAD].split('\n')[:25] if TITLE.match(x.strip(' «"“*#|-—№\t')) and re.search(r'\d', x)), '')
+    return next((x.strip()[:140] for x in text[:HEAD].split('\n')[:25] if (TITLE.match(x.strip(' «"“*#|-—№\t')) or kitai.kind(x)) and re.search(r'\d', x)), '')
 
 
 def date_of(text, kind=''):
     """Дата самого документа: первая после «от» или просто первая в начале. У акта сверки это конец периода, а не дата договора."""
+    text = kitai.simple(text[:HEAD])
     if kind == 'акт сверки':
         if (till := period(text[:HEAD])[1]):
             return till
+        if kitai.has(text) and (found := slova.dates(text.lower())):
+            return '%d-%02d-%02d' % max(found)
         if m := re.search(r'(?i)\b(?:по|на)\s+(?=[«"]?\d)', text[:HEAD]):
             if found := slova.dates(text[m.end():m.end() + 30].lower()):
                 return '%d-%02d-%02d' % found[0]
@@ -130,6 +137,10 @@ class Index:
             CREATE INDEX IF NOT EXISTS by_state ON files(state, mtime); CREATE INDEX IF NOT EXISTS by_same ON files(same);
             CREATE VIRTUAL TABLE IF NOT EXISTS words USING fts5(name, party, head, body, tokenize="unicode61");
             CREATE VIRTUAL TABLE IF NOT EXISTS vocab USING fts5vocab(words, 'row');''')
+        if self.db.execute('PRAGMA user_version').fetchone()[0] != WORDS:  # прежняя версия не понимала иероглифов: файлы читаются заново
+            with self.db:
+                self.db.execute('UPDATE files SET size = -1')
+                self.db.execute(f'PRAGMA user_version = {WORDS}')
 
     # Чтение папок
 
@@ -172,7 +183,7 @@ class Index:
         folders = ' '.join(os.path.normpath(path).split(os.sep)[-4:-1])
         name = ' '.join(slova.keys(re.sub(r'[_]+', ' ', os.path.splitext(os.path.basename(path))[0]) + ' ' + folders))
         self.db.execute('DELETE FROM words WHERE rowid = ?', (i,))
-        self.db.execute('INSERT INTO words(rowid, name, party, head, body) VALUES(?, ?, ?, ?, ?)', (i, name, ' '.join(slova.keys(' ; '.join(m[0] for m in PARTY.finditer(text[:6000])))), ' '.join(slova.keys(text[:HEAD])), ' '.join(slova.keys(text[HEAD:]))))
+        self.db.execute('INSERT INTO words(rowid, name, party, head, body) VALUES(?, ?, ?, ?, ?)', (i, name, ' '.join(slova.keys(' ; '.join(m[0] for m in PARTY.finditer(text[:6000])) + ' ; ' + ' '.join(kitai.names(text[:6000]) if kitai.has(text[:6000]) else ()))), ' '.join(slova.keys(text[:HEAD])), ' '.join(slova.keys(text[HEAD:]))))
 
     def name(self, root, path, size, mtime):
         """Файл нашёлся: пока известно только название."""
@@ -254,6 +265,7 @@ class Index:
 
     def search(self, query, more=(), today=None, roots=None):
         """(документы, лучшие сверху; сколько первых подходят полностью, если просили список, иначе 0). roots: искать только в этих папках"""
+        query = kitai.request(query)
         query, last, many = mended(query), bool(LAST.search(query)), bool(MANY.search(query))
         since, till, rest = period(query, today)
         kinds = asked(query)
@@ -276,6 +288,8 @@ class Index:
             points, hits, own = {}, {}, {}  # own: какие слова стоят в названиях компаний документа
             for key, weight in terms.items():
                 near = self._near(key, total) if key[0] == 'w' else {t: (1, n) for t, n in self.db.execute('SELECT term, doc FROM vocab WHERE term = ?', (key,))}
+                if key[0] == 'h' and (sound := slova.sound(kitai.latin(key[1:]))):  # 大连 в просьбе, Dalian в документе
+                    near |= {t: (0.85, n) for t, n in self.db.execute('SELECT term, doc FROM vocab WHERE term = ?', ('w' + sound,))}
                 if not near:
                     continue
                 exact = near.get(key, (0, 0))[1]
@@ -340,7 +354,7 @@ class Index:
 
     def excerpt(self, i, query, width=220):
         """Строка документа, по которой видно, что он подходит."""
-        keys, best = set(slova.keys(query, query=True)), (0, 0, '')
+        keys, best = set(slova.keys(kitai.request(query), query=True)), (0, 0, '')
         for n, line in enumerate(self.text(i).split('\n')[:3000]):
             have = {k for k in slova.keys(line)}
             score = sum(1 for k in keys if k in have or k[0] == 'w' and any(slova.far(k, h, 1) < 2 for h in have if h[0] == 'w' and len(k) > 5))
@@ -404,6 +418,7 @@ def asked(query):
 
 def plain(query):
     """Просьба без названия компании: вид документа, номера, суммы и время."""
+    query = kitai.request(query)
     kinds = ' '.join(m[0] for m in ASK.finditer(query))
     rest, when = ASK.sub(' ', query), []
     for rx in (QUARTER, HALF, AGO, LAST, slova.MONTHLY, YEAR):
@@ -421,14 +436,18 @@ def mended(query):
     return query if asked(query) else re.sub(r'[а-яё]{5,}', fix, query, flags=re.I)
 
 
-NAMES = """Бухгалтер ищет документ. В документах компания может быть названа иначе, чем в просьбе: по-русски, по-английски, в переводе.
+NAMES = """Бухгалтер ищет документ. В документах компания может быть названа иначе, чем в просьбе: по-русски, по-английски, по-китайски, в переводе.
 Ответь, как ещё может быть написано название компании из просьбы. Вид документа, номера, суммы и даты не пиши, форму собственности тоже.
 - ru: название в переводе на русский. «Pacific Stevedoring» это «Тихоокеанская Стивидорная», «Green Field» это «Зелёное Поле».
 - en: название в переводе на английский. «Зелёное Поле» это «Green Field».
 Если слово переводится по-разному, дай до трёх вариантов через запятую: «Green Spring» это «Зелёная Весна, Зелёный Родник, Зелёная Пружина».
 - sound: то же название, записанное другим алфавитом по звучанию. «Green Field» это «Грин Филд».
+- zh: название по-китайски, упрощёнными иероглифами. «Green Field» это «绿田». Китайский город или имя пиши его настоящими иероглифами. Если просьба на китайском, поле оставь пустым, а ru, en и sound заполни.
 - words: если компания описана, а не названа, до четырёх коротких слов из её возможного названия через запятую. «мебельщики» это «мебель, мебельный, furniture».
 Если поле не подходит, оставь его пустым."""
+
+SEARCHERS = ('accountant', 'lawyer', 'admin')  # роли, которым в боте доступен поиск
+
 
 class Search:
     """Поиск на странице: папки, чтение файлов в стороне от основной работы и сами просьбы."""
@@ -439,9 +458,11 @@ class Search:
             with open(self.file, encoding='utf-8') as f:
                 saved = json.load(f)
             self.roots = [str(x) for x in saved['folders']]
-            self.shared = [r for r in self.roots if r in saved.get('telegram', [])]  # папки, из которых документы можно получить через бота
+            told = saved.get('telegram', {})  # раньше папка отмечалась сразу для всех, у кого был поиск
+            told = told if isinstance(told, dict) else {r: SEARCHERS for r in told}
+            self.shared = {r: [x for x in SEARCHERS if x in told[r]] for r in self.roots if told.get(r)}  # {папка: роли, которым бот отдаёт из неё документы}
         except (OSError, ValueError, KeyError, TypeError):
-            self.roots, self.shared = [], []
+            self.roots, self.shared = [], {}
         self.index, self.stopped, self.wake, self.now, self.lost = None, False, threading.Event(), '', {}
         self.job = None
         if self.roots:
@@ -453,14 +474,20 @@ class Search:
             threading.Thread(target=self._work, daemon=True).start()
 
     def save(self):
-        self.shared = [r for r in self.shared if r in self.roots]
+        self.shared = {r: x for r, x in self.shared.items() if x and r in self.roots}
         with open(self.file, 'w', encoding='utf-8') as f:
             json.dump({'folders': self.roots, 'telegram': self.shared}, f, ensure_ascii=False)
 
-    def share(self, folder, on):
-        """Разрешает или запрещает бот-поиску папку. Права Windows бот не видит, поэтому папку для него отмечают отдельно."""
-        self.shared = [r for r in self.roots if (on if r == folder else r in self.shared)]
+    def share(self, folder, role, on):
+        """Разрешает или запрещает роли искать в папке через бота. Права Windows бот не видит, поэтому папки для него отмечают отдельно."""
+        if folder not in self.roots or role not in SEARCHERS:
+            raise spisok.ListError('Такой папки или роли нет.')
+        self.shared[folder] = [x for x in SEARCHERS if (on if x == role else x in self.shared.get(folder, ()))]
         self.save()
+
+    def folders(self, role):
+        """В каких папках бот ищет для этой роли. Админ видит всё, что отмечено хоть кому-то."""
+        return [r for r in self.roots if self.shared.get(r) and (role == 'admin' or role in self.shared[r])]
 
     def add(self, folder):
         folder = os.path.abspath(os.path.expanduser(folder.strip().strip('"')))
@@ -481,7 +508,7 @@ class Search:
             self.index.keep(self.roots)
 
     def state(self):
-        out = {'folders': [{'path': r, 'lost': r in self.lost, 'shared': r in self.shared} for r in self.roots], 'now': self.now, 'job': self.job and {k: self.job[k] for k in ('query', 'total', 'stage', 'results', 'why', 'error', 'ai')}}
+        out = {'folders': [{'path': r, 'lost': r in self.lost, 'shared': self.shared.get(r, [])} for r in self.roots], 'now': self.now, 'job': self.job and {k: self.job[k] for k in ('query', 'total', 'stage', 'results', 'why', 'error', 'ai')}}
         return {**out, **(self.index.counts() if self.index else {'all': 0, 'read': 0, 'scans': 0, 'bad': 0})}
 
     def stop(self):
@@ -554,9 +581,10 @@ class Search:
     def other(self, model, query, found, progress, cancelled, roots=None):
         """ИИ подсказывает, как ещё может называться компания, а выбирает документы сама программа. (документы под другим названием, какое название помогло)"""
         text = {'type': 'string', 'maxLength': 120}
-        a = self.engine.ask(model, NAMES, f'Просьба: {query}', {'ru': text, 'en': text, 'sound': text, 'words': text}, progress, cancelled)
+        a = self.engine.ask(model, NAMES, f'Просьба: {query}', {'ru': text, 'en': text, 'sound': text, 'zh': text, 'words': text}, progress, cancelled)
         frame, seen, out, known = plain(query), set(), [], {x['id'] for x in found if x['full']}
-        for name in (x for k in ('ru', 'en', 'sound', 'words') for x in a.get(k, '').split(',')):
+        own = {x['id']: x['own'] for x in found}  # «Далянь Blue Whale»: город уже совпал, перевод названия его не отменяет
+        for name in (x for k in ('ru', 'en', 'sound', 'zh', 'words') for x in re.split('[,，、]', a.get(k, ''))):
             keys = tuple(slova.keys(name))
             if not keys or keys in seen:
                 continue
@@ -564,7 +592,7 @@ class Search:
             for x in self.look(f'{frame} {name}', roots)[0]:
                 if x['full'] and x['own'] and x['id'] not in known:
                     known.add(x['id'])
-                    out.append((x['own'] / len(keys), x['points'], name.strip(' «»"'), x))
+                    out.append((x['own'] / len(keys) + own.get(x['id'], 0) / 2, x['points'], name.strip(' «»"'), x))
         out.sort(key=lambda x: (-x[0], -x[1]))
         return [x for *_, x in out][:8], out[0][2] if out else ''
 

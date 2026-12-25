@@ -575,7 +575,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             elif path == '/api/find/remove':
                 app.search.remove(data['path'])
             elif path == '/api/find/share':
-                app.search.share(data['path'], bool(data.get('on')))
+                app.search.share(data['path'], data.get('role', ''), bool(data.get('on')))
             elif path == '/api/find/open':
                 app.search.reveal(data['id'], data.get('folder'))
             elif path == '/api/move/skip':
@@ -611,9 +611,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
             elif path == '/api/bot/off':
                 app.bot.turn_off(data.get('forget', False))
             elif path == '/api/bot/allow':
-                app.bot.allow(int(data['id']), data.get('name', ''))
-            elif path == '/api/bot/right':
-                app.bot.let(int(data['id']), data.get('right', ''))
+                app.bot.allow(int(data['id']), data.get('name', ''), data.get('role', ''))
+            elif path == '/api/bot/role':
+                app.bot.let(int(data['id']), data.get('role', ''))
             elif path == '/api/bot/remove':
                 app.bot.remove(int(data['id']))
             elif path == '/api/quit':

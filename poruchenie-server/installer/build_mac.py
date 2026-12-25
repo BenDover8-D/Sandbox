@@ -56,7 +56,7 @@ exe = f'{R}/tesseract/tesseract'
 shutil.copy(os.path.realpath(shutil.which('tesseract')), exe)
 os.chmod(exe, 0o755)
 run('dylibbundler', '-of', '-cd', '-b', '-x', exe, '-d', f'{R}/tesseract/libs', '-p', '@executable_path/libs/')
-for lang in ('rus', 'eng'):
+for lang in ('rus', 'eng', 'chi_sim'):
     with open(f'{R}/tesseract/tessdata/{lang}.traineddata', 'wb') as f:
         f.write(get(f'{TESSDATA}{lang}.traineddata'))
 

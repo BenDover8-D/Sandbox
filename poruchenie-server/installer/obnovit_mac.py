@@ -1,5 +1,6 @@
 """Кладёт свежие файлы app/ в уже собранную на Mac программу. Работает на Linux: остальное внутри (Python, llama.cpp, Tesseract) не меняется.
 Запуск: obnovit_mac.py Poruchenie-mac.zip. Нужен rcodesign (подпись без сертификата, как codesign -s -)."""
+import hashlib
 import os
 import plistlib
 import re
@@ -7,10 +8,13 @@ import shutil
 import stat
 import subprocess
 import sys
+import urllib.request
 import zipfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 src, work = sys.argv[1], 'mac'
+CHINESE = 'https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/87416418657359cb625c412a48b6e1d6d41c29bd/chi_sim.traineddata'
+CHINESE_SHA = 'a5fcb6f0db1e1d6d8522f39db4e848f05984669172e584e8d76b6b3141e1f730'
 shutil.rmtree(work, ignore_errors=True)
 with zipfile.ZipFile(src) as z:
     for i in z.infolist():
@@ -32,6 +36,13 @@ app = os.path.join(work, next(d for d in os.listdir(work) if d.endswith('.app'))
 files = os.path.join(app, 'Contents', 'Resources', 'app')
 shutil.rmtree(files)
 shutil.copytree(os.path.join(ROOT, 'app'), files, ignore=shutil.ignore_patterns('__pycache__', '*.ico'))
+tessdata = os.path.join(app, 'Contents', 'Resources', 'tesseract', 'tessdata', 'chi_sim.traineddata')
+if not os.path.exists(tessdata):  # в принятой основе китайского для сканов ещё не было
+    data = urllib.request.urlopen(CHINESE, timeout=120).read()
+    if hashlib.sha256(data).hexdigest() != CHINESE_SHA:
+        sys.exit('chi_sim.traineddata не тот')
+    with open(tessdata, 'wb') as f:
+        f.write(data)
 info = os.path.join(app, 'Contents', 'Info.plist')
 with open(info, 'rb') as f:
     plist = plistlib.load(f)

@@ -30,7 +30,7 @@ def see(image):
     nice = {} if os.name == 'nt' else {'preexec_fn': lambda: os.nice(10)}
     for angle in ('1', '0'):  # 1: сначала узнать, не лежит ли лист боком; без файла osd это не выйдет
         try:
-            r = subprocess.run([exe, 'stdin', 'stdout', '-l', 'rus+eng', '--psm', angle.replace('0', '3')], input=page.getvalue(), capture_output=True, timeout=120, creationflags=LOW, env=env, **nice)
+            r = subprocess.run([exe, 'stdin', 'stdout', '-l', 'rus+eng+chi_sim', '--psm', angle.replace('0', '3')], input=page.getvalue(), capture_output=True, timeout=120, creationflags=LOW, env=env, **nice)
         except FileNotFoundError:
             raise ReadError('программа для чтения сканов не установлена.')
         except subprocess.TimeoutExpired:

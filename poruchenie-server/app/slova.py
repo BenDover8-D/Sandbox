@@ -2,6 +2,8 @@
 «ООО "Евросиб"» и «Evrosib LLC», «12 марта 2026» и «12.03.26», «1 250 000,00» и «1250000» должны найтись друг по другу."""
 import re
 
+import kitai
+
 CYR = dict(zip('абвгдеёжзийклмнопрстуфхцчшщъыьэюя', 'a b v g d e e Z z i i k l m n o p r s t u f h c C S S  i  e iu ia'.split(' ')))
 ENDS = re.compile(r'(?<=...)(?:иями|ями|ами|иях|ого|его|ому|ему|ыми|ими|ым|им|ах|ях|ая|яя|ое|ее|ые|ие|ый|ий|ой|ей|ую|юю|ом|ем|ам|ям|ов|ев|ия|ии|ию|ью|[ьаяоеыиую])$')
 MONTHS = 'янв фев мар апр ма[йяе] июн июл авг сен окт ноя дек'.split()
@@ -47,6 +49,9 @@ def dates(low):
     for m in DAY.finditer(low):
         d, mo, y = (m[1], m[2], m[3]) if m[1] else (m[6], m[5], m[4])
         out.append((_year(y), int(mo), int(d)))
+    for m in kitai.YMD.finditer(low):
+        if m[3]:
+            out.append((int(m[1]), int(m[2]), int(m[3])))
     for m in WORDY.finditer(low):
         out.append((int(m[3]), int(MONTH.match(m[2]).lastgroup[1:]), int(m[1])))
     return [x for x in out if 1 <= x[1] <= 12 and 1 <= x[2] <= 31 and 2000 <= x[0] <= 2099]
@@ -59,10 +64,11 @@ def glue(code):
 
 def keys(text, query=False):
     """Ключи текста по порядку. В запросе ещё и месяц без дня: «за март 2026»."""
-    low, out = text.lower().replace('ё', 'е'), []
+    text = kitai.simple(text)
+    low, out = text.lower().replace('ё', 'е'), ['h' + p for p in kitai.pairs(text)] if kitai.has(text) else []
     for y, m, d in dates(low):
         out += [f'd{y}{m:02}{d:02}', f'm{y}{m:02}']
-    rest = WORDY.sub(' ', DAY.sub(' ', low))
+    rest = kitai.YMD.sub(' ', WORDY.sub(' ', DAY.sub(' ', low)))
     if query:
         for m in MONTHLY.finditer(rest):
             out.append(f'm{m[2] or ""}{int(MONTH.match(m[1]).lastgroup[1:]):02}')

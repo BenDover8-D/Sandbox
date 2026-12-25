@@ -1,5 +1,6 @@
 """Достаёт текст из файлов. Всё происходит в памяти этого компьютера, на диск документы не пишутся. Сканы читает Tesseract."""
 import bisect
+import collections
 import concurrent.futures
 import io
 import os
@@ -20,6 +21,7 @@ from PIL import Image, ImageOps
 import bukvy
 import formaty
 import foto
+import kitai
 import ramki
 import stolbcy
 
@@ -162,7 +164,7 @@ def unpack(name, data):
 def clean(text):
     """Убирает знаки, которых не видно: они мешают находить номера и портят файл Excel."""
     text = text.replace('\r\n', '\n').translate(JUNK).encode('utf-8', 'ignore').decode()
-    return CODES.sub(' ', re.sub(r'(?![0-9])\d', lambda m: str(unicodedata.decimal(m[0])), text))
+    return kitai.glued(CODES.sub(' ', re.sub(r'(?![0-9])\d', lambda m: str(unicodedata.decimal(m[0])), text)))
 
 
 def _tesseract():
@@ -172,13 +174,13 @@ def _tesseract():
     return (exe, {**env, 'TESSDATA_PREFIX': os.path.join(own, 'tessdata')}) if os.path.exists(exe) else ('tesseract', env)
 
 
-def _tsv(image, sure):
+def _tsv(image, sure, lang='rus+eng'):
     """Слова с картинки по строкам: [(верх, низ, [(слово, слева, справа)])]. sure: сюда добавляется по каждому слову, уверенно ли оно прочитано."""
     page = io.BytesIO()
     image.save(page, 'PNG', compress_level=1)
     exe, env = _tesseract()
     try:
-        r = subprocess.run([exe, 'stdin', 'stdout', '-l', 'rus+eng', '--psm', '6', '-c', 'tessedit_create_tsv=1'], input=page.getvalue(), capture_output=True,
+        r = subprocess.run([exe, 'stdin', 'stdout', '-l', lang, '--psm', '6', '-c', 'tessedit_create_tsv=1'], input=page.getvalue(), capture_output=True,
                            timeout=240, creationflags=NO_WINDOW, env=env)
     except FileNotFoundError:
         raise ReadError('программа для чтения сканов не установлена.')
@@ -192,8 +194,11 @@ def _tsv(image, sure):
         if len(c) > 11 and c[11].strip():
             x, y, w, h = map(int, c[6:10])
             lines.setdefault(tuple(map(int, c[1:5])), []).append((c[11].strip(), x, x + w, y, y + h))
-            sure.append(len(c[11].strip()) > 3 and float(c[10]) > 70)
+            sure.append(Seen((len(c[11].strip()) > 3 or kitai.has(c[11])) and float(c[10]) > 70, float(c[10]) < 60, kitai.has(c[11]) and float(c[10]) > 70))
     return [(statistics.median(w[3] for w in row), statistics.median(w[4] for w in row), sorted((w[:3] for w in row), key=lambda w: w[1])) for _, row in sorted(lines.items())]
+
+
+Seen = collections.namedtuple('Seen', 'sure weak han')  # о каждом слове скана: прочитано уверенно, прочитано плохо, это уверенно прочитанные иероглифы
 
 
 def ocr(image):
@@ -203,25 +208,31 @@ def ocr(image):
         k = 1800 / max(image.size)
         image = image.resize((int(image.width * k), int(image.height * k)))
     page, sure = _page_words(image)
+    if doubt := sum(w.weak for w in sure) > max(5, 0.12 * len(sure)):  # похоже на другой язык: в одном скане бывают и русский, и китайский
+        page, sure = max((page, sure), _chinese(image), key=lambda x: (sum(w.han for w in x[1]) > 5, x[1] is sure))
     for angle in (180, 90, 270):  # лист могли положить в сканер боком или вверх ногами: тогда уверенно прочитанных слов почти нет
-        if sum(sure) > max(3, 0.15 * len(sure)):
+        if sum(w.sure for w in sure) > max(3, 0.15 * len(sure)):
             break
-        other, words = _page_words(image.rotate(angle, expand=True))
-        page, sure = (other, words) if sum(words) > sum(sure) + 3 else (page, sure)
+        other, words = (_chinese if doubt else _page_words)(image.rotate(angle, expand=True))
+        page, sure = (other, words) if sum(w.sure for w in words) > sum(w.sure for w in sure) + 3 else (page, sure)
     return page
 
 
-def _page_words(image):
+def _chinese(image):
+    return _page_words(image, 'chi_sim+rus+eng')
+
+
+def _page_words(image, lang='rus+eng'):
     image, tables, pictures = ramki.read(image)
     cells, sure = [], []
     for sheet, starts in ramki.column(pictures):
         texts = [[] for _ in starts]
-        for top, bottom, words in _tsv(sheet, sure):
+        for top, bottom, words in _tsv(sheet, sure, lang):
             texts[max(0, bisect.bisect(starts, (top + bottom) / 2) - 1)].append((' '.join(w[0] for w in words), words[0][1] - ramki.GAP, words[-1][2] - ramki.GAP))
         cells += texts
     pad = min((x[1] for c in cells for x in c), default=0)
     cells = [stolbcy.mended([(t, b - a) for t, a, b in c], p.width - 2 * max(0, pad)) for c, p in zip(cells, pictures)]
-    lines = _tsv(image, sure)
+    lines = _tsv(image, sure, lang)
     em = 1.4 * statistics.median([b - a for a, b, _ in lines] or [30])
     return (lines, [(top, [[[] if c is None else cells[c] for c in row] for row in rows]) for top, *_, rows in tables], em), sure
 
