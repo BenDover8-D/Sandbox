@@ -19,6 +19,7 @@ import xlrd
 from PIL import Image, ImageOps
 
 import bukvy
+import check
 import formaty
 import foto
 import kitai
@@ -164,7 +165,7 @@ def unpack(name, data):
 def clean(text):
     """Убирает знаки, которых не видно: они мешают находить номера и портят файл Excel."""
     text = text.replace('\r\n', '\n').translate(JUNK).encode('utf-8', 'ignore').decode()
-    return kitai.glued(CODES.sub(' ', re.sub(r'(?![0-9])\d', lambda m: str(unicodedata.decimal(m[0])), text)))
+    return check.labels(kitai.glued(CODES.sub(' ', re.sub(r'(?![0-9])\d', lambda m: str(unicodedata.decimal(m[0])), text))))
 
 
 def _tesseract():

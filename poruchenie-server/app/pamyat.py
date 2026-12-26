@@ -59,7 +59,7 @@ class Memory:
         except (OSError, ValueError):
             saved = {}
         self.orders, self.fixes, self.scores = (list(saved.get(k, [])) for k in ('orders', 'fixes', 'scores'))
-        self.facts = {'members': {}, 'prolonged': []}  # постоянные ответы сотрудника: идентификаторы компаний в ЭДО по ИНН и номера продлённых договоров
+        self.facts = {'members': {}, 'prolonged': [], 'inns': {}}  # постоянные ответы сотрудника: идентификаторы компаний в ЭДО по ИНН, ИНН компаний по названию и номера продлённых договоров
         self.recall(saved.get('facts'))
 
     def save(self):
@@ -71,16 +71,24 @@ class Memory:
     def recall(self, facts):
         facts = facts if isinstance(facts, dict) else {}
         self.facts = {'members': {**{str(k): str(v) for k, v in dict(facts.get('members') or {}).items()}, **self.facts['members']},
-                      'prolonged': list(dict.fromkeys([*self.facts['prolonged'], *map(str, facts.get('prolonged') or [])]))}
+                      'prolonged': list(dict.fromkeys([*self.facts['prolonged'], *map(str, facts.get('prolonged') or [])])),
+                      'inns': {**{str(k): str(v) for k, v in dict(facts.get('inns') or {}).items()}, **self.facts['inns']}}
 
     def note(self, fact):
         """Ответ, который не придётся давать второй раз."""
         with self.lock:
-            if fact[0] == 'members':
-                self.facts['members'][fact[1]] = fact[2]
+            if fact[0] in ('members', 'inns'):
+                self.facts[fact[0]][fact[1]] = fact[2]
             elif fact[1] and fact[1] not in self.facts['prolonged']:
                 self.facts['prolonged'].append(fact[1])
             self.save()
+
+    def inn(self, name):
+        """ИНН российской компании, который сотрудник уже называл или который стоит в прошлом поручении. '' если неизвестен"""
+        if not (key := core(name)):
+            return ''
+        old = (m[1] for p in reversed(self.past()) for k in ('receiver_name', 'client', 'forwarder_details') if core(p.get(k) or '') == key and (m := re.search(r'ИНН\W{0,3}(\d{12}|\d{10})(?!\d)', p[k])))
+        return self.facts['inns'].get(key) or next(old, '')
 
     def past(self):
         return [o['fields'] for o in self.orders]
@@ -132,7 +140,7 @@ class Memory:
 
     def clear(self):
         with self.lock:
-            self.orders, self.fixes, self.scores, self.facts = [], [], [], {'members': {}, 'prolonged': []}
+            self.orders, self.fixes, self.scores, self.facts = [], [], [], {'members': {}, 'prolonged': [], 'inns': {}}
             self.save()
 
     def correct(self, found, docs=(), last=True):

@@ -48,7 +48,7 @@ import zapusk  # noqa: E402
 import zhurnal  # noqa: E402
 from fields import FIELDS, LONG, OPTIONAL  # noqa: E402
 
-VERSION = '0.14'
+VERSION = '0.14.1'
 MAX_BODY, MAX_DOCS = 200 * 1024 * 1024, 100  # архив может быть больше одного файла
 QUIT_SECONDS = 10 * 60  # страницу закрыли, программа завершается сама
 FORGET_SECONDS = 10 * 60  # поручение выдано, документы и ответ забываются
@@ -264,6 +264,10 @@ class App:
             inn = epe.split_party(us).get('inn', '')
             for k, v in (('forwarder_name', re.split(r',\s*(?:ИНН|БИН|КПП|ОГРН|адрес)', us)[0]), ('forwarder_details', us), ('forwarder_inn', inn)):
                 f[k].update(value=v, status='thought' if inn else 'check' if v else 'missing', note='заказчик партнёр, поэтому экспедитор мы', file='', line='')
+        for k, inn in (('sender_name', 'sender_inn'), ('receiver_name', '')):  # ИНН просит Контур, а в заявках его часто нет
+            name, land = f[k]['value'], epe.COUNTRIES.get(f[k.replace('name', 'country')]['value'].lower())
+            if land == '643' and not {'inn', 'other'} & epe.split_party(name).keys() and not (inn and f[inn]['value']) and (known := self.memory.inn(name)):
+                f[inn or k].update(value=known if inn else f'{name}, ИНН {known}', status='thought', note='ИНН этой компании взят из ваших прошлых ответов и поручений')
         reserve = [n for n in self.engine.by.names if n != model['title']]
         return {**r, 'ai': ' и '.join(dict.fromkeys(self.engine.by.names)), 'reserve': reserve and f'{self.engine.remote.problem} Работала запасная модель {reserve[0]} на этом компьютере.' or ''}
 

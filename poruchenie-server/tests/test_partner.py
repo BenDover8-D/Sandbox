@@ -268,3 +268,25 @@ def test_swap_when_both_sides_are_us(server):  # noqa: F811
     call('POST', '/api/swap', {'order': ''})
     v = app.state()['edit']['values']
     assert v['client'].startswith('ПАО «Полимер Тест», ИНН 9900083831') and 'Наша Логистика' in v['forwarder_details'] and app.order()['result']['partner'] == 'ПАО «Полимер Тест»'
+
+
+def test_unknown_tax_number_is_asked_once(server, monkeypatch):  # noqa: F811
+    app, call = server
+    app.company = US
+    import um
+    import voprosy
+    from test_epe import order
+    v = order('b', receiver_country='Россия', receiver_name='ООО «Степной Склад Тест»', receiver_address='г. Ковров, ул. Лесная-Тестовая, 1')
+    monkeypatch.setattr(um, 'fill', lambda *a, **k: {'fields': {k: {'value': v.get(k, ''), 'status': 'ok', 'note': '', 'file': '', 'line': ''} for k in um.FIELDS}})
+    found = lambda: {k: f['value'] for k, f in app.infer({'title': 'ИИ'}, [], None, None)['fields'].items()}
+    ask = lambda: next((q for q in voprosy.ask({'result': {}}, found(), [], app.memory.facts) if q['id'].startswith('инн')), None)
+    q = ask()
+    assert q['id'] == 'инн receiver_name' and 'Степной Склад Тест' in q['text'] and 'ИНН' in q['text']
+    for bad in ('9900103038', '12345', 'не знаю'):
+        with pytest.raises(voprosy.Wrong):
+            voprosy.answer(q, bad, found())
+    change, fact = voprosy.answer(q, 'ИНН 9900103037', found())
+    assert change == {'receiver_name': 'ООО «Степной Склад Тест», ИНН 9900103037'}
+    app.memory.note(fact)
+    assert found()['receiver_name'] == 'ООО «Степной Склад Тест», ИНН 9900103037' and not ask()
+    assert type(app.memory)().inn('ООО "Степной Склад Тест"') == '9900103037' and app.memory.inn('ООО «Другой Склад Тест»') == ''

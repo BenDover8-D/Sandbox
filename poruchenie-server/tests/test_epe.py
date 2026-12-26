@@ -160,3 +160,18 @@ def test_address_in_parts_or_as_it_is():
         assert got['КодРегион'] == code
         for word in re.findall(r'[А-Яа-я-]{4,}|\d+', s.replace('обл.', '')):
             assert any(word in y for y in got.values()), (s, word)
+
+
+def test_latin_labels():
+    p = epe.split_party('LLC «Romashka Test», INN 9900103037, KPP 990001001, OGRN 1239900000017, 601900, Kovrov, ul. Lesnaya 1')
+    assert (p['name'], p['inn'], p['kpp'], p['ogrn'], p['address']) == ('LLC «Romashka Test»', '9900103037', '990001001', '1239900000017', '601900, Kovrov, ul. Lesnaya 1')
+    import check
+    for a, b in (('INN/KPP 9900103037/990001001', 'ИНН/КПП 9900103037/990001001'), ('Inn No. 9900103037', 'ИНН No. 9900103037'), ('BIN: 990140000015', 'БИН: 990140000015'),
+                 ('HOLIDAY INN 25', 'HOLIDAY INN 25'), ('INN 99001030371234', 'INN 99001030371234'), ('INN | 9900103037', 'ИНН | 9900103037')):
+        assert check.labels(a) == b
+
+
+def test_company_from_kazakhstan_can_be_the_client():
+    r = make(order('b', client='ТОО «Наш Холдинг Тест», БИН 990140000015, 010000, г. Астана, ул. Учебная-Тестовая, д. 3'))
+    x = read(r)
+    assert x.xpath('string(//СвКлнт//СвИнНеУч/@КодСтр)') == '398' and x.xpath('string(//СвКлнт//СвИнНеУч/@Идентиф)') == '990140000015' and any('не из России' in n for n in r['notes'])

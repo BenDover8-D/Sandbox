@@ -31,9 +31,12 @@ Copy-Item $app C:\Proba -Recurse
 powershell -NoProfile -ExecutionPolicy Bypass -Command "& 'C:\Proba\avtozapusk.ps1' -User '$env:COMPUTERNAME\$name' -Credential (New-Object pscredential '$env:COMPUTERNAME\$name', (ConvertTo-SecureString '$word' -AsPlainText -Force))"
 if ($LASTEXITCODE) { throw 'задание не создано' }
 $task = Get-ScheduledTask 'Поручение экспедитору'; "предел времени: $($task.Settings.ExecutionTimeLimit), вход: $($task.Principal.LogonType), права: $($task.Principal.RunLevel)"
-Start-ScheduledTask 'Поручение экспедитору'; Start-Sleep 5
 try { $null = Wait-Run "C:\Users\$name\AppData\Local\Poruchenie\zapushcheno.json" '' }
-catch { Get-ScheduledTaskInfo 'Поручение экспедитору' | Format-List | Out-String; throw }
+catch {
+  Get-ScheduledTaskInfo 'Поручение экспедитору' | Format-List | Out-String
+  Get-WinEvent -LogName Microsoft-Windows-TaskScheduler/Operational -MaxEvents 20 -ErrorAction SilentlyContinue | ForEach-Object Message
+  throw
+}
 'открылась и без входа в Windows'
 Get-Content "C:\Users\$name\AppData\Local\Poruchenie\zhurnal.txt"
 Unregister-ScheduledTask 'Поручение экспедитору' -Confirm:$false

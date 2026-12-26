@@ -6,6 +6,7 @@ import gotovyj
 import partner
 from check import DATES, inn_ok, normal
 from fields import FIELDS, NAMES
+from pamyat import core
 from spisok import number_key
 
 HINT = {'client': 'Например: ООО «Партнёр», ИНН 0000000000', 'number': 'Например: 35', 'contract': 'Договор транспортной экспедиции № 5 от 01.02.2026',
@@ -54,6 +55,9 @@ def ask(o, values, docs, facts):
     for k in FIELDS:
         if NAMES[k] in left and not values.get(k) and not (k == 'client' and o['result'].get('partner')):
             add(f'поле {k}', f'Не нашёл в документах: {NAMES[k][0].lower() + NAMES[k][1:]}. Впишите, пожалуйста.', hint=HINT.get(k, ''))
+    for k, who in (('sender_name', 'грузоотправителя'), ('receiver_name', 'грузополучателя')):
+        if f'{NAMES[k]}: ИНН' in left:
+            add(f'инн {k}', f'В документах нет ИНН {who}, {epe.split_party(values[k])["name"]}, а Контур его требует. Напишите ИНН, я запомню.', hint='10 или 12 цифр')
     if (inn := client.get('inn')) and o['result'].get('partner') and inn not in {**(gotovyj.members(xml) if xml else {}), **facts['members']}:
         add('идентификатор', f'Какой идентификатор в ЭДО у компании {client["name"]}? Его видно в карточке контрагента в Диадоке, начинается с 2BM. Спрошу один раз и запомню.', (('Не знаю, поставить временный', {}, None),), hint=f'2BM-{inn}-…')
     return out
@@ -73,6 +77,11 @@ def answer(question, reply, values):
         if not (m := MEMBER.fullmatch(text)) or m[1] != inn:
             raise Wrong(f'Не похоже на идентификатор: он начинается с 2BM-{inn}.')
         return {}, ('members', inn, text)
+    if id.startswith('инн '):
+        k, inn = id[4:], re.sub(r'(?i)^\W*(?:инн|inn)\W*|\s', '', text)
+        if not re.fullmatch(r'\d{10}|\d{12}', inn) or not inn_ok(inn):
+            raise Wrong('В ИНН должно быть 10 или 12 цифр, и контрольная цифра должна сходиться. Проверьте, нет ли опечатки.')
+        return {'sender_inn': inn} if k == 'sender_name' else {k: f'{values[k]}, ИНН {inn}'}, ('inns', core(values[k]), inn)
     k = id.removeprefix('поле ')
     if k in ('client', 'forwarder_details') and not ((inn := epe.split_party(text).get('inn')) and inn_ok(inn)):
         raise Wrong('Нужны название и ИНН из 10 или 12 цифр, контрольная цифра должна сходиться.')

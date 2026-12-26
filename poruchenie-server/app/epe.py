@@ -8,7 +8,7 @@ from xml.sax.saxutils import escape, quoteattr
 
 import adresa
 import gotovyj
-from check import COUNTRIES, container_ok, inn_ok, numbers_in, to_date, to_number
+from check import COUNTRIES, container_ok, inn_ok, labels, numbers_in, to_date, to_number
 from fields import NAMES
 from output import fixed
 
@@ -141,7 +141,7 @@ CODES = r'(?:ИНН|КПП|ОГРН(?:ИП)?|БИН|УНП|ОКПО)'
 
 def split_party(s):
     """«ООО «Ромашка», ИНН …, КПП …, ОГРН …, адрес: …» по частям. Слова «адрес» может и не быть."""
-    s, out = clean(s, 5000), {}
+    s, out = labels(clean(s, 5000)), {}
     if m := re.search(r'ИНН\s*/\s*КПП\D{0,4}(\d{12}|\d{10})\s*/\s*(\d{9})', s):
         out.update(inn=m[1], kpp=m[2])
     for k, rx in (('inn', r'ИНН\D{0,4}(\d{12}|\d{10})'), ('kpp', r'КПП\D{0,4}(\d{9})'), ('ogrn', r'ОГРН(?:ИП)?\D{0,4}(\d{15}|\d{13})'), ('other', r'(?:БИН|УНП)\D{0,4}(\d{9,12})')):
@@ -235,7 +235,10 @@ def build(values, numbers, signer='', transport='4', ids=None, version='', now=N
         notes.append('Даты поручения в документах нет, поставлена сегодняшняя.')
     order_number, order_date = need('number'), day('date')
     russia = ('643', OKSM['643'])
-    client, forwarder = party('client', russia), party('forwarder_details', russia)
+    home = lambda k: next((land for size, land in ((12, ('398', OKSM['398'])), (9, ('112', OKSM['112']))) if 'inn' not in (p := split_party(v.get(k, ''))) and len(p.get('other', '')) == size), russia)
+    client, forwarder = party('client', home('client')), party('forwarder_details', home('forwarder_details'))  # «ТОО …, БИН …» это компания из Казахстана
+    if foreign := [split_party(v[k])['name'] for k in ('client', 'forwarder_details') if home(k) != russia]:
+        notes.append(f'Компания не из России: {", ".join(foreign)}. Проверьте, что она подключена к вашему Контуру, иначе поручение ей не отправить.')
     contract = split_contract(need('contract'))
     if v.get('contract') and not contract:
         stop.append(NAMES['contract'] + ': нужны номер и дата, например «Договор транспортной экспедиции № 5 от 01.02.2026»')

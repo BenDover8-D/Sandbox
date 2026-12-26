@@ -1080,12 +1080,15 @@ def _short(text):
     return text
 
 
+ANOTHER = rf'\b(?:{FORM}|OOO|AO|ZAO|PAO|OAO|TOO|LLC|JSC|LLP)\s*[«"“]'  # началась другая компания, в инвойсе её форма пишется и латиницей
+
+
 def _column(lines, number, at):
     """Реквизиты в таблице, где у каждой компании свой столбец: «ИНН / КПП | 9900001010 / 990001011 | …»."""
     out, cells = [], _cells(lines[number])
     for line in lines[number + 1:number + 9]:
         row = _cells(line)
-        if len(row) != len(cells) or re.search(rf'\b{FORM}\s*[«"“]', row[at]) or re.search(r'отправител|получател|клиент|заказчик|экспедитор', low(row[0])):  # началась другая компания
+        if len(row) != len(cells) or re.search(ANOTHER, row[at]) or re.search(r'отправител|получател|клиент|заказчик|экспедитор|^(?:from|to|shipper|seller|consignor|consignee|buyer|notify|bill|ship)\b', low(row[0])):  # началась другая компания
             break
         label, x = row[0] if at else '', row[at]
         if x and re.search(r'\b(ИНН|БИН|УНП|КПП|ОГРН)\b', label):
@@ -1104,7 +1107,7 @@ def _below(lines):
     for line in lines:
         stop = STOP.search(line)
         piece = (line[:stop.start()] if stop else line).strip(' ;|')
-        if not piece or re.search(rf'\b{FORM}\s*[«"“]', piece):
+        if not piece or re.search(ANOTHER, piece):
             break
         out += ('' if out.endswith('-') else ' ' if re.search(r'(,|\b(г|ул|д|пр|пер|наб|обл|пос|стр|корп|оф)\.)$', out) else ', ') + piece
         if stop:

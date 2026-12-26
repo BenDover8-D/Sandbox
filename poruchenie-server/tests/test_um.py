@@ -222,3 +222,9 @@ def test_two_goods_in_one_request_are_summed():
     import uliki
     text = 'Груз: 1) шкафы, 140 мест, нетто 6 300 кг, брутто 6 860 кг;\n2) столы, 95 мест, нетто 2 850 кг, брутто 3 135 кг'
     assert uliki.tables([('Заявка', text)])[0]['sums'] == {'places': 235, 'net_kg': 9150, 'gross_kg': 9995}
+
+
+def test_details_of_another_company_are_not_joined():
+    import uliki
+    text = 'PACKING LIST\nFrom: | Guangzhou Demo Lighting Factory, 7 Sample Town, Nansha District, Guangzhou\nTo: | OOO "Svetoch Test", ИНН 9900024240, 9 Testovaya st., Samara, Russia'
+    assert uliki.company([('Packing list.xlsx', text)], 'Guangzhou Demo Lighting Factory')[0].endswith('Guangzhou')
