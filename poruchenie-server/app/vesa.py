@@ -387,8 +387,8 @@ def listed(docs):
         found = [(x, m[1]) for x in lines if x.count(' | ') < 2 and (m := re.match(r'\W*(?:(?:контейнер|ктк|конт\.|container|cntr)\s*(?:№|no\.?|#)?\s*(?:\d{1,2}|[a-z]{4}\s?\d{7})|(?:\d{1,2}(?:\s*-?\s*(?:й|ый|ой|ий))?|' + NTH + r')\s+(?:контейнер|ктк)|(?:\d{1,2}[.)]\s*)?[a-z]{3}u\s?\d{7}(?=\s+[а-яa-z(]|\W))\s*(?:\([^)]*\)\s*)?(?:[:.)–—,|-]|(?<=\d)\s)\s*(.*\d.*)', low(x)))]
         boxes = len(found) > 1
         if not boxes:  # «1) 20 мест, 25 000 кг нетто», «2) …»
-            found = [(x, m[1]) for x in lines if ' | ' not in x and (m := re.match(rf'\W*\d{{1,2}}[.)]\s+(?=.*{PIECE})(?=.*{WEIGHT})(.*)', low(x)))]
-            found = [(x, re.sub(r'^\W*\d{1,2}[.)]\s+', '', low(x))) for x, _ in found]
+            found = [(x, m[1]) for x in lines if ' | ' not in x and (m := re.match(rf'\W*(?:(?:груз\w*|товар\w*|cargo|goods)\W+)?\d{{1,2}}[.)]\s+(?=.*{PIECE})(?=.*{WEIGHT})(.*)', low(x)))]
+            found = [(x, re.sub(r'^\W*(?:(?:груз\w*|товар\w*|cargo|goods)\W+)?\d{1,2}[.)]\s+', '', low(x))) for x, _ in found]
         if len(found) < 2:
             boxes, found = True, next(([(x, re.split(r'[,;.]\s*(?:и\s+)?(?:общ|всего|итого|в сумме)', part)[0]) for part in parts[1:]] for x in lines if len(parts := re.split(rf'(?<![а-я])(?:во?\s+)?{NTH}(?:\s+контейнер\w*)?\W+', low(x))) > 2 and all(re.search(r'\d', p) for p in parts[1:])), [])
         rows = []

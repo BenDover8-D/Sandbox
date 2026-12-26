@@ -200,3 +200,25 @@ def test_memory_on_the_page(server, monkeypatch):  # noqa: F811
 
 def test_every_field_can_be_asked():
     assert set(um.TIPS) <= set(fields.FIELDS) and vyvod.THOUGHT == 'thought'
+
+
+def test_place_on_the_way_named_apart_from_the_route():
+    import uliki  # noqa: F401
+    empty = lambda **more: {k: {'value': more.get(k, ''), 'status': 'ok' if k in more else 'missing', 'file': '', 'line': '', 'note': ''} for k in fields.FIELDS}
+    ask = lambda text: [('Заявка.txt', text)]
+    for text, way in (
+            ('Дальше через порт Владивосток железной дорогой до станции Новки-1.', 'Хайфон - Владивосток - Новки-1'), ('Везём через Находку.', 'Хайфон - Находка - Новки-1'),
+            ('Отправка через погранпереход Забайкальск', 'Хайфон - Забайкальск - Новки-1'), ('Просим не через Владивосток.', 'Хайфон - Новки-1'), ('Через Китай не возим.', 'Хайфон - Новки-1'),
+            ('Можно через Владивосток или Находку.', 'Хайфон - Новки-1'), ('В прошлый раз возили через Владивосток.', 'Хайфон - Новки-1'), ('Через неделю позвоним. Через Ивана Тестова передадим.', 'Хайфон - Новки-1')):
+        found = empty(route='Хайфон - Новки-1')
+        vyvod._through(found, ask(text), lambda k: found[k]['value'])
+        assert found['route']['value'] == way, text
+    found = empty(route='Хайфон - Восточный - Новки-1')
+    vyvod._through(found, ask('через порт Владивосток'), lambda k: found[k]['value'])
+    assert found['route']['value'] == 'Хайфон - Восточный - Новки-1'
+
+
+def test_two_goods_in_one_request_are_summed():
+    import uliki
+    text = 'Груз: 1) шкафы, 140 мест, нетто 6 300 кг, брутто 6 860 кг;\n2) столы, 95 мест, нетто 2 850 кг, брутто 3 135 кг'
+    assert uliki.tables([('Заявка', text)])[0]['sums'] == {'places': 235, 'net_kg': 9150, 'gross_kg': 9995}

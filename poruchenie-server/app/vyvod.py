@@ -80,6 +80,7 @@ def complete(found, docs, numbers):
     _newer(found, docs, first, number)
     _places(found, value, sure)
     _money(found, docs, value, number, sure)
+    _through(found, docs, value)
     _stray(found, docs, value, number)
     for key, mine in read.items():
         if mine and bukvy.mended(mine, value(key)):
@@ -704,6 +705,26 @@ def _stray(found, docs, value, number):
         found['service'].update(status='check', note='в тексте стоит ставка, а она под вопросом: сверьте' if number('rate') in told else 'сумма в тексте не совпадает со ставкой: сверьте')
     elif told and found['service']['status'] == 'ok' and found['rate']['status'] == THOUGHT:
         found['service']['status'] = THOUGHT
+
+
+THROUGH = re.compile(r'(?<![Нн]е )\b[Чч]ерез\s+(?:(?:морской\s+)?порт\s+|станци\w+\s+|(?:погран\w*|пограничн\w+)\s*(?:переход|пункт|станци\w+)?\s+|переход\s+)?([А-ЯЁ][а-яё]+(?:-[А-ЯЁа-яё][а-яё]*)*)')
+
+
+def _through(found, docs, value):
+    """«Дальше через порт Владивосток железной дорогой»: в заявке путь из двух станций, а место, через которое везти, названо отдельно."""
+    now = stations(value('route'))
+    if len(now) != 2 or found['route']['status'] in ('past', 'check'):
+        return
+    seen = {}
+    for name, text in docs:
+        for line in text.split('\n') if not uliki.deal(text) else ():
+            for m in THROUGH.finditer(line) if not re.search(BEFORE + r'|\bили\b|\bлибо\b', low(line)) else ():
+                place = next((x for x in (re.sub('у$', 'а', m[1]), re.sub('ю$', 'я', m[1]), m[1]) if stop(x)), '')
+                if place and low(place) not in COUNTRIES and not any(same(place, x) for x in now):
+                    seen.setdefault(place, (name, line))
+    if len(seen) == 1:
+        place, where = next(iter(seen.items()))
+        put(found, 'route', f'{now[0]} - {place} - {now[1]}', f'в заявке сказано везти через {place}', place=where)
 
 
 def _priced(found, value, number):
