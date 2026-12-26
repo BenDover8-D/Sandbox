@@ -22,6 +22,7 @@ _ALL = [
     ('ready_to', _T, 'Груз готов к отгрузке по', 'ДД.ММ.ГГГГ; если указана одна дата, повтори её'),
     ('delivery_from', _T, 'Доставка с', 'ДД.ММ.ГГГГ'),
     ('delivery_to', _T, 'Доставка по', 'ДД.ММ.ГГГГ; если указана одна дата, повтори её'),
+    ('delivery_days', _T, 'Срок доставки, суток', ''),
     ('cargo', _G, 'Наименование груза', 'как в документе, вместе с кодами ГНГ и ЕТСНГ, если они есть'),
     ('gng', _G, 'Код ГНГ', 'только цифры'),
     ('tnved', _G, 'Код ТН ВЭД', 'только цифры'),
@@ -37,8 +38,10 @@ _ALL = [
 ]
 FIELDS = {k: (section, name, hint) for k, section, name, hint in _ALL}
 NAMES = {k: v[1] for k, v in FIELDS.items()}
+OWN = ('delivery_days',)  # считает программа, у ИИ это не спрашивается
+OPTIONAL = ('delivery_days',)  # формат разрешает не указывать, и в «не нашёл» это не попадает
 DATES = ('date', 'ready_from', 'ready_to', 'delivery_from', 'delivery_to')
-NUMBERS = ('places', 'net_kg', 'gross_kg', 'containers', 'tare_kg', 'rate')
+NUMBERS = ('places', 'net_kg', 'gross_kg', 'containers', 'tare_kg', 'rate', 'delivery_days')
 DIGITS = ('forwarder_inn', 'sender_inn', 'gng', 'tnved')
 COUNTRY = ('sender_country', 'receiver_country', 'origin')
 LONG = ('client', 'forwarder_details', 'sender_name', 'receiver_name', 'sender_address', 'receiver_address',

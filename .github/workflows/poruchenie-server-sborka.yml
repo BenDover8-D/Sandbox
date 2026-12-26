@@ -54,12 +54,16 @@ jobs:
       - name: Запуск планировщиком, когда в Windows никто не вошёл
         run: python poruchenie-server/tools/priemka.py --quit --planirovshchik
         if: matrix.model == '4b'
+      - name: Запуск после перезагрузки и после сбоя, обычный сотрудник без прав администратора
+        run: poruchenie-server/tools/priemka_zapusk.ps1
+        if: matrix.model == '4b'
       - run: Get-Content "$env:LOCALAPPDATA\Poruchenie\ii.log" -Tail 60
         if: failure()
       - name: Удаление
         run: |
           Start-Process "$env:LOCALAPPDATA\Programs\Poruchenie\unins000.exe" -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES' -Wait; Start-Sleep 5
           foreach ($d in "$env:LOCALAPPDATA\Programs\Poruchenie","$env:LOCALAPPDATA\Poruchenie","$env:USERPROFILE\Desktop\Поручение экспедитору.lnk") { "$d осталось: $(Test-Path $d)" }
+          if ((Get-Item HKCU:\Software\Microsoft\Windows\CurrentVersion\Run).Property -contains 'PoruchenieEkspeditoru') { throw 'строка автозапуска осталась после удаления' }
       - name: Один файл для сервера, установщик вместе с переносом
         run: python poruchenie-server/tools/priemka_odin.py
         if: matrix.model == '4b'

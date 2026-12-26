@@ -8,6 +8,7 @@ import check
 import dogovor
 import sroki
 import uliki
+import zhurnal
 from check import squash
 from fields import FIELDS
 from pamyat import AGAIN, core, similar
@@ -637,4 +638,5 @@ def lay(docs, company='', where=None, deals=None, past=()):
     try:
         return split(docs, company, where, deals, past)
     except Exception as e:
+        zhurnal.fault('раскладка')
         return {**whole([x for x in docs if (where or {}).get(x['name']) != NOBODY]), 'broken': f'Разложить документы по перевозкам не получилось ({type(e).__name__}), поэтому все они пойдут в одно поручение. Если перевозок несколько, пришлите документы каждой отдельно.'}

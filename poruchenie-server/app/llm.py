@@ -18,7 +18,7 @@ import urllib.request
 import certifi
 
 import kitai
-from fields import FIELDS
+from fields import FIELDS, OWN
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 WIN = os.name == 'nt'
@@ -276,11 +276,11 @@ class Engine:
     def extract(self, model, docs, company, progress, cancelled, fields=None, more=()):
         """Поля поручения. docs: [(имя, текст)]; progress(этап, доля 0..1). Второй вопрос по тем же документам: more это [прошлый ответ, новый вопрос], fields это схема ответа."""
         system = PROMPT.format(company=f' ({company})' if company else '',
-                               fields='\n'.join(f'- {k}: {n}. {h}' for k, (_, n, h) in FIELDS.items()))
+                               fields='\n'.join(f'- {k}: {n}. {h}' for k, (_, n, h) in FIELDS.items() if k not in OWN))
         if any(kitai.has(t) for _, t in docs):
             system += CHINESE
         user = '\n\n'.join(f'<документ имя="{n}">\n{t}\n</документ>' for n, t in docs)
-        return self.ask(model, system, user, fields or {k: {'type': 'string'} for k in FIELDS}, progress, cancelled, more)
+        return self.ask(model, system, user, fields or {k: {'type': 'string'} for k in FIELDS if k not in OWN}, progress, cancelled, more)
 
     def ask(self, model, system, user, fields, progress, cancelled, more=()):
         """Ответ ИИ: {код поля: текст}. fields: {код: схема JSON}, more: продолжение беседы, по очереди ответ ИИ и следующий вопрос."""

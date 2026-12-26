@@ -7,6 +7,7 @@ import dogovor
 import llm
 import reader
 import spisok
+import zhurnal
 
 
 class Rows:
@@ -184,4 +185,5 @@ class Contracts(Rows):
             except llm.AIError as e:
                 self.failed.append({'name': job['name'], 'error': str(e)})
             except Exception as e:
+                zhurnal.fault('список договоров')
                 self.failed.append({'name': job['name'], 'error': f'внутренняя ошибка {type(e).__name__}, попробуйте ещё раз.'})

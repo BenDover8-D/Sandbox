@@ -6,6 +6,7 @@ import uuid
 from datetime import datetime
 from xml.sax.saxutils import escape, quoteattr
 
+import adresa
 import gotovyj
 from check import COUNTRIES, container_ok, inn_ok, numbers_in, to_date, to_number
 from fields import NAMES
@@ -226,7 +227,8 @@ def build(values, numbers, signer='', transport='4', ids=None, version='', now=N
                 ident = {'СвИП': {'ИННФЛ': inn, 'ОГРНИП': p['ogrn'] if len(p.get('ogrn', '')) == 15 else '', 'ФИО': who}}
             else:
                 ident = {'СвЮЛУч': {'НаимОрг': clean(p['name']), 'ИННЮЛ': inn, 'КПП': p.get('kpp'), 'ОГРН': p['ogrn'] if len(p.get('ogrn', '')) == 13 else ''}}
-        return {'ИдСв': ident, 'Адрес': address(where, addr) if addr else None}
+        ours = adresa.split(addr) if addr and where[0] == '643' else None
+        return {'ИдСв': ident, 'Адрес': {'АдрРФ': ours} if ours else address(where, addr) if addr else None}
 
     if not v.get('date'):
         v['date'] = f'{now:%d.%m.%Y}'
@@ -258,8 +260,11 @@ def build(values, numbers, signer='', transport='4', ids=None, version='', now=N
              'НалКодТовНом': '1' if v.get('tnved') else '0', 'КодТовНом': v.get('tnved'), 'КодГрузГНГ': [v['gng']] if v.get('gng') else [], 'Марк': [NONE],
              'КодГрузЕТСНГ': [m[1]] if (m := re.search(r'ЕТСНГ\D{0,5}(\d{5,6})(?!\d)', cargo)) else [], 'СвСтрПроисх': [{'КодСтр': origin[0], 'НаимСтран': origin[1]}], 'ВесГруз': weight,
              'НомКонтейн': [str(i + 1) for i in range(count)]}  # груз лежит во всех контейнерах поручения
-    kg, boxes = [to_number(c.get('cargo_kg') or '') for c in numbers], []
+    kg, boxes, whole = [to_number(c.get('cargo_kg') or '') for c in numbers], [], to_number(v.get('gross_kg') or '')
     exact = len(numbers) == count and all(kg) and str(sum(kg)) == weight['ВесБрутто']  # иначе неизвестно, нетто это или брутто
+    if not exact and not any(kg) and not empty and count and whole and not whole % count:
+        kg, exact = [whole // count] * count, True
+        notes.append(f'Вес груза в каждом контейнере посчитан поровну: {kg[0]} кг.')
     for i in range(count):
         n = re.sub(r'[\s-]', '', numbers[i]['number']).upper() if i < len(numbers) else ''
         boxes.append({'НомКонтейн': str(i + 1), 'ИспКонтейн': '1' if empty else '2', 'ПредКонтейн': '1' if empty else '2', 'СумВесГруз': str(kg[i]) if exact else '', 'ВесТара': tare,
@@ -286,7 +291,7 @@ def build(values, numbers, signer='', transport='4', ids=None, version='', now=N
         stop.append(f'{NAMES["service"]}: текст длиннее 3000 знаков, в формат он не помещается, сократите')
     load = {'ПрУведСторон': '0', 'ДатОтгрС': ready[0], 'ДатОтгрПо': ready[1], 'ДатДостГрС': delivery[0], 'ДатДостГрПо': delivery[1], 'ПрзПрвз': ('2' if empty else '1') if count else '0',
             'НомПартГруз': '1', 'КолМестПарт': places, 'МаршСлГруз': clean(v.get('route')), 'СвГП': receiver, 'СвГО': sender, 'СвТС': [{'ВидТС': transport}],
-            'УказКлнт': {'УкНормПрвз': NONE, 'Отмет': NONE}, 'ВесГрузПарт': weight, 'ОпГруз': [goods], 'СвКонтейн': boxes,
+            'УказКлнт': {'УкНормПрвз': NONE, 'Отмет': NONE, 'СрокДостГр': number('delivery_days', False)}, 'ВесГрузПарт': weight, 'ОпГруз': [goods], 'СвКонтейн': boxes,
             'АдрГруз': {'МестоПрием': '1', 'АдрПриемГруз': {'Адрес': address(from_land, need('sender_address'))}}, 'АдрПунктНазн': target,
             'СвУсл': [{'НаимУсл': service[:2000].strip(), 'ХарактУсл': service[2000:].strip(), **({'ОКЕИ_Усл': '796', 'НаимЕдИзм': 'Штука', 'КолУсл': str(count)} if count else {})}] if service else []}
     who = full_name(signer)

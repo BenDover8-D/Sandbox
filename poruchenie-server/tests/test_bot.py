@@ -564,3 +564,19 @@ def test_one_admin_and_old_settings(tmp_path, monkeypatch):
     assert all(s.folders(r) == [str(tmp_path / 'share')] for r in ('accountant', 'lawyer', 'admin')) and not s.folders('manager') and not s.folders('clerk')
     s.share(str(tmp_path / 'share'), 'lawyer', False)
     assert not s.folders('lawyer') and s.folders('admin')
+
+
+def test_strange_failure_does_not_silence_the_bot(chat, monkeypatch):
+    app, tg, _ = chat
+    was, broken = app.bot._update, []
+
+    def update(t, u):
+        if not broken:
+            broken.append(u)
+            raise RuntimeError('слова из документа')
+        return was(t, u)
+    monkeypatch.setattr(app.bot, '_update', update)
+    tg.write(ANNA, 'раз')
+    tg.write(ANNA, '/start')
+    assert tg.wait(ANNA, 'Пришлите документы') and broken
+    assert 'RuntimeError' in bot.zhurnal.read() and 'слова' not in bot.zhurnal.read()

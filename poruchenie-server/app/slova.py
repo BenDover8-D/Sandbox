@@ -27,6 +27,7 @@ def sound(word):
         w = ''.join(CYR.get(c, c) for c in w)
     else:
         w = re.sub(r"['’`]", '', word)
+        w = re.sub(r'(?<=...)(?:yaya|aya|oye|ogo|oy|ey|iy|ij|yy|yj)$', '', w)  # Lesnoy Ruchey, Severnaya: окончания снимаются так же, как в русских словах
         for a, b in (('shch', 'S'), ('sch', 'S'), ('sh', 'S'), ('zh', 'Z'), ('ch', 'C'), ('kh', 'h'), ('ph', 'f'), ('ck', 'k'), ('ts', 'c'), ('tz', 'c')):
             w = w.replace(a, {'c': '\1'}.get(b, b))
         w = re.sub(r'^x(?=[iu])', 's', w).replace('x', 'ks')

@@ -10,7 +10,7 @@ import pachka
 import pamyat
 import uliki
 import vyvod
-from fields import DATES, FIELDS, NAMES, NUMBERS
+from fields import DATES, FIELDS, NAMES, NUMBERS, OWN
 from strany import low
 from sroki import ARRIVE, OTHER, READY, periods, written
 from uliki import COUNT, FORM, joined, ours
@@ -330,7 +330,7 @@ def fill(engine, model, docs, company, progress, cancelled, past=(), memory=None
     if asked := docs and questions(found, joined(docs)):
         listed = '\n'.join(f'- {k}: {NAMES[k]}. ' + (f'Сейчас «{found[k]["value"]}», сомнение: {why}. ' if why else '') + TIPS[k][1] for k, why in asked.items())
         part = {'type': 'object', 'additionalProperties': False, 'required': ['osnovanie', 'znachenie'], 'properties': {'osnovanie': {'type': 'string'}, 'znachenie': {'type': 'string'}}}
-        now = json.dumps({k: found[k]['value'] for k in FIELDS}, ensure_ascii=False)
+        now = json.dumps({k: found[k]['value'] for k in FIELDS if k not in OWN}, ensure_ascii=False)
         log['asked'], log['second'] = asked, engine.extract(model, docs, company, lambda stage, share: progress('ИИ додумывает недостающее', share), cancelled,
                                                             {k: part for k in asked}, [now, ASK.format(fields=listed)])
         merge(found, log['second'], docs)

@@ -47,3 +47,18 @@ function Proba: Boolean;
 begin
   Result := ExpandConstant('{param:proba|0}') = '1';
 end;
+
+{ Вместе с программой убирается и её строка в автозапуске }
+procedure CurUninstallStepChanged(Step: TUninstallStep);
+begin
+  if Step = usUninstall then
+    RegDeleteValue(HKEY_CURRENT_USER, 'Software\Microsoft\Windows\CurrentVersion\Run', 'PoruchenieEkspeditoru');
+end;
+
+{ Настройки, память и всё, чему программа научилась, удаляются, только если человек согласился }
+function InitializeUninstall: Boolean;
+begin
+  Result := True;
+  if not UninstallSilent then
+    Result := MsgBox('Вместе с программой удалятся её настройки, память о поручениях и исправлениях и файл ИИ. Сами договоры и файл «Список договоров» останутся.' + #13#10#13#10 + 'Чтобы обновить программу, удалять её не нужно: просто запустите новый установщик.' + #13#10#13#10 + 'Удалить?', mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES;
+end;

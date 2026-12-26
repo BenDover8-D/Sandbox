@@ -32,8 +32,9 @@ import reader
 import spisok
 import uchyoba
 import voprosy
+import zhurnal
 from check import squash
-from fields import NAMES
+from fields import NAMES, OPTIONAL
 from stroki import Rows
 
 API = os.environ.get('TELEGRAM_API', 'https://api.telegram.org')
@@ -239,6 +240,7 @@ class Chat:
             except TelegramError as e:
                 self.sorry(f'Telegram не дал мне это сделать, ошибка {e.code}. Попробуйте ещё раз.')
             except Exception as e:  # один плохой файл не должен останавливать бота
+                zhurnal.fault('бот, сообщение')
                 self.sorry(f'Не получилось, внутренняя ошибка {type(e).__name__}. Попробуйте ещё раз.')
             self.used = time.time()
 
@@ -601,6 +603,7 @@ class Chat:
             free()
             self.sorry(f'Telegram не дал мне это сделать, ошибка {e.code}. Попробуйте ещё раз.')
         except Exception as e:
+            zhurnal.fault('бот, пачка')
             free()
             self.sorry(f'Не получилось, внутренняя ошибка {type(e).__name__}. Попробуйте ещё раз.')
         finally:
@@ -661,7 +664,7 @@ class Chat:
         self.docs, self.alone = [], o
         name = NAMES.get
         points = lambda status: '\n'.join(f'• {name(k)}: {f["value"][:150]}\n   {f["note"]}' for k, f in r['fields'].items() if f['status'] == status)
-        missing = [name(k).lower() for k, f in r['fields'].items() if f['status'] == 'missing']
+        missing = [name(k).lower() for k, f in r['fields'].items() if f['status'] == 'missing' and k not in OPTIONAL]
         past = f'Взял из прошлого раза, похожее {r["base"]}:' if r['base'] else 'Взял из прошлых поручений:'
         o['messages'].append(self.say('\n\n'.join(x for x in (
             self.sides(o), *(f'{title}\n{text}' for title, text in (('Проверьте:', points('check')), ('Додумал сам:', points('thought')), (past, points('past'))) if text),
@@ -765,7 +768,7 @@ class Chat:
 
     def brief(self, r, head):
         """Подпись под поручением из пачки: что проверить и чего нет. Откуда взято каждое поле, написано в самом файле."""
-        of = lambda status: [(NAMES[k], f['value'], f['note']) for k, f in r['fields'].items() if f['status'] == status]
+        of = lambda status: [(NAMES[k], f['value'], f['note']) for k, f in r['fields'].items() if f['status'] == status and not (status == 'missing' and k in OPTIONAL)]
         missing, check, guess = of('missing'), of('check'), len(of('thought')) + len(of('past'))
         return '\n'.join(x for x in (
             head, self.sides({'values': {k: f['value'] for k, f in r['fields'].items()}}), f'Заполнено {len(r["fields"]) - len(missing)} полей из {len(r["fields"])}' + (f', из них {guess} додумал или взял из прошлых поручений, в файле написано почему.' if guess else '.'), r['reserve'],
@@ -878,6 +881,7 @@ class Chat:
             except (BotError, llm.AIError) as e:
                 bad.append(f'{x["name"]}: {e}')
             except Exception as e:
+                zhurnal.fault('бот, список договоров')
                 bad.append(f'{x["name"]}: внутренняя ошибка {type(e).__name__}')
         for row in touched.values():
             self.show(row)
@@ -1284,12 +1288,16 @@ class Bot:
             while run is self.run:
                 try:
                     updates = tg.call('getUpdates', wait=45, offset=self.offset, timeout=25, allowed_updates=['message', 'callback_query'])
+                    if fails > 2:
+                        zhurnal.note('связь с Telegram вернулась')
                     self.problem, fails = '', 0
                 except TelegramError as e:
                     if run is not self.run:
                         return
                     fails += 1
                     self.problem = self._explain(e, fails)
+                    if fails == 3 or e.code == 401:
+                        zhurnal.note(f'нет связи с Telegram, код {e.code or "нет"}')
                     if e.code == 401:
                         self.on, self.run = False, None
                         return self.save()
@@ -1298,10 +1306,17 @@ class Bot:
                 for u in updates:
                     if run is not self.run:
                         return
-                    with contextlib.suppress(KeyError, TypeError):  # незнакомый вид сообщения
+                    try:
                         self._update(tg, u)
+                    except (KeyError, TypeError):  # незнакомый вид сообщения
+                        pass
+                    except Exception:
+                        zhurnal.fault('бот, приём')
                     self.offset = u['update_id'] + 1
-                self._forget()
+                try:
+                    self._forget()
+                except Exception:  # из-за одного чата бот не должен замолчать для всех
+                    zhurnal.fault('бот, уборка')
         finally:
             if awake:
                 awake.terminate()

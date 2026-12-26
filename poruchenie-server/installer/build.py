@@ -83,6 +83,8 @@ for name, url in (('llama.cpp', 'https://raw.githubusercontent.com/ggml-org/llam
     with open(f'{W}/licenses/{name}-LICENSE.txt', 'wb') as f:
         f.write(get(url))
 shutil.copy(f'{HERE}/o-programme.txt', W)
+with open(f'{HERE}/avtozapusk.ps1', encoding='utf-8') as f, open(f'{W}/avtozapusk.ps1', 'w', encoding='utf-8-sig', newline='\r\n') as g:  # Windows PowerShell читает русский текст только с меткой
+    g.write(f.read())
 version = re.search(r"VERSION = '(.+?)'", open(f'{ROOT}/app/main.py', encoding='utf-8').read())[1]
 for p in ('installer/poruchenie.iss', 'installer/o-programme.txt'):  # Inno понимает русский текст только с меткой UTF-8
     raw = open(f'{ROOT}/{p}', encoding='utf-8-sig').read()

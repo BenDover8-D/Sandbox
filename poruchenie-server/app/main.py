@@ -44,9 +44,11 @@ import stroki  # noqa: E402
 import sverka  # noqa: E402
 import um  # noqa: E402
 import voprosy  # noqa: E402
-from fields import FIELDS, LONG  # noqa: E402
+import zapusk  # noqa: E402
+import zhurnal  # noqa: E402
+from fields import FIELDS, LONG, OPTIONAL  # noqa: E402
 
-VERSION = '0.13'
+VERSION = '0.14'
 MAX_BODY, MAX_DOCS = 200 * 1024 * 1024, 100  # архив может быть больше одного файла
 QUIT_SECONDS = 10 * 60  # страницу закрыли, программа завершается сама
 FORGET_SECONDS = 10 * 60  # поручение выдано, документы и ответ забываются
@@ -103,7 +105,7 @@ class App:
         d, o = self.download, next((o for o in self.orders if o['id'] == id), None) or self.order()
         if o:
             o['seen'] = True
-        return {'version': VERSION, 'docs': [{'name': x['name'], 'folder': x['folder'], 'scan': x['scan'], 'past': bool(x['past']), 'ready': x in self.finished(self.docs)} for x in self.docs],
+        return {'version': VERSION, 'startup': zapusk.state(), 'docs': [{'name': x['name'], 'folder': x['folder'], 'scan': x['scan'], 'past': bool(x['past']), 'ready': x in self.finished(self.docs)} for x in self.docs],
                 'forget': self.issued and max(1, round((self.issued + FORGET_SECONDS - time.time()) / 60)),
                 'company': self.company, 'partner': self.partner, 'signer': self.signer, 'transport': self.transport, 'transports': epe.TRANSPORT, 'job': self.job, 'error': self.error,
                 'plan': self.layout(), 'orders': [self.brief(x) for x in self.orders] if len(self.orders) > 1 else [], 'open': o['id'] if o else '', 'result': o and o['result'], 'edit': o and o['edit'], 'asks': [{**q, 'options': [x[0] for x in q['options']]} for q in self.asks(o)],
@@ -111,7 +113,7 @@ class App:
                 'free_gb': round(shutil.disk_usage(llm.data_dir()).free / 1e9),
                 'models': [{k: m[k] for k in ('id', 'title', 'about', 'size', 'url', 'file')} for m in llm.MODELS],
                 'download': {'active': d.active, 'done': d.done, 'total': d.total, 'error': d.error, 'stage': d.stage},
-                'fields': [{'key': k, 'section': s, 'name': n, 'long': k in LONG} for k, (s, n, _) in FIELDS.items()],
+                'fields': [{'key': k, 'section': s, 'name': n, 'long': k in LONG, 'free': k in OPTIONAL} for k, (s, n, _) in FIELDS.items()],
                 'list': self.contracts.state(), 'bot': self.bot.state(), 'kontur': self.kontur.state(), 'draft': bool(o and o['place'].get('draft')), 'memory': self.memory.state(), 'exam': self.exam.state(), 'gift': self.gift, 'find': self.search.state()}
 
     def add(self, name, data, folder=''):
@@ -386,6 +388,8 @@ class App:
                 with self.lock:
                     o['result'], o['state'], failed = result, 'ready', 0
             except Exception as e:
+                if not isinstance(e, (llm.AIError, partner.Unknown)):
+                    zhurnal.fault('поручение')
                 text = str(e) if isinstance(e, (llm.AIError, partner.Unknown)) else f'Внутренняя ошибка: {type(e).__name__}. Попробуйте ещё раз.'
                 failed += 1
                 o['state'], o['error'] = ('wait', '') if self.cancel else ('error', text)
@@ -545,6 +549,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 app.exam.start()
             elif path == '/api/exam/stop':
                 app.exam.cancel = True
+            elif path == '/api/log':
+                return self.reply({'text': zhurnal.read()})
             elif path == '/api/computer':
                 return self.reply(komputer.look())
             elif path == '/api/move/save':
@@ -622,6 +628,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 app.bot.open_folder(int(data['id']), data.get('path', ''), bool(data.get('on')))
             elif path == '/api/bot/remove':
                 app.bot.remove(int(data['id']), bool(data.get('sure')))
+            elif path == '/api/startup':
+                zapusk.set(bool(data.get('on')))
             elif path == '/api/quit':
                 self.reply({})
                 return threading.Thread(target=self.server.shutdown).start()
@@ -747,6 +755,9 @@ def main():
         time.sleep(0.5)
     if os.name == 'nt':  # по этой метке установщик понимает, что программа открыта
         ctypes.windll.kernel32.CreateMutexW(None, False, 'PoruchenieEkspeditoru')
+    zhurnal.watch()
+    zhurnal.note(f'программа {VERSION} открыта, {sys.platform}')
+    zapusk.mend()
     app = Handler.app = App()
     server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Handler)
     server.daemon_threads = True
@@ -770,8 +781,9 @@ def main():
         app.search.stop()
         app.engine.stop()
         os.remove(run_file)
+        zhurnal.note('программа закрыта')
         lock.close()
 
 
 if __name__ == '__main__':
-    main()
+    zapusk.guard() if '--fon' in sys.argv else main()

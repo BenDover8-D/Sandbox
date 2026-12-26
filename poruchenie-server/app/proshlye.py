@@ -154,7 +154,7 @@ def from_xml(data):
         if (plain := x.find('.//АдрИнф')) is not None:
             return _clean(get(plain, 'АдрТекст')), get(plain, 'КодСтр')
         parts = [y for z in x.iter() for k, y in [*((k, y) for k, y in z.attrib.items() if k not in ('ИдНом', 'КодРегион', 'ВидКод', 'ГЛНМеста', 'Широта', 'Долгота')), ('', z.text or '')]
-                 if y.strip() and z.tag != 'Регион']
+                 if y.strip(' -') and z.tag != 'Регион']
         return ', '.join(dict.fromkeys(' '.join(y.split()) for y in parts)), '643'
 
     def party(x):
@@ -178,7 +178,7 @@ def from_xml(data):
          'contract': f'{get(contract, "РеквНаимДок")} № {get(contract, "РеквНомерДок")} от {get(contract, "РеквДатаДок")}' if contract is not None else '',
          'sender_name': sender[0], 'sender_address': sender[1], 'sender_country': sender[2], 'sender_inn': sender[3], 'receiver_name': receiver[0], 'receiver_address': receiver[1],
          'receiver_country': receiver[2], 'route': get(load, 'МаршСлГруз'), 'destination': address(load.find('АдрПунктНазн'))[0], 'ready_from': get(load, 'ДатОтгрС'), 'ready_to': get(load, 'ДатОтгрПо'),
-         'delivery_from': get(load, 'ДатДостГрС'), 'delivery_to': get(load, 'ДатДостГрПо'), 'cargo': get(goods, 'НаимГруз'), 'tnved': get(goods, 'КодТовНом'),
+         'delivery_from': get(load, 'ДатДостГрС'), 'delivery_to': get(load, 'ДатДостГрПо'), 'delivery_days': get(load.find('УказКлнт'), 'СрокДостГр'), 'cargo': get(goods, 'НаимГруз'), 'tnved': get(goods, 'КодТовНом'),
          'gng': (goods.findtext('КодГрузГНГ') or '') if goods is not None else '', 'origin': '', 'places': get(load, 'КолМестПарт') or get(goods, 'КолМестГр'),
          'empty': 'Да' if get(load, 'ПрзПрвз') == '2' else '', 'containers': str(len(boxes) or '') or get(services[0] if services else None, 'КолУсл'), 'tare_kg': tare[0][0] if tare else '',
          'service': ' '.join(get(x, k) for x in services for k in ('НаимУсл', 'ХарактУсл') if get(x, k))}

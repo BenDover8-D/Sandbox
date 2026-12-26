@@ -779,6 +779,8 @@ def _dates(found, docs, value, day, sure):
         for x, y in ((a, b), (b, a)):
             if value(x) and not value(y) and not (days and a == 'delivery_from'):
                 put(found, y, value(x), 'в документах названа одна дата')
+    if days:
+        put(found, 'delivery_days', str(days[1]), f'в документах {days[0]}–{days[1]} суток, взят больший срок' if days[0] != days[1] else '', THOUGHT if days[0] != days[1] else 'ok', days[2:])
     if days and day('ready_from'):
         first, last = day('ready_from'), day('ready_to') or day('ready_from')
         span = f'{days[0]}–{days[1]}' if days[0] != days[1] else str(days[0])

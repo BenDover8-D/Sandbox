@@ -149,7 +149,7 @@ def test_finished_file_becomes_partners(server):  # noqa: F811
     old, new = etree.fromstring(FILE).find('Документ/СодИнфКлнт'), read({**r, 'xml': r['xml'].encode()}).find('Документ/СодИнфКлнт')
     who, us = new.find('СвКлнт/ИдСв/СвЮЛУч'), new.find('СвЭксп/ИдСв/СвЮЛУч')
     assert dict(who.attrib) == {'НаимОрг': 'ПАО «Полимер Тест»', 'ИННЮЛ': '9900083831', 'ОГРН': '1029900000013'} and us.get('ИННЮЛ') == '9900001010'
-    assert new.find('СвКлнт/Адрес/АдрИнф').get('АдрТекст') == '625000, г. Тюмень, ул. Полимерная-Тестовая, 6'
+    assert dict(new.find('СвКлнт/Адрес/АдрРФ').attrib) == {'Индекс': '625000', 'КодРегион': '72', 'НаимРегион': 'Тюменская область', 'Город': 'г. Тюмень', 'Улица': 'ул. Полимерная-Тестовая', 'Дом': '6', 'ИныеСвед': '-'}
     flat = lambda x: [(y.tag, sorted(y.attrib.items()), (y.text or '').strip()) for y in x.iter()]
     for path in ('СвГруз', 'СвЭксп', 'ДогТрЭксп'):  # всё остальное осталось дословно
         assert flat(old.find(path)) == flat(new.find(path)), path

@@ -133,3 +133,30 @@ def test_own_check_misses_nothing_the_schema_forbids():
                     seen += 1
                     assert epe.errors(bad), (path, new and new[:9], why)
     assert seen > 300
+
+
+def test_same_contents_as_an_order_exported_from_kontur():
+    """Из заявки и договора выходит поручение того же состава, что выгружает Контур: срок в сутках, вес в каждом контейнере, адреса сторон по частям."""
+    v = order('b', containers='4', places='88', net_kg='84000', gross_kg='84000', tare_kg='2300', delivery_days='19', delivery_from='', delivery_to='',
+              client='ООО «Наша Логистика Тест», ИНН 9900001010, КПП 990001011, адрес: 000001, г. Санкт-Петербург, вн.тер.г. муниципальный округ Пробный, ш. Образцовое, д. 7, корп. 3, этаж 4, офис 41')
+    r = make(v)
+    x = read(r)
+    assert x.xpath('string(//УказКлнт/@СрокДостГр)') == '19' and len(x.xpath('//СвКонтейн[@СумВесГруз="21000"][@ВесТара="2300"]')) == 4
+    assert any('поровну: 21000 кг' in n for n in r['notes'])
+    assert dict(x.find('.//СвКлнт/Адрес/АдрРФ').attrib) == {'Индекс': '000001', 'КодРегион': '78', 'НаимРегион': 'г. Санкт-Петербург', 'Район': 'вн.тер.г. муниципальный округ Пробный',
+                                                          'Улица': 'ш. Образцовое', 'Дом': 'д. 7', 'Корпус': 'корп. 3', 'Кварт': 'этаж 4, офис 41', 'ИныеСвед': '-'}
+    import proshlye
+    back = proshlye.from_xml(r['xml'])
+    assert back['delivery_days'] == '19' and back['client'].endswith('д. 7, корп. 3, этаж 4, офис 41')
+    assert not read(make({**v, 'gross_kg': '84001', 'net_kg': '84001', 'delivery_days': ''})).xpath('//@СумВесГруз | //@СрокДостГр')  # поровну не делится: не выдумываем
+
+
+def test_address_in_parts_or_as_it_is():
+    import adresa
+    for s in ('г. Москва, Тестовый бизнес-центр, ул. Мира, 5', 'а/я 15, г. Уфа', 'Республика Казахстан, г. Астана, ул. Пробная, д. 1', 'ст. Безымянка (000001)', 'г. Неведомск, ул. Мира, д. 1', ''):
+        assert adresa.split(s) is None, s
+    for s, code in (('Томская область, г. Томск, ул. Мира, 1', '70'), ('Омская обл., г. Омск, ул. Мира, 1', '55'), ('Санкт-Петербург, пр-кт Мира, 5', '78'), ('г. Казань, ул. Мира, д. 7, корп. 2', '16')):
+        got = adresa.split(s)
+        assert got['КодРегион'] == code
+        for word in re.findall(r'[А-Яа-я-]{4,}|\d+', s.replace('обл.', '')):
+            assert any(word in y for y in got.values()), (s, word)

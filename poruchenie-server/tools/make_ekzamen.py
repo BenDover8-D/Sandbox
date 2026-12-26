@@ -21,7 +21,7 @@ from PIL import ImageFilter
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, 'app'))
 import check  # noqa: E402
-from fields import FIELDS  # noqa: E402
+from fields import FIELDS, OWN  # noqa: E402
 
 OUT, TMP = os.path.join(ROOT, 'primer', 'ekzamen'), sys.argv[1]
 NOTE = 'ВЫМЫШЛЕННЫЙ ДОКУМЕНТ ДЛЯ ПРОВЕРКИ ПРОГРАММЫ'
@@ -115,9 +115,9 @@ class Set:
                 'forwarder_details': {**words(check.squash(x['name'])[3 if x['name'].startswith('ООО') else 2:], x['inn']), **k}, 'forwarder_inn': {**d(x['inn']), **k},
                 'contract': {**words(check.squash(x['contract']), check.squash(x['date'])), **k}, 'registry_number': {**words(check.squash(x['reg'])), **k}, 'empty': d('Нет')}
         want = {**base, **fields}
-        assert set(want) == set(FIELDS), (self.name, set(FIELDS) ^ set(want))
+        assert set(want) - set(OWN) == set(FIELDS) - set(OWN), (self.name, set(FIELDS) ^ set(want))
         with open(os.path.join(self.dir, 'otvet.json'), 'w', encoding='utf-8') as out:
-            json.dump({'company': company, 'fields': {key: want[key] for key in FIELDS}, 'pamyat': list(memory)}, out, ensure_ascii=False, indent=1)
+            json.dump({'company': company, 'fields': {key: want[key] for key in FIELDS if key in want}, 'pamyat': list(memory)}, out, ensure_ascii=False, indent=1)
 
 
 def party(name, number, kpp=''):
@@ -1536,6 +1536,87 @@ s.word('ДС 11', ['Дополнительное соглашение № 11 о�
 s.answer('МТ', sender_name=words('омскмаслотест'), sender_inn=d(me), sender_country=think('Россия'), sender_address=words('омск', 'маслозаводская'), receiver_name=words('xianchenxing|сиань|西安晨星'), receiver_country=d('Китай'), receiver_address=words('сиань|xian|西安', '5'),
          route=words('омск', 'достык', 'сиань'), destination=words('сиань|xian|西安'), ready_from=d('24.04.2028'), ready_to=think('24.04.2028'), delivery_from=NO, delivery_to=NO, cargo=words('рапсовоемасло|маслорапсовое'), gng=think('15141910'), tnved=d('1514191000'), origin=d('Россия'),
          places=d('2600'), net_kg=d('40940'), gross_kg=d('44280'), containers=d('2'), tare_kg=NO, rate=d('187000'), service=words('187000', 'тариф|платформ'))
+
+# q1–q6 написаны после всех правил версии 0.14 и на них не настраивались: первая же проверка даёт честную цифру.
+# q1: таблица с нумерацией, загрузка и тара на один контейнер, срок доставки в сутках, цена в протоколе
+s, me = Set('q1'), inn('990010101')
+s.word('Заявка 311-К', ['ЗАЯВКА НА ОРГАНИЗАЦИЮ ПЕРЕВОЗКИ № 311-К', 'от 03 мая 2027 г.'], grid=True, table=[
+    ('1', 'Грузоотправитель', f'АО «Содовый Комбинат Тест», ИНН {me}, КПП 990002101, юр. адрес: 453100, Республика Башкортостан, г. Стерлитамак, ул. Содовая-Тестовая, д. 9'), ('2', 'Станция погрузки', 'Косяковка'),
+    ('3', 'Грузополучатель', 'Chengdu Demo Glass Works Co., Ltd, 512 Sample Furnace Street, Chengdu, Китай'), ('4', 'Маршрут следования', 'Косяковка – Алтынколь (эксп.) – Чэнду'),
+    ('5', 'Груз', 'Сода кальцинированная в биг-бэгах, код ТН ВЭД 2836200000, ГНГ 28362000'), ('6', 'Парк', '18 х 20DC, собственность Экспедитора'), ('7', 'Загрузка 1 КТК', '20 биг-бэгов, нетто 20 000 кг, брутто 20 140 кг'),
+    ('8', 'Масса тары КТК', '2 250 кг'), ('9', 'Дата предъявления груза к перевозке', '17.05.2027'), ('10', 'Нормативный срок доставки', '26 суток'), ('11', 'Страна происхождения', 'РФ')])
+s.word('Договор МТ-204', contract('МТ', long=True), pdf=True)
+s.word('Протокол согласования цены 5', ['Протокол № 5 от 05.05.2027 согласования договорной цены к договору № МТ-204 от 18.05.2026', 'Косяковка – Алтынколь (эксп.) – Чэнду, 20DC, сода кальцинированная: стоимость услуг Экспедитора 131 900 (сто тридцать одна тысяча девятьсот) рублей за КТК, НДС 0%.',
+    'Цена включает: провозную плату по территории РФ и РК, предоставление контейнера и платформы. Срок действия с 10.05.2027 по 30.06.2027.'])
+s.answer('МТ', sender_name=words('содовыйкомбинаттест'), sender_inn=d(me), sender_country=think('Россия'), sender_address=words('стерлитамак', 'содовая'), receiver_name=words('chengdudemoglass'), receiver_country=d('Китай'), receiver_address=words('samplefurnace', '512'),
+         route=words('косяковка', 'алтынколь', 'чэнду'), destination=ANY, ready_from=d('17.05.2027'), ready_to=think('17.05.2027'), delivery_from=ANY, delivery_to=think('12.06.2027'), cargo=words('содакальцинированная|кальцинированнаясода'), gng=d('28362000'), tnved=d('2836200000'), origin=d('Россия'),
+         places=think('360'), net_kg=think('360000'), gross_kg=think('362520'), containers=d('18'), tare_kg=d('2250'), rate=d('131900'), service=words('131900', 'провозн|платформ'), delivery_days=d('26'))
+
+# q2: переписка: число контейнеров поменяли в последнем письме, вес в тоннах на контейнер
+s, me = Set('q2'), inn('990010202')
+s.mail('Отгрузка гипсокартона в Алматы', 'Ольга Тестова <logist@gips-test.example>', '14.09.2027 09:12', f"""Коллеги, доброе утро!
+
+По вчерашнему разговору: клиент просит не три, а пять контейнеров, остальное без изменений. Машины со склада подадим 27 сентября, за день управимся.
+
+Ольга Тестова
+ООО «Гипс-Комплект Тест», ИНН {me}
+Челябинская область, г. Магнитогорск, ул. Гипсовая-Тестовая, 14
+
+13 сентября 2027 г., 16:20 пользователь Ольга Тестова написал:
+> Добрый день! Нужно отвезти гипсокартон 12,5 мм (код ТН ВЭД 6809110000) в Алматы. Три двадцатифутовых.
+> В каждом 26 паллет, нетто 21,3 т, брутто 21,9 т. Едем со станции Магнитогорск-Грузовой до Алматы-1.
+> Получает ТОО «АлмаСтрой Демо», БИН 990140001010, г. Алматы, пр. Райымбека-Тестового, 210.""")
+s.word('Договор СЭ-12', contract('СЭ'))
+s.excel('Тарифы Степной Экспресс осень', [['Приложение № 6 от 25.08.2027 к договору № СЭ-12 от 02.09.2026'], ['Действует с 01.09.2027 по 30.11.2027, рублей за контейнер, НДС 0%'], ['Откуда', 'Куда', '20 фут', '40 фут'], ['Магнитогорск-Грузовой', 'Астана', 71400, 98000], ['Магнитогорск-Грузовой', 'Алматы-1', 93600, 131200], ['Челябинск-Грузовой', 'Алматы-1', 95100, 133900],
+    ['В цену входит: ж/д тариф, контейнер, платформа. Не входит: погрузка, выгрузка, хранение.']])
+s.answer('СЭ', sender_name=words('гипскомплекттест'), sender_inn=d(me), sender_country=think('Россия'), sender_address=words('магнитогорск', 'гипсовая'), receiver_name=words('алмастройдемо'), receiver_country=think('Казахстан'), receiver_address=words('алматы', 'райымбека'),
+         route=words('магнитогорск', 'алматы'), destination=words('алматы'), ready_from=d('27.09.2027'), ready_to=think('27.09.2027'), delivery_from=NO, delivery_to=NO, cargo=words('гипсокартон'), gng=think('68091100'), tnved=d('6809110000'), origin=think('Россия'),
+         places=think('130'), net_kg=think('106500'), gross_kg=think('109500'), containers=d('5'), tare_kg=NO, rate=d('93600'), service=words('93600', 'тариф|платформ'))
+
+# q3: импорт морем и железной дорогой, инвойс с упаковочным на английском, ставка в допсоглашении с двумя портами
+s, me = Set('q3'), inn('990010303')
+s.excel('CI-PL 2027-118', [['COMMERCIAL INVOICE & PACKING LIST', '', 'No. HP-2027-118', 'Date: 02 Nov 2027'], ['Seller / Shipper:', 'Haiphong Demo Garment JSC, Lot 5, Test Industrial Zone, An Duong District, Hai Phong, Vietnam'], ['Consignee:', f'LLC "Trikotazh Test" (ООО «Трикотаж Тест»), INN {me}, 153000, Ivanovo, Tkatskaya-Testovaya st., 8, Russia'],
+    ['Port of loading:', 'Hai Phong'], ['Port of discharge:', 'Vladivostok'], ['Final destination:', 'Novki-1 railway station, Russia'], ['Commodity', 'HS code', 'Cartons', 'N.W., kg', 'G.W., kg'], ["Men's knitted T-shirts, cotton", '6109100000', 860, 9460, 10750], ["Women's knitted dresses", '6104420000', 540, 5400, 6480], ['TOTAL', '', 1400, 14860, 17230], ['Container:', "1 x 40'HC"], ['Country of origin: Vietnam']])
+s.text('Заявка на перевозку.txt', """
+Заявка № 77-И от 05.11.2027
+Просим организовать доставку одежды из Вьетнама по инвойсу HP-2027-118. Груз будет готов к отправке из порта Хайфон с 16 по 19 ноября 2027 года.
+Дальше через порт Владивосток железной дорогой до станции Новки-1. Ждём на складе в Иванове не позднее 28 декабря.""")
+s.word('Договор ВК-77', contract('ВК'))
+s.word('ДС 21', ['Дополнительное соглашение № 21 от 01.11.2027 к договору № ВК-77 от 10.11.2026', 'Стороны согласовали сквозные ставки (фрахт, перевалка, железнодорожный тариф, предоставление контейнера и платформы), НДС 0%:'], table=[
+    ('Порт отправления', 'Станция назначения', '20DC', '40HC'), ('Хайфон', 'Новки-1', '268 000 руб.', '389 400 руб.'), ('Хошимин', 'Новки-1', '274 000 руб.', '401 700 руб.')], grid=True)
+s.answer('ВК', sender_name=words('haiphongdemogarment'), sender_inn=NO, sender_country=d('Вьетнам'), sender_address=words('testindustrial|anduong'), receiver_name=words('трикотажтест|trikotazhtest'), receiver_country=d('Россия'), receiver_address=words('иваново|ivanovo', 'ткацкая|tkatskaya'),
+         route=words('хайфон|haiphong', 'владивосток|vladivostok', 'новки|novki'), destination=words('новки|novki|иванов'), ready_from=d('16.11.2027'), ready_to=d('19.11.2027'), delivery_from=ANY, delivery_to=d('28.12.2027'), cargo=words('футболк|трикотаж|платья|tshirts|одежд'), gng=ANY, tnved=ANY, origin=d('Вьетнам'),
+         places=d('1400'), net_kg=d('14860'), gross_kg=d('17230'), containers=d('1'), tare_kg=NO, rate=d('389400'), service=words('389400', 'тариф|фрахт'))
+
+# q4: возврат порожних контейнеров, груз это они сами
+s, me = Set('q4'), inn('990010404')
+s.word('Разнарядка 3', ['РАЗНАРЯДКА № 3', '18.01.2028', 'Прошу организовать отправку порожних контейнеров 40HC после выгрузки в количестве 12 (двенадцать) штук, вес тары одного контейнера 3 890 кг.', f'Отправляет: АО «Терминал Тест», ИНН {me}, 630000, Новосибирская область, г. Новосибирск, ул. Терминальная-Тестовая, 2.',
+    'Принимает: Urumqi Demo Container Yard Co., Ltd, 88 Sample Depot Road, Urumqi, China.', 'Станция отправления Клещиха, погранпереход Достык, станция назначения Урумчи.', 'Вывоз с терминала 25–28 января 2028 года. Код ГНГ 99310000.'])
+s.word('Договор СЭ-12', contract('СЭ', ['4. За перевозку порожних контейнеров 40 футов по маршруту Клещиха – Достык – Урумчи ставка Экспедитора 46 700 рублей за контейнер, НДС 0%, в ставку входит железнодорожный тариф и платформа.']))
+s.answer('СЭ', empty=d('Да'), sender_name=words('терминалтест'), sender_inn=d(me), sender_country=think('Россия'), sender_address=words('новосибирск', 'терминальная'), receiver_name=words('urumqidemocontainer'), receiver_country=d('Китай'), receiver_address=words('sampledepot', '88'),
+         route=words('клещиха', 'достык', 'урумчи'), destination=words('урумчи|urumqi'), ready_from=d('25.01.2028'), ready_to=d('28.01.2028'), delivery_from=NO, delivery_to=NO, cargo=words('порожн', 'контейнер'), gng=words('9931'), tnved=ANY, origin=ANY,
+         places=d('12'), net_kg=think('46680'), gross_kg=think('46680'), containers=d('12'), tare_kg=d('3890'), rate=d('46700'), service=words('46700', 'тариф|платформ'))
+
+# q5: из Китая в Узбекистан через Казахстан, ставка меняется с нового года, вес только по контейнерам
+s, me = Set('q5'), inn('990010505')
+s.word('Transport order 5512', ['TRANSPORT ORDER / ЗАЯВКА № 5512 dd. 20.12.2027', 'Отправитель / Shipper: Yiwu Demo Toys Co., Ltd, 40 Sample Market Avenue, Yiwu, Zhejiang, P.R. China', 'Получатель / Consignee: ООО «Ташкент Игрушка Демо», ИНН 990300111, г. Ташкент, Сергелийский р-н, ул. Тестовая, 61, Узбекистан',
+    'Груз / Cargo: игрушки пластмассовые, HS 9503003500, страна происхождения КНР', 'Станции: Иу – Алтынколь – Чукурсай', 'Груз готов / Ready: 10.01.2028. Желаемая дата прибытия: до 12.02.2028.', 'Упаковочный лист в отдельном файле.'], pdf=True)
+s.excel('PL 5512', [['Container No.', 'Type', 'Cartons', 'Net, kg', 'Gross, kg'], *[[n, '40HC', *x] for n, x in zip(boxes(981000, 3), ((910, 8190, 9555), (905, 8145, 9500), (770, 6930, 8085)))]])
+s.word('Договор МТ-204', contract('МТ'))
+s.word('Приложение 19', ['Приложение № 19 от 01.12.2027 к договору № МТ-204 от 18.05.2026', 'Маршрут Иу – Алтынколь – Чукурсай, контейнер 40HC, НДС 0%:', 'с 01.12.2027 по 31.12.2027: 402 000 рублей;', 'с 01.01.2028 по 31.03.2028: 418 500 рублей.', 'Ставка включает железнодорожный тариф по Китаю, Казахстану и Узбекистану, контейнер и платформу.'])
+s.answer('МТ', sender_name=words('yiwudemotoys'), sender_inn=NO, sender_country=d('Китай'), sender_address=words('samplemarket', '40'), receiver_name=words('ташкентигрушкадемо'), receiver_country=d('Узбекистан'), receiver_address=words('ташкент', '61'),
+         route=words('иу|yiwu', 'алтынколь', 'чукурсай'), destination=words('чукурсай|ташкент'), ready_from=d('10.01.2028'), ready_to=think('10.01.2028'), delivery_from=ANY, delivery_to=d('12.02.2028'), cargo=words('игрушки'), gng=think('95030035'), tnved=d('9503003500'), origin=d('Китай'),
+         places=think('2585'), net_kg=think('23265'), gross_kg=think('27140'), containers=think('3'), tare_kg=NO, rate=d('418500'), service=words('418500', 'тариф|платформ'))
+
+# q6: скан заявки, два груза без итогов, в приложении рядом со ставкой отдельные платежи
+s, me = Set('q6'), inn('990010606')
+s.word('Скан заявки', ['Заявка № 6/2 от 02.03.2028', f'Заказчик-грузоотправитель: ООО «Уют Мебель Тест», ИНН {me}', 'Адрес: Пензенская область, г. Кузнецк, ул. Мебельная-Тестовая, 19', 'Грузополучатель: ТОО «Дом Мебели Демо», БИН 990140002020, г. Караганда, ул. Ермекова-Тестовая, 5', 'Груз: 1) шкафы, 140 мест, нетто 6 300 кг, брутто 6 860 кг;', '2) столы, 95 мест, нетто 2 850 кг, брутто 3 135 кг',
+    'Контейнер 40HC, 1 шт.', 'Ст. Кузнецк – ст. Караганда-Сортировочная', 'Дата загрузки: 15.03.2028'], scan=True)
+s.word('Договор СЭ-12', contract('СЭ'))
+s.word('Приложение 9', ['Приложение № 9 от 28.02.2028 к договору № СЭ-12 от 02.09.2026', 'Кузнецк – Караганда-Сортировочная, контейнер 40 футов: вознаграждение и расходы Экспедитора составляют 118 200 рублей без НДС (НДС 0%).', 'Включено: провозная плата, предоставление контейнера и платформы.', 'Отдельно оплачиваются: охрана 4 100 рублей, заезд автомобиля 17 800 рублей.'])
+s.answer('СЭ', sender_name=words('уютмебельтест'), sender_inn=d(me), sender_country=think('Россия'), sender_address=words('кузнецк', 'мебельная'), receiver_name=words('доммебелидемо'), receiver_country=think('Казахстан'), receiver_address=words('караганда', 'ермекова'),
+         route=words('кузнецк', 'караганда'), destination=words('караганда'), ready_from=d('15.03.2028'), ready_to=think('15.03.2028'), delivery_from=NO, delivery_to=NO, cargo=words('шкаф', 'стол'), gng=NO, tnved=NO, origin=think('Россия'),
+         places=think('235'), net_kg=think('9150'), gross_kg=think('9995'), containers=d('1'), tare_kg=NO, rate=d('118200'), service=words('118200', 'провозн|платформ'))
 
 subprocess.run(['soffice', '--headless', '--convert-to', 'pdf', '--outdir', TMP, *[p for p, _ in pdfs + scans]], check=True, capture_output=True)
 for p, to in pdfs:
