@@ -10,5 +10,5 @@ if (-not (Test-Path "$Folder\app\main.py")) { throw "В папке $Folder пр�
 if (-not $Credential) { $Credential = Get-Credential -UserName $User -Message 'Пароль сотрудника, под именем которого работает программа' }
 $action = New-ScheduledTaskAction -Execute "$Folder\python\pythonw.exe" -Argument "`"$Folder\app\main.py`" --fon" -WorkingDirectory $Folder
 $settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit ([TimeSpan]::Zero) -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable
-Register-ScheduledTask -TaskName 'Поручение экспедитору' -Trigger (New-ScheduledTaskTrigger -AtStartup) -Action $action -Settings $settings -User $User -Password $Credential.GetNetworkCredential().Password -Force | Out-Null
+Register-ScheduledTask -TaskName 'Поручение экспедитору' -Trigger (New-ScheduledTaskTrigger -AtStartup) -Action $action -Settings $settings -User $User -Password $Credential.GetNetworkCredential().Password -Force -ErrorAction Stop | Out-Null
 'Готово. Программа запустится при следующем включении сервера.'

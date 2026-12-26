@@ -24,8 +24,9 @@ $null = Wait-Run $run $first; 'открылась снова сама'
 Clear-All
 
 '3. Обычный сотрудник без прав администратора, в Windows он не входил'
-$name = 'sotrudnik'; $word = "Proba-$(Get-Random)-aZ"
+$name = 'sotrudnik'; $word = "Pr-$(Get-Random -Minimum 10000 -Maximum 99999)-aZ"  # длиннее 14 знаков net user переспрашивает
 net user $name $word /add | Out-Null
+if ($LASTEXITCODE) { throw 'сотрудник не создан' }
 Copy-Item $app C:\Proba -Recurse
 powershell -NoProfile -ExecutionPolicy Bypass -Command "& 'C:\Proba\avtozapusk.ps1' -User '$env:COMPUTERNAME\$name' -Credential (New-Object pscredential '$env:COMPUTERNAME\$name', (ConvertTo-SecureString '$word' -AsPlainText -Force))"
 if ($LASTEXITCODE) { throw 'задание не создано' }
