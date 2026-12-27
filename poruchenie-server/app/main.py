@@ -48,7 +48,7 @@ import zapusk  # noqa: E402
 import zhurnal  # noqa: E402
 from fields import FIELDS, LONG, OPTIONAL  # noqa: E402
 
-VERSION = '0.14.1'
+VERSION = '0.15'
 MAX_BODY, MAX_DOCS = 200 * 1024 * 1024, 100  # архив может быть больше одного файла
 QUIT_SECONDS = 10 * 60  # страницу закрыли, программа завершается сама
 FORGET_SECONDS = 10 * 60  # поручение выдано, документы и ответ забываются
@@ -59,6 +59,7 @@ class App:
     def __init__(self):
         self.token, self.seen, self.lock = secrets.token_urlsafe(24), time.time(), threading.RLock()
         self.engine, self.download = llm.Engine(remote.Remote()), llm.Download()
+        self.version = VERSION
         self.settings_path = os.path.join(llm.data_dir(), 'nastroiki.json')
         try:
             with open(self.settings_path, encoding='utf-8') as f:
@@ -516,6 +517,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 app.issue(app.order(data.get('order', '')), data)
             elif path == '/api/memory/clear':
                 app.memory.clear()
+                app.bot.issued.clear()
             elif path == '/api/memory/learned':
                 return self.reply(app.memory.learned())
             elif path == '/api/memory/forget':

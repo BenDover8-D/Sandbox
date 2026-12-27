@@ -285,7 +285,7 @@ $('qErr').textContent=bad;show('qErr',bad);$('qAdd').disabled=false;drawCompare(
 let tab=1;const go=n=>{tab=n;for(const i of[1,2,3,4,5,6]){show('p'+i,i===n);$('t'+i).setAttribute('aria-selected',i===n)}if(S.version)draw()};$('t1').onclick=()=>go(1);$('t2').onclick=()=>go(2);$('t3').onclick=()=>go(3);$('t4').onclick=()=>go(4);$('t5').onclick=()=>go(5);$('t6').onclick=()=>{go(6);$('qText').focus()};
 
 // Память о прошлых поручениях
-let sure=0;function drawMemory(){const m=S.memory;$('mInfo').textContent=m.orders?`Помню поручений: ${m.orders}, ваших исправлений: ${m.fixes}. Последнее: ${m.last}.`:'Пока пусто.';
+let sure=0;function drawMemory(){const m=S.memory;$('mInfo').textContent=m.orders?`Помню поручений: ${m.orders}, ваших исправлений: ${m.fixes}. ${m.quiet?`Без проверки человеком: ${m.quiet}, взятое из них программа помечает. `:''}Последнее: ${m.last}.`:'Пока пусто.';
 $('mClear').disabled=!m.orders&&!m.fixes;$('mClear').textContent=sure>Date.now()?'Точно очистить? Вернуть нельзя':'Очистить память'}
 let learnt='';async function drawLearned(){const m=S.memory,k=m.orders+'/'+m.fixes+'/'+m.last;if(k===learnt)return;learnt=k;let a;try{const r=await post('/api/memory/learned');a=await r.json()}catch(x){learnt='';return}showLearned(a)}
 function showLearned(a){$('lShare').textContent=a.count?`Без ваших исправлений осталось ${String(a.share).replace('.',',')}% полей, это по последним поручениям: ${a.count}.`+(a.before!=null?` До этого было ${String(a.before).replace('.',',')}%.`:'')+(a.often.length?` Чаще всего вы правите: ${a.often.join(', ')}.`:''):'';show('lShare',a.count);

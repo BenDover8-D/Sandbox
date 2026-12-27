@@ -45,8 +45,8 @@ def installer(version):
         raise ListError(f'Установщик версии {version} для Windows не скачался, проверьте интернет. Можно скачать его самому и указать ниже, в «Указать путь вручную».') from e
 
 
-def save(app, path, version, setup=''):
-    """Складывает всё в один файл. setup: установщик для Windows, тогда данные дописываются к нему. Возвращает, что вошло."""
+def save(app, path, version, setup='', light=False):
+    """Складывает всё в один файл. light: только память и настройки, без списка договоров и самих договоров. setup: установщик для Windows, тогда данные дописываются к нему. Возвращает, что вошло."""
     setup, end = os.path.abspath(os.path.expanduser(setup.strip().strip('"'))) if setup.strip() else '', '.exe' if setup.strip() else '.zip'
     if setup and (not os.path.isfile(setup) or open(setup, 'rb').read(2) != b'MZ' or zipfile.is_zipfile(setup)):
         raise ListError(f'«{setup}» не установщик программы. Нужен файл Poruchenie-Setup.exe, каким он был скачан.')
@@ -56,7 +56,7 @@ def save(app, path, version, setup=''):
     path += '' if path.lower().endswith(end) else end
     book, files = app.contracts, []
     try:
-        root = book.folder if book.path else ''
+        root = book.folder if book.path and not light else ''
         for folder, dirs, names in os.walk(root) if root else ():
             dirs.sort()
             files += [os.path.join(folder, n) for n in sorted(names) if not n.startswith(('.', '~$', *OURS)) and not n.endswith('.part')]
@@ -67,8 +67,8 @@ def save(app, path, version, setup=''):
         with zipfile.ZipFile(path + '.part', 'a' if setup else 'w', zipfile.ZIP_DEFLATED, strict_timestamps=False) as z:
             z.writestr('perenos.json', json.dumps({
                 'program': 'Поручение экспедитору', 'version': version, 'made': f'{datetime.datetime.now():%d.%m.%Y %H:%M}', 'company': app.company, 'signer': app.signer, 'transport': app.transport,
-                'orders': app.memory.orders, 'fixes': app.memory.fixes, 'scores': app.memory.scores, 'facts': app.memory.facts, 'people': {str(k): v for k, v in app.bot.people.items()}, 'roles': {str(k): app.bot.role(k) for k in app.bot.people}, 'own': {str(k): v['may'] for k, v in app.bot.own.items() if v['may']}}, ensure_ascii=False))
-            if book.path:
+                'orders': app.memory.orders, 'fixes': app.memory.fixes, 'scores': app.memory.scores, 'facts': app.memory.facts, 'issued': list(app.bot.issued.items.values()), 'people': {str(k): v for k, v in app.bot.people.items()}, 'roles': {str(k): app.bot.role(k) for k in app.bot.people}, 'own': {str(k): v['may'] for k, v in app.bot.own.items() if v['may']}}, ensure_ascii=False))
+            if book.path and not light:
                 z.writestr(LIST + os.path.splitext(book.path)[1].lower(), spisok.load(book.path))
             for f in files:
                 z.write(f, '/'.join([BOOKS, *os.path.relpath(f, root).split(os.sep)]))
@@ -138,5 +138,6 @@ def load(app, path, folder=''):
     app.company, app.signer = app.company or str(about.get('company', '')), app.signer or str(about.get('signer', ''))
     app.remember(app.signer, str(about.get('transport', '4')))
     app.memory.recall(about.get('facts'))
+    app.bot.issued.join(about.get('issued', []))
     out.update(orders=app.memory.join(about.get('orders', []), about.get('fixes', []), about.get('scores', [])), people=app.bot.join(about.get('people', {}), about.get('roles', {}), about.get('own', {})))
     return out

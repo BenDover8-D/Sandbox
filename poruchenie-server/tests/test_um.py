@@ -167,12 +167,12 @@ def test_memory(monkeypatch, tmp_path):
     m.add('1', {**v, 'net_kg': '1'})  # то же поручение ещё раз
     m.add('2', v)  # и оно же под другим номером
     m = pamyat.Memory()
-    assert m.state() == {'orders': 1, 'fixes': 2, 'last': 'поручение № 41 от 20.11.2026'} and (os.name == 'nt' or stat.S_IMODE(os.stat(m.path).st_mode) == 0o600)
+    assert m.state() == {'orders': 1, 'fixes': 2, 'last': 'поручение № 41 от 20.11.2026', 'quiet': 0} and (os.name == 'nt' or stat.S_IMODE(os.stat(m.path).st_mode) == 0o600)
     found = check.fields({'gng': '47032900', 'cargo': 'Целлюлоза'}, [('x', 'Целлюлоза, ГНГ 47032900')])
     m.correct(found)
     assert found['gng']['value'] == '47032100' and found['gng']['status'] == 'check' and 'так вы исправили' in found['gng']['note']
     m.clear()
-    assert pamyat.Memory().state() == {'orders': 0, 'fixes': 0, 'last': None}
+    assert pamyat.Memory().state() == {'orders': 0, 'fixes': 0, 'last': None, 'quiet': 0}
 
 
 def test_memory_on_the_page(server, monkeypatch):  # noqa: F811
@@ -193,7 +193,7 @@ def test_memory_on_the_page(server, monkeypatch):  # noqa: F811
     values = {k: f['value'] for k, f in s['result']['fields'].items()}
     assert len(ai.calls[0][0]) == len(files) and s['result']['base'].startswith('поручение № 17') and values['forwarder_inn'] == want['fields']['forwarder_inn']  # документы важнее образца
     call('POST', '/api/excel', {'values': {**values, 'number': '42', 'tare_kg': '3900', 'gng': '47032900'}, 'containers': [], 'remarks': []})
-    assert state()['memory'] == {'orders': 3, 'fixes': 1, 'last': f'поручение № 42 от {date.today():%d.%m.%Y}'}
+    assert state()['memory'] == {'orders': 3, 'fixes': 1, 'last': f'поручение № 42 от {date.today():%d.%m.%Y}', 'quiet': 0}
     call('POST', '/api/memory/clear', {})
     assert state()['memory']['orders'] == 0
 

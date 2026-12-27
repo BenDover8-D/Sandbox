@@ -293,6 +293,7 @@ def last(found, numbers, base, docs, past=(), memory=None, batch=(), company='',
             found[k].update(status='check', note=why)
         found[k].pop('was', None)
     pamyat.rest(found, base, past, batch=batch)
+    pamyat.doubt(found, base)
     if (cargo := found['cargo'])['status'] == 'check' and cargo['note'].startswith('в документах такого нет') and (own := kitai.goods(docs)):
         cargo['note'] = f'переведено с китайского: {own}, сверьте'
     if memory:

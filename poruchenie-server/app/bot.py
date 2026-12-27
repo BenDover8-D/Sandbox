@@ -9,9 +9,11 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import ssl
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import urllib.error
@@ -27,11 +29,13 @@ import llm
 import output
 import pachka
 import partner
+import perenos
 import poisk
 import reader
 import spisok
 import uchyoba
 import voprosy
+import zamechaniya
 import zhurnal
 from check import squash
 from fields import NAMES, OPTIONAL
@@ -40,6 +44,7 @@ from stroki import Rows
 API = os.environ.get('TELEGRAM_API', 'https://api.telegram.org')
 MAX_FILE, MAX_DOCS = 20 * 1024 * 1024, 100  # больше 20 МБ Telegram ботам не отдаёт
 FORGET_SECONDS = 60 * 60
+SILENCE = 60 * 60  # столько ждём замечаний к выданному поручению, потом оно записывается как выполненное
 WAIT = 15  # через сколько секунд после последнего изменения сказать человеку о новых функциях
 PAUSES = (2, 5, 10, 20, 30, *[60] * 20)  # пропала связь с Telegram: через сколько секунд пробовать снова, всего около двадцати минут
 FILL, PARTNER, LIST, GET, RESET = 'Заполнить поручение', 'Сделать XML для партнёра', 'Добавить в список договоров', 'Получить список договоров', 'Начать заново'
@@ -56,7 +61,8 @@ HELLO = (f'Пришлите документы: PDF, Word, Excel, письмо �
 LISTS = {'list': f'«{LIST}»: прочитаю договор или лист согласования из 1С и предложу строку.', 'get': f'«{GET}»: пришлю текущий файл.'}
 CLOSED = {'list': 'Пополнять список договоров вам не разрешено. Это включает админ.', 'get': 'Получать список договоров вам не разрешено. Это включает админ.',
           'order': 'Поручения вам не включены. Их включает админ.', 'find': 'Поиск документов вам не включён. Его включает админ.', 'staff': 'Сотрудниками управляет только админ.'}
-MEMORY = ('Документы читает ИИ внутри компании. После ответа я их забываю, в этом чате всё остаётся. Поля проверенных поручений программа помнит, чтобы заполнять похожие перевозки.')
+MEMORY = ('Документы читает ИИ внутри компании. После ответа я их забываю, в этом чате всё остаётся. Поля поручений программа помнит, чтобы заполнять похожие перевозки и исправлять ошибки. '
+          'Нашли в поручении ошибку? Ответьте на него и напишите своими словами, что не так: я исправлю и запомню. Если за час замечаний нет, записываю поручение как выполненное.')
 # как сотрудник может назвать столбец, когда исправляет строку
 COLUMN = (('in_do', '^наличие|1сдо'), ('added', '^добавлениев|^добавленв'), ('founding', 'учредительн'), ('sheet', '^лист|листасогл'), ('sent', '^направл'), ('notes', '^примечани'),
           ('status', '^статус'), ('term', '^срок'), ('date', '^дата'), ('number', '^номер'), ('title', '^наименованиедог|^названи|^договор$'), ('partner', '^контрагент|контрагента$|^компания'))
@@ -65,6 +71,7 @@ COLUMN = (('in_do', '^наличие|1сдо'), ('added', '^добавление
 FIELD = {squash(x): k for k, name in NAMES.items() for x in (name, name.split(',')[0])} | {'подписывает': 'signer', 'ктоподписывает': 'signer', 'заказчик': 'client'}
 DRAFT, XML, EXCEL, RIGHT = 'Черновик в Контуре', 'XML для Контура', 'Excel с исправлениями', 'Всё верно, запомнить'
 CODE = {DRAFT: 'k', XML: 'x', EXCEL: 'e', RIGHT: 'm'}
+UNDO, ANEW = 'Вернуть как было', 'Это новая перевозка'
 FOR, SWAP = 'XML для партнёра', 'Поменять местами клиента и экспедитора'
 SKIP, ENOUGH = 'Пропустить', 'Остальное не спрашивать'
 NOTHING = 'Ничего похожего не нашлось. Попробуйте назвать компанию, номер, сумму или месяц.'
@@ -74,7 +81,8 @@ SIGNER = {'id': 'подписывает', 'text': 'Кто подписывает
 ONE, AGAIN = 'Это одна перевозка', 'Попробовать ещё раз'
 UNKNOWN = 'Не знаю, оставь пустым'
 CHOICE = {'Отдельное поручение': pachka.NEW, 'Ко всем': pachka.ALL, 'Не нужен': pachka.NOBODY}  # куда ещё можно отнести документ, кроме перевозки по номеру
-FIX = 'Исправить поле: пришлите его название, двоеточие и значение, например «Вес нетто, кг: 78000». Можно несколько, каждое с новой строки.'
+FIX = 'Нашли ошибку? Ответьте на это сообщение своими словами, например: «вес нетто должен быть 78 000 кг». Я исправлю и запомню. Можно и коротко, каждое поле с новой строки: «Вес нетто, кг: 78000».'
+HOW = 'Напишите, какое поле неверно и что там должно быть, например: «вес нетто должен быть 78 000 кг».'
 
 
 TAKEN = 'Сообщения этого бота забирает другой сервер: у него включён Serverless или webhook. Заведите в @BotFather нового бота и вставьте его токен.'
@@ -195,6 +203,7 @@ class Chat:
         self.docs, self.rows, self.shown = [], Rows(self.app, self.app.contracts), {}  # shown: {номер строки: что показано в чате}
         self.group, self.note = None, None
         self.finding, self.seen = False, None  # finding: человек ищет документ, seen: что нашлось и сколько показано
+        self.wrong = None  # замечание, в котором не названо верное значение: ждёт его
         self.queue, self.ask = [], None  # queue: поручения, о которых ещё есть вопросы, ask: вопрос, который ждёт ответа
         self.orders, self.alone, self.pack = {}, None, None  # orders: готовые поручения, alone: последнее, если оно было одно, pack: документы сразу на несколько перевозок
 
@@ -242,7 +251,25 @@ class Chat:
             except Exception as e:  # один плохой файл не должен останавливать бота
                 zhurnal.fault('бот, сообщение')
                 self.sorry(f'Не получилось, внутренняя ошибка {type(e).__name__}. Попробуйте ещё раз.')
+            self.record()
             self.used = time.time()
+
+    def record(self):
+        """Выданные поручения переживают и час молчания, и перезапуск программы."""
+        try:
+            self.bot.issued.keep(self.id, list(self.orders.values()))
+        except Exception:
+            zhurnal.fault('бот, запись поручений')
+
+    def known(self, id='', reply=None):
+        """Поручение по номеру или по сообщению, на которое ответили. Выданные раньше поднимаются из записей."""
+        mine = lambda o: o['id'] == id or reply and reply in o['messages']
+        if o := next((o for o in list(self.orders.values()) if mine(o)), None):
+            return o
+        if x := next((x for x in self.bot.issued.of(self.id) if mine(x)), None):
+            o = self.orders[x['id']] = self.bot.issued.order(x)
+            return o
+        return None
 
     def sorry(self, text):
         with contextlib.suppress(TelegramError):  # нет связи или человек остановил бота
@@ -305,8 +332,9 @@ class Chat:
             return self.search(text)
         self.finding = False
         if text == RESET:
+            self.record()
             self.clear()
-            self.say('Забыл всё, что вы присылали, в чате это остаётся. Можно присылать новые документы.')
+            self.say('Забыл всё, что вы присылали, в чате это остаётся. Можно присылать новые документы. Замечание к готовому поручению по-прежнему можно написать: ответьте на его файл.')
         elif text == FILL:
             self.fill()
         elif text == PARTNER:
@@ -318,14 +346,16 @@ class Chat:
                 raise BotError(f'Не понял. Пришлите договор или лист согласования и нажмите «{LIST}», а строку исправляйте так: «Номер: 15-А».')
         elif text:
             reply = m.get('reply_to_message', {}).get('message_id')
-            about = next((o for o in list(self.orders.values()) if reply in o['messages']), None)  # ответили на это поручение
+            about = self.known(reply=reply) if reply else None  # ответили на это поручение
+            if self.wrong and reply in (None, self.wrong['message']) and not re.match(r'[^:\n«»"]{1,40}:', text) and not self.docs:
+                return self.righted(text)
             if (p := self.waits()) and re.fullmatch(r'\d{1,3}', text, re.A) and 0 < int(text) <= p['options']:  # номер написали, а не нажали
                 return self.choose(p, text, len(p['where']) + len(p['deals']))
             if self.told(text, reply):
                 return
             if reply and not about and m['reply_to_message'].get('from', {}).get('is_bot') and all(FIELD.get(squash(x.partition(':')[0])) for x in text.split('\n') if x.strip()) and not self.shown:
-                raise BotError('Это поручение я уже забыл, поля я помню час. Исправьте их прямо в файле или пришлите документы ещё раз.')
-            if (self.docs and not about or not self.fix(text, about)) and not self.correct(text, reply):
+                raise BotError(f'Это поручение я уже забыл, помню их {zamechaniya.DAYS} дней. Исправьте поля прямо в файле или пришлите документы ещё раз.')
+            if (self.docs and not about or not self.fix(text, about)) and not self.correct(text, reply) and not self.complaint(text, about):
                 if self.orders and not self.docs and re.fullmatch(r'[^:\n]{1,60}:[^\n]*', text):
                     raise BotError('Не понял, что исправить. ' + FIX)
                 if self.shown and not self.docs:
@@ -335,6 +365,7 @@ class Chat:
         else:
             if m.get('caption') and self.can('order'):
                 self.remark(m['caption'])
+            self.wrong = None
             self.take(m)
 
     # ---------- поиск документов
@@ -588,14 +619,15 @@ class Chat:
                             self.issue(o, 'k')
                     except kontur.KonturError as e:
                         drafts.append(f'{no}. {u["title"]}: {e}')
+                    self.record()
                 tell, self.used = lambda ahead: None, time.time()
             if alive():
                 free()
                 again = {'reply_markup': {'inline_keyboard': [[{'text': AGAIN, 'callback_data': f'b:{p["id"]}:r:0'}]]}} if p['left'] else {}
                 self.say('\n\n'.join(x for x in (
                     f'Готово, поручений: {len(p["done"])} из {total}, за {max(1, round((time.time() - start) / 60))} мин. Посмотрите каждое.' if p['done'] else '',
-                    'Не получилось:\n' + '\n'.join(bad) if bad else '', 'Черновики в Контуре не создал:\n' + '\n'.join(drafts) if drafts else '', f'Ещё не начинал: {len(p["left"]) - len(bad)}.' if len(p['left']) > len(bad) else '', 'Чтобы исправить поле, ответьте на файл нужного поручения, например «Вес нетто, кг: 78000».' if p['done'] else '',
-                    '' if p['left'] else 'Документы я забыл, поля поручений помню ещё час.') if x), **again)
+                    'Не получилось:\n' + '\n'.join(bad) if bad else '', 'Черновики в Контуре не создал:\n' + '\n'.join(drafts) if drafts else '', f'Ещё не начинал: {len(p["left"]) - len(bad)}.' if len(p['left']) > len(bad) else '', 'Нашли ошибку? Ответьте на файл нужного поручения своими словами, например: «вес нетто должен быть 78 000 кг». Я исправлю и запомню.' if p['done'] else '',
+                    '' if p['left'] else 'Документы я забыл, поручения помню.') if x), **again)
                 for o in fresh:  # файл для партнёра нужен сразу, поэтому о нём и вопросы
                     if o['result']['partner']:
                         self.inquire(o, 'x', first=False)
@@ -608,6 +640,7 @@ class Chat:
             self.sorry(f'Не получилось, внутренняя ошибка {type(e).__name__}. Попробуйте ещё раз.')
         finally:
             free()
+            self.record()
             self.used = time.time()
             if not p['left']:
                 p['docs'] = []
@@ -635,7 +668,7 @@ class Chat:
         except partner.Unknown:
             other = ''
         o = {'id': uuid.uuid4().hex[:8], 'title': title, 'values': {k: f['value'] for k, f in r['fields'].items()}, 'found': r['fields'], 'containers': r['containers'], 'signer': '', 'asked': '',
-             'messages': [], 'places': places, 'result': {'partner': r['partner'], 'fields': r['fields']}, 'deal': partner.terms(docs), 'other': other, 'answered': set(), **more}  # asked: что из него уже просили сделать
+             'messages': [], 'places': places, 'result': {'partner': r['partner'], 'fields': r['fields']}, 'deal': partner.terms(docs), 'other': other, 'answered': set(), 'at': time.time(), 'state': 'wait', **more}  # asked: что из него уже просили сделать, state: wait ждёт замечаний, sure проверил человек, quiet за час никто не ответил
         self.orders[o['id']] = o
         return o
 
@@ -670,7 +703,7 @@ class Chat:
             self.sides(o), *(f'{title}\n{text}' for title, text in (('Проверьте:', points('check')), ('Додумал сам:', points('thought')), (past, points('past'))) if text),
             'Не нашёл, впишите сами: ' + ', '.join(missing) + '.' if missing else '',
             'Замечания:\n' + '\n'.join('• ' + x for x in r['remarks']) if r['remarks'] else '',
-            FIX + ' Документы я забыл, поля поручения помню ещё час.') if x), reply_markup=self.next(o, SWAP, RIGHT)))
+            FIX + ' Документы я забыл, поручение помню.') if x), reply_markup=self.next(o, SWAP, RIGHT)))
         if o['result']['partner']:
             self.inquire(o, 'x')
         elif self.app.kontur.on:
@@ -734,7 +767,7 @@ class Chat:
     def told(self, text, reply):
         """Ответ на вопрос, написанный сообщением. False: это не ответ."""
         a = self.ask
-        if not a or reply and reply != a['message'] or not reply and (self.docs or re.match(r'[^:\n«»"]{1,40}:', text)):  # «Груз: бумага» это исправление, а не ответ
+        if not a or reply and reply != a['message'] or not reply and (self.docs or re.match(r'[^:\n«»"]{1,40}:', text) or len(text) > 12 and (zamechaniya.SOUNDS.search(text) or a['q']['id'] == 'поле number' and len(re.findall('[а-яё]{4,}', text)) > 1)):  # «Груз: бумага» это исправление, а не ответ
             return False
         options = [i for i, x in enumerate(a['q']['options']) if squash(x[0]).startswith(squash(text)) and squash(text)]
         if a['q']['options'] and not a['q']['hint'] and len(options) != 1:
@@ -787,6 +820,7 @@ class Chat:
     def keep(self, o):
         """Человек посмотрел поручение: нажал под ним кнопку или исправил его. Поля запоминаются для похожих перевозок."""
         self.app.memory.add(o['id'], o['values'], None if o.get('xml') else o['found'], o['places'])
+        o['state'] = 'sure'
 
     def issue(self, o, what):
         """Черновик в Контуре или файл для него."""
@@ -845,6 +879,107 @@ class Chat:
                 return self.proceed(f'Исправил{", " + o["title"] if o["title"] else ""}.') or True
             o['messages'].append(self.say(f'Исправил{", " + o["title"] if o["title"] else ""}. ' + FIX, reply_markup=self.next(o, EXCEL, RIGHT)))
         return True
+
+    # ---------- замечания своими словами
+
+    def complaint(self, text, about):
+        """Сотрудник написал, что в поручении не так. Возвращает False, если текст не об этом."""
+        sounds, late = bool(zamechaniya.SOUNDS.search(text)), []
+        if not about:
+            if self.docs or len(text) > 500:  # это уточнение к новым документам или сама заявка
+                return False
+            if not self.orders and sounds:
+                late = [self.bot.issued.order(x) for x in self.bot.issued.of(self.id)[-50:]]
+            some = list(self.orders.values()) or late
+            named = [o for o in some if (n := o['values'].get('number')) and re.search(rf'(?<![\w/-]){re.escape(n)}(?![\w/-])', text)]
+            about = self.alone if self.alone in some and not named else named[0] if len(named) == 1 else some[0] if len(some) == 1 else None
+            if not about:
+                if some and sounds:
+                    raise BotError('Поручений несколько. Ответьте этим текстом на файл того поручения, в котором ошибка.')
+                return False
+            self.orders.setdefault(about['id'], about)
+            replied = False
+        else:
+            replied = True
+        if zamechaniya.SWAPPED.search(text):
+            self.say('Извините, перепутал стороны.')
+            self.swap(about)
+            return True
+        if not (model := self.app.engine.model()):
+            if replied or sounds:
+                raise BotError('Не понял, что исправить, ИИ сейчас не подключён. Напишите поле и значение так: «Вес нетто, кг: 78000».')
+            return False
+        try:
+            with self.bot.line.place(self.wait_text('Читаю замечание.' if replied or sounds else None)):
+                kind, change, ask = zamechaniya.read(self.app.engine, model, text, about, lambda: self.bot.chats.get(self.id) is not self)
+        except llm.AIError as e:
+            if replied or sounds:
+                raise BotError(f'Не смог разобрать замечание. {e} Можно написать поле и значение так: «Вес нетто, кг: 78000».') from e
+            return False
+        if kind == zamechaniya.RIGHT:
+            self.keep(about)
+            self.say('Спасибо, записал, что всё верно.')
+            return True
+        if not change and not ask:
+            if kind == zamechaniya.OTHER and not replied:
+                return False
+            raise BotError('Не понял, что исправить. ' + HOW)
+        self.amend(about, change, ask, text, replied)
+        return True
+
+    def amend(self, o, change, ask, text, replied=True):
+        """Исправляет поручение, извиняется, сразу присылает исправленное и говорит, что запомнил."""
+        about = f' в поручении № {o["values"]["number"]}' if o['values'].get('number') else f', {o["title"]}' if o['title'] else ''
+        if change:
+            before, was = dict(o['values']), o['state']
+            stale = zamechaniya.stale(change, before)
+            o['values'].update(change)
+            self.keep(o)
+            if not o.get('xml'):  # готовый файл заполнял не ИИ, учиться на нём нечему
+                self.app.memory.tell(o['id'], list(change), text, o['values'])
+            o['back'] = {'values': before, 'state': was, 'text': text}
+            lessons = [x['text'] for x in self.app.memory.taught(o['id'])]
+            name = lambda v: v[:120] or 'пусто'
+            told = '\n\n'.join(x for x in (
+                f'Извините, это моя ошибка{about}. Исправил:\n' + '\n'.join(f'• {NAMES[k]}: {name(before.get(k) or "")} → {name(v)}' for k, v in change.items()),
+                'Остались прежними, проверьте их: ' + ', '.join(NAMES[k] for k in stale) + '.' if stale else '',
+                'Запомнил на будущее:\n' + '\n'.join('• ' + x for x in lessons[:6]) + '\nВ похожей перевозке сначала покажу это с пометкой «сверьте».' if lessons else '') if x)
+            keys = [[{'text': UNDO, 'callback_data': f'u:{o["id"]}'}], *([] if replied else [[{'text': ANEW, 'callback_data': f'n:{o["id"]}'}]])]
+            o['messages'].append(self.say(told, reply_markup={'inline_keyboard': keys}))
+        self.wrong = None
+        if ask:
+            k, (now, head) = ask[0], (o['values'].get(ask[0]) or '', '' if change else f'Извините за ошибку{about}. ')
+            m = self.say(f'{head}{NAMES[k]}: сейчас {f"«{now[:200]}»" if now else "пусто"}. Каким должно быть? Пришлите верное значение. Если поле должно быть пустым, напишите «пусто».')
+            o['messages'].append(m)
+            self.wrong = {'order': o, 'keys': ask, 'text': text, 'message': m}
+        elif o['asked'] == 'x':
+            self.inquire(o, 'x')
+        elif o['asked'] == 'k':
+            self.issue(o, 'k')
+        elif change:
+            o['messages'].append(self.send_excel(o, check.remarks(o['values'], o['containers']), 'Исправленное поручение.', reply_markup=self.next(o, SWAP, RIGHT)))
+
+    def righted(self, text):
+        """Ответ на вопрос, каким должно быть поле из замечания."""
+        w, key = self.wrong, self.wrong['keys'][0]
+        value = zamechaniya.value(key, text)
+        if value is None:
+            raise BotError(f'{NAMES[key]}: «{text[:80]}» не подходит, нужн{"а дата ДД.ММ.ГГГГ" if key in check.DATES else "о число"}.')
+        self.amend(w['order'], {key: value}, w['keys'][1:], w['text'] if w['text'] == text else f'{w["text"]}. {text}')
+
+    def restore(self, o, anew):
+        """Исправление отменили: поручение и память как до него. anew: это была не ошибка, а просьба о новой перевозке."""
+        back = o.pop('back')
+        o['values'], o['state'], self.wrong = back['values'], back['state'], None
+        self.app.memory.undo(o['id'])
+        if o['state'] == 'sure':
+            self.keep(o)
+        else:
+            o.update(state='wait', at=time.time())
+        if anew:
+            self.remark(back['text'])
+            return self.say(f'Понял, вернул прежнее поручение как было. Ваш текст записал для нового. Когда всё пришлёте, нажмите «{FILL}».')
+        o['messages'].append(self.say('Вернул как было и забыл это исправление. Прежний файл верный.', reply_markup=self.next(o, EXCEL, RIGHT)))
 
     def send_list(self):
         self.need('get')
@@ -975,8 +1110,13 @@ class Chat:
                 raise BotError(CLOSED['get'])
             name, data = self.app.search.fetch(int(id), self.bot.folders(self.id))
             return self.send(name, data, name)
+        if what in 'un':
+            o = self.known(id)
+            live = o and o.get('back')
+            answer(**({} if live else {'text': 'Это исправление отменить уже нельзя. Напишите, что там должно быть.', 'show_alert': True}))
+            return self.restore(o, what == 'n') if live else None
         if what in CODE.values():
-            o = self.orders.get(id)
+            o = self.known(id)
             answer(**({} if o else {'text': 'Это поручение я уже забыл. Пришлите документы ещё раз.', 'show_alert': True}))
             if o:
                 self.keep(o)
@@ -989,7 +1129,7 @@ class Chat:
                 o['messages'].append(self.send_excel(o, check.remarks(o['values'], o['containers']), 'Черновик поручения с вашими исправлениями.'))
             return
         if what in 'cq':
-            o = self.orders.get(id)
+            o = self.known(id)
             live = o and (what == 'c' or self.ask and self.ask['order'] is o and self.ask['message'] == q['message']['message_id'])
             answer(**({} if live else {'text': 'На этот вопрос вы уже ответили.' if o else 'Это поручение я уже забыл. Пришлите документы ещё раз.', 'show_alert': True}))
             if live and what == 'c':
@@ -1050,9 +1190,27 @@ class Chat:
                 raise BotError('Этой папки в поиске уже нет.')
             bot.open_folder(id, path, more[1] == '1')
             return 'Папка открыта' if more[1] == '1' else 'Папка закрыта'
+        if do == 'w':
+            self.learned()
+            return 'Файл отправлен'
+        if do == 'z' and more:
+            threading.Timer(1, bot.turn_off, (False,)).start()
+            return 'Выключаю'
         if do == 'u' and more:
             bot.remove(id)
             return 'Доступ закрыт'
+
+    def learned(self):
+        """Админу в чат: память и настройки для другого компьютера, без договоров."""
+        folder = tempfile.mkdtemp()
+        try:
+            done = perenos.save(self.app, folder, self.app.version, light=True)
+            with open(done['path'], 'rb') as f:
+                self.send(os.path.basename(done['path']), f.read(), f'Всё, чему программа научилась здесь: поручений {done["orders"]}, исправлений {len(self.app.memory.fixes)}, сотрудников {done["people"]}. '
+                          'Списка договоров и самих договоров внутри нет, но есть названия клиентов, ИНН и ставки из прошлых поручений, поэтому никому его не пересылайте.\n\n'
+                          'На другом компьютере: программа, «Настройки», «Перенос на другой компьютер», загрузить этот файл. Токен бота вписывается там отдельно, а здесь бота перед этим нужно выключить.')
+        finally:
+            shutil.rmtree(folder, ignore_errors=True)
 
     def staff(self, id, do='', *more, edit=None):
         bot, id = self.bot, int(id)
@@ -1060,9 +1218,14 @@ class Chat:
         name = bot.people.get(id) or bot.asks.get(id)
         kinds = [key(('● ' if id in bot.people and bot.role(id) == r else '') + title, id, 'r', r) for r, (title, _) in ROLES.items() if r != 'admin']
         back = key('← Все сотрудники', 0)
-        if not id:
+        if do == 'z' and more:
+            text, rows = 'Бот на этом компьютере выключен. Включить его здесь снова можно только в самой программе.', []
+        elif do == 'z':
+            text, rows = 'Выключить бота на этом компьютере? Это нужно перед запуском на другом: в двух местах сразу он не работает. Включить его здесь снова можно будет только в самой программе.', [key('Да, выключить', 0, 'z', 1), back]
+        elif not id:
             text = 'Сотрудники. Нажмите на человека, чтобы выбрать, что ему доступно.' + ('\n\n🆕 написали боту и ждут, пока вы их впустите.' if bot.asks else '')
-            rows = [*(key(f'🆕 {n}', i) for i, n in bot.asks.items()), *(key(f'{n}: {ROLES[bot.role(i)][0].lower()}', i) for i, n in bot.people.items())]
+            rows = [*(key(f'🆕 {n}', i) for i, n in bot.asks.items()), *(key(f'{n}: {ROLES[bot.role(i)][0].lower()}', i) for i, n in bot.people.items()),
+                    key('💾 Прислать выученное файлом', 0, 'w'), key('⏻ Выключить бота здесь', 0, 'z')]
         elif id not in bot.people:
             text, rows = f'{name}, номер {id}. Кто это? Функции потом можно поменять.', [*kinds, back]
         elif bot.role(id) == 'admin':
@@ -1106,7 +1269,7 @@ class Bot:
                     for k, v in saved.get('own', {}).items() if int(k) in self.people}  # что у человека иначе, чем у его вида
         self.later = {}  # {номер: таймер}: о новых функциях человеку пишется один раз, когда админ закончил
         self.asks, self.chats, self.problem, self.run, self.offset, self.tg = {}, {}, '', None, None, None
-        self.line, self.reading = Line(), threading.Semaphore(2)
+        self.line, self.reading, self.issued = Line(), threading.Semaphore(2), zamechaniya.Issued()
 
     def save(self):
         with open(os.open(self.path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), 'w', encoding='utf-8') as f:  # токен виден только этому пользователю
@@ -1314,6 +1477,7 @@ class Bot:
                         zhurnal.fault('бот, приём')
                     self.offset = u['update_id'] + 1
                 try:
+                    self._close(tg)
                     self._forget()
                 except Exception:  # из-за одного чата бот не должен замолчать для всех
                     zhurnal.fault('бот, уборка')
@@ -1345,6 +1509,27 @@ class Bot:
         if id not in self.chats:
             self.chats[id] = Chat(self, tg, id)
         self.chats[id].put(u)
+
+    def _close(self, tg):
+        """Час без замечаний: поручение записывается как выполненное, но не как проверенное. Замечание можно написать и после этого."""
+        done = {}
+        for x in self.issued.due(time.time() - SILENCE):
+            c = self.chats.get(x['chat'])
+            if c and (c.working or c.wrong and c.wrong['order']['id'] == x['id']):
+                continue
+            self.app.memory.silent(x['id'], x['values'], x['found'])
+            if c and x['id'] in c.orders:
+                c.orders[x['id']]['state'] = 'quiet'
+            self.issued.close(x['id'])
+            done.setdefault(x['chat'], []).append(x)
+        for id, some in done.items():
+            if 'order' not in self.may(id):
+                continue
+            names = '\n'.join('• ' + (f'№ {x["values"]["number"]}' if x['values'].get('number') else x['title'] or 'без номера') for x in some[:20])
+            with contextlib.suppress(TelegramError):
+                tg.call('sendMessage', chat_id=id, disable_notification=True, text=(
+                    f'Замечаний за час не было, записал поручения как выполненные:\n{names}\n\n' if len(some) > 1 else f'Замечаний за час не было, записал как выполненное поручение {names[2:]}.\n\n')
+                    + 'Если найдёте ошибку позже, ответьте на файл поручения и напишите, что не так. Я исправлю и запомню.')
 
     def _forget(self):
         for id, c in list(self.chats.items()):

@@ -22,10 +22,10 @@ SIZE = re.compile(r'\b(?:20|40|45)\b|фут|\bhc\b|\bdc\b|\bgp\b|hq|порожн
 
 def amount(fix):
     """Сколько поручений за правку и против неё."""
-    return len(fix.get('ids', ['?'])) - 2 * len(fix.get('no', []))
+    return (4 if 'said' in fix else 1) * len(fix.get('ids', ['?'])) - 2 * len(fix.get('no', []))  # замечание словами забывается, когда напомнило зря дважды
 
 
-firm = lambda fix: amount(fix) >= FIRM
+firm = lambda fix: 'said' not in fix and amount(fix) >= FIRM
 
 
 def context(fields):
@@ -147,11 +147,16 @@ def apply(fixes, found, docs=(), last=True):
     from vyvod import put
     now = context({k: f['value'] for k, f in found.items()})
     done, seen = set(), None
-    for fix in sorted(fixes, key=lambda f: (firm(f), f.get('ids', ['?'])[-1:] != ['?']), reverse=True):
+    for fix in sorted(fixes, key=lambda f: (firm(f), 'said' not in f, f.get('ids', ['?'])[-1:] != ['?']), reverse=True):
         key, field = fix['key'], found[fix['key']]
         if key in done or not (firm(fix) or last) or not near(fix, now):
             continue
-        if 'good' not in fix:
+        if 'said' in fix:
+            if last:
+                doubt = field['status'] == 'check' and field['note'] and field['note'] + '; '
+                field.update(status='check' if field['value'] else field['status'], note=f'{doubt or ""}в прошлый раз было замечание «{fix["said"]}», {fix["from"]}: сверьте', fix=fix['uid'], hint=True)
+                done.add(key)
+        elif 'good' not in fix:
             if not field['value'] or squash(field['value']) != squash(fix['was']):
                 continue
             if fix.get('who') and _named(fix, docs):
@@ -193,13 +198,29 @@ def _named(fix, docs):
     return bool(text) and len(squash(fix['was'])) > 3 and squash(fix['was']) in text and squash(fix['now']) not in text and fix['key'] in ('sender_name', 'receiver_name', 'forwarder_name', 'client', 'cargo', 'route')
 
 
-def learn(fixes, id, values, before, docs, stable, title):
-    """Новый список правок после того, как человек проверил поручение. before: поля программы, как она их показала. id: одно поручение забирают несколько раз."""
+def without(fixes, id, said=False):
+    """Правки без этого поручения. said: забыть и замечания, написанные к нему словами."""
     out = []
-    for f in fixes:  # это же поручение могли забрать раньше, с другими правками
-        f = {**f, **({'ids': [x for x in f['ids'] if x != id], 'no': [x for x in f.get('no', []) if x != id]} if 'ids' in f else {})}
+    for f in fixes:
+        if 'ids' in f:
+            f = {**f, 'ids': [x for x in f['ids'] if x != id or 'said' in f and not said], 'no': [x for x in f.get('no', []) if x != id]}
         if f.get('ids', ['?']):
             out.append(f)
+    return out
+
+
+def tell(fixes, id, keys, text, values, title):
+    """Замечание словами к полям, для которых из правки правила не вышло. Верное значение оно не подставляет, только напоминает сверить."""
+    import sverka
+    text, out = ' '.join(text.split())[:200], [f for f in fixes if not ('said' in f and f['key'] in keys and f.get('ids') == [id])]
+    known = {f['key'] for f in out if id in f.get('ids', [])}
+    return out + [{'key': k, 'said': text, 'client': values.get('client', ''), 'from': title, 'ids': [id], 'no': [], 'who': [context(values)], 'uid': secrets.token_hex(4)}
+                  for k in keys if k not in known and k not in sverka.OUR_OWN]
+
+
+def learn(fixes, id, values, before, docs, stable, title):
+    """Новый список правок после того, как человек проверил поручение. before: поля программы, как она их показала. id: одно поручение забирают несколько раз."""
+    out = without(fixes, id)  # это же поручение могли забрать раньше, с другими правками
     who = context(values)
     where = {f['uid']: f for f in out if 'uid' in f}
 
@@ -217,12 +238,12 @@ def learn(fixes, id, values, before, docs, stable, title):
         field = field if isinstance(field, dict) else {'value': field}
         was, now, used = field['value'], values.get(key, ''), where.get(field.get('fix'))
         kept = squash(was) == squash(now)
-        if key not in stable and key not in COUNTS + DATES:
+        if key not in stable and key not in COUNTS + DATES and not (used and 'said' in used):
             continue
         if used:
             if kept is bool(field.get('hint')):  # отменил подставленное или не послушал подсказку
                 against(used)
-            elif kept:
+            elif kept or 'said' in used:
                 used.update(ids=[*used.get('ids', []), id][-20:], who=[w for w in used.get('who', []) if w != who][-4:] + [who])
         if kept or not now or used and squash(now) == squash(used.get('was', '')):
             continue
@@ -240,7 +261,7 @@ def learn(fixes, id, values, before, docs, stable, title):
 def told(fix, names):
     """Правка словами, для списка на странице."""
     n, name = len(fix.get('ids', ['?'])), names[fix['key']]
-    what = f'{name}: брать из «{fix["good"]}»' + (f', а не из «{fix["bad"]}»' if fix['bad'] else '') if 'good' in fix else f'{name}: «{fix["was"][:90]}» исправлять на «{fix["now"][:90]}»'
+    what = f'{name}: напоминать о замечании «{fix["said"]}»' if 'said' in fix else f'{name}: брать из «{fix["good"]}»' + (f', а не из «{fix["bad"]}»' if fix['bad'] else '') if 'good' in fix else f'{name}: «{fix["was"][:90]}» исправлять на «{fix["now"][:90]}»'
     return {'uid': fix.get('uid', ''), 'text': what, 'firm': firm(fix) or 'who' not in fix, 'times': n, 'from': fix['from']}
 
 

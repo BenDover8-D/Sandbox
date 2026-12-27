@@ -333,7 +333,7 @@ def test_batch_in_chat(talk, ai):
     tg.wait(ANNA, 'Начинаю, пришлю каждое отдельно')
     tg.press(ANNA, old, '1')  # второе нажатие уже ничего не меняет
     done = tg.wait(ANNA, 'Готово, поручений: 2 из 2')
-    assert ai.asked == [['а.txt', 'выгрузка.csv', 'договор.txt'], ['б.txt', 'Письмо.txt', 'выгрузка.csv', 'договор.txt']] and 'ответьте на файл' in done['text']
+    assert ai.asked == [['а.txt', 'выгрузка.csv', 'договор.txt'], ['б.txt', 'Письмо.txt', 'выгрузка.csv', 'договор.txt']] and 'Ответьте на файл' in done['text']
     one, two = (tg.wait(ANNA, lambda m, i=i: m['file'] and m['text'].startswith(f'{i} из 2.')) for i in (1, 2))
     assert one['file'] == 'Поручение, Заявка № 118 от 14.01.2027.xlsx' and 'Не нашёл:' in one['text'] and list(two['buttons']) == ['XML для Контура', bot.SWAP, 'Всё верно, запомнить']
     tg.write(ANNA, 'Вес нетто, кг: 78000')
@@ -487,6 +487,8 @@ def test_old_buttons_and_replies(talk, ai):
     tg.write(ANNA, bot.RESET)
     tg.wait(ANNA, 'Забыл всё')
     tg.write(ANNA, 'Вес нетто, кг: 78000', reply=file['id'])
+    tg.wait(ANNA, 'Исправил')  # выданное поручение бот помнит и после «Начать заново»
+    tg.write(ANNA, 'Вес нетто, кг: 78000', reply=99999)
     tg.wait(ANNA, 'Это поручение я уже забыл')
     assert not app.bot.chats[ANNA].docs
 

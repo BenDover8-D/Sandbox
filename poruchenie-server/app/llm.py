@@ -64,7 +64,7 @@ def parse(text, fields):
     try:
         text = text.rpartition('</think>')[2]
         answer = json.loads(text[text.index('{'):text.rindex('}') + 1])
-        return {k: v if isinstance(v := answer.get(k), dict) and f['type'] == 'object' else plain(v) for k, f in fields.items()}
+        return {k: v if isinstance(v := answer.get(k), {'object': dict, 'array': list}.get(f['type'], ())) else plain(v) for k, f in fields.items()}
     except (ValueError, AttributeError) as e:
         raise AIError('ИИ ответил непонятно. Попробуйте ещё раз.') from e
 

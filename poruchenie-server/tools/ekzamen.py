@@ -119,6 +119,10 @@ def main():
             llm.Download()._fetch(model)
         llm.Engine.threads = lambda self: os.cpu_count()  # здесь машина не общая
         engine = llm.Engine()
+    if sys.argv[2:] == ['замечания']:
+        import ekzamen_zamechaniy
+        ekzamen_zamechaniy.run(engine, model)
+        return engine.stop()
     results = []
     for how, name, docs, want in (t for x in sys.argv[2:] for t in tasks(x)):
         CACHE[name] = (want, None)

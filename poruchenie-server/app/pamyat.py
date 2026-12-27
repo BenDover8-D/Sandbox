@@ -87,15 +87,16 @@ class Memory:
         """ИНН российской компании, который сотрудник уже называл или который стоит в прошлом поручении. '' если неизвестен"""
         if not (key := core(name)):
             return ''
-        old = (m[1] for p in reversed(self.past()) for k in ('receiver_name', 'client', 'forwarder_details') if core(p.get(k) or '') == key and (m := re.search(r'ИНН\W{0,3}(\d{12}|\d{10})(?!\d)', p[k])))
+        old = (m[1] for p in reversed(self.past()) if not p.get('quiet') for k in ('receiver_name', 'client', 'forwarder_details') if core(p.get(k) or '') == key and (m := re.search(r'ИНН\W{0,3}(\d{12}|\d{10})(?!\d)', p[k])))
         return self.facts['inns'].get(key) or next(old, '')
 
     def past(self):
-        return [o['fields'] for o in self.orders]
+        """Сначала поручения, о которых человек ничего не сказал: у остальных, проверенных, перевес."""
+        return [{**o['fields'], 'quiet': True} for o in self.orders if o.get('quiet')] + [o['fields'] for o in self.orders if not o.get('quiet')]
 
     def state(self):
         last = max(self.past(), key=when, default=None)
-        return {'orders': len(self.orders), 'fixes': len(self.fixes), 'last': last and title(last)}
+        return {'orders': len(self.orders), 'fixes': len(self.fixes), 'last': last and title(last), 'quiet': sum(bool(o.get('quiet')) for o in self.orders)}
 
     def learned(self):
         """Чему программа научилась и как часто человек её исправляет: для страницы."""
@@ -124,16 +125,46 @@ class Memory:
                 self.scores = [s for s in self.scores if s['id'] != id][-199:] + [{'id': id, **uchyoba.score(values, before)}]
             self.save()
 
+    def silent(self, id, values, before):
+        """Человек получил поручение и за час ничего не ответил. Оно записывается как выполненное, но молчание не проверка: сомнительные поля не запоминаются,
+        правила на нём не крепнут, а в похожей перевозке взятое отсюда всегда с пометкой."""
+        values = {k: ' '.join(str(v).split()) for k, v in values.items() if str(v or '').strip() and (k in ('number', 'date', 'forwarder_name', 'forwarder_inn') or before.get(k, {}).get('status') != 'check')}
+        with self.lock:
+            same = lambda o: o['id'] == id or values.get('number') and all(squash(o['fields'].get(k, '')) == squash(values.get(k, '')) for k in ('number', 'date', 'forwarder_inn'))
+            if any(same(o) and not o.get('quiet') for o in self.orders):
+                return
+            self.orders = [o for o in self.orders if not same(o)][-MAX_ORDERS + 1:] + [{'id': id, 'fields': values, 'quiet': True}]
+            self.save()
+
+    def tell(self, id, keys, text, values):
+        """Замечание, из которого не видно, откуда брать верное значение: в похожей перевозке программа напомнит о нём."""
+        with self.lock:
+            self.fixes = uchyoba.tell(self.fixes, id, keys, text, values, title(values))
+            self.save()
+
+    def undo(self, id):
+        """Исправление отменили: ни поручения, ни того, чему оно научило."""
+        with self.lock:
+            self.orders = [o for o in self.orders if o['id'] != id]
+            self.scores = [s for s in self.scores if s['id'] != id]
+            self.fixes = uchyoba.without(self.fixes, id, True)
+            self.save()
+
+    def taught(self, id):
+        """Чему научило это поручение, словами."""
+        names = {k: n for k, (_, n, _) in FIELDS.items()}
+        return [uchyoba.told(f, names) for f in self.fixes if id in f.get('ids', [])]
+
     def join(self, orders, fixes, scores=()):
         """Память с другого компьютера. Своё остаётся, одинаковое не повторяется. Возвращает, сколько поручений добавилось."""
         with self.lock:
             key = lambda f: tuple(squash(str(f.get(k, ''))) for k in ('number', 'date', 'forwarder_inn'))
             ids, known = {o['id'] for o in self.orders}, {key(o['fields']) for o in self.orders if o['fields'].get('number')}
-            new = [{'id': str(o['id']), 'fields': {k: str(v) for k, v in o['fields'].items()}} for o in orders if o['id'] not in ids and key(o['fields']) not in known]
-            sign = lambda f: (f['key'], *(squash(str(f.get(k, ''))) for k in ('was', 'good', 'bad', 'client')))
+            new = [{'id': str(o['id']), 'fields': {k: str(v) for k, v in o['fields'].items()}, **({'quiet': True} if o.get('quiet') else {})} for o in orders if o['id'] not in ids and key(o['fields']) not in known]
+            sign = lambda f: (f['key'], *(squash(str(f.get(k, ''))) for k in ('was', 'good', 'bad', 'said', 'client')))
             mine, seen = {sign(f) for f in self.fixes}, {s['id'] for s in self.scores}
             self.orders = (new + self.orders)[-MAX_ORDERS:]
-            self.fixes = ([f for f in fixes if f['key'] in FIELDS and ('now' in f or 'good' in f) and sign(f) not in mine] + self.fixes)[-MAX_ORDERS:]
+            self.fixes = ([f for f in fixes if f['key'] in FIELDS and ('now' in f or 'good' in f or 'said' in f) and sign(f) not in mine] + self.fixes)[-MAX_ORDERS:]
             self.scores = ([s for s in scores if s['id'] not in seen] + self.scores)[-200:]
             self.save()
             return len(new)
@@ -179,8 +210,16 @@ def similar(found, docs, past):
         if named:
             why, score = ['оно названо в документе'], score + 10
         if named or score >= (2 if again else 4) and (again or len(why) > 1):
-            best = max([best or (0, date.min, None, ''), (score, when(p), p, ', '.join(why))], key=lambda x: x[:2])
-    return best and best[2:]
+            best = max([best or (0, False, date.min, None, ''), (score, not p.get('quiet'), when(p), p, ', '.join(why) + (', его никто не подтвердил' if p.get('quiet') else ''))], key=lambda x: x[:3])
+    return best and best[3:]
+
+
+def doubt(found, base):
+    """Взятое из поручения, о котором человек промолчал, всегда с пометкой: молчание не доказывает, что там всё верно."""
+    if base and base[0].get('quiet'):
+        for k, f in found.items():
+            if f['status'] == PAST and title(base[0]) in f['note'] and k != 'number':
+                f.update(status='check', note=f'{f["note"]}. То поручение никто не подтвердил, сверьте')
 
 
 def _agrees(main, now, before):

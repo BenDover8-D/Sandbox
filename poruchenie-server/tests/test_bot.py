@@ -27,6 +27,10 @@ def chat(monkeypatch, tmp_path):
     monkeypatch.setenv('PORUCHENIE_DATA', str(tmp_path))
     monkeypatch.setattr(main.llm, 'find_model', lambda: {'title': 'x'})
     app = main.App()
+
+    def silent(*a):
+        raise main.llm.AIError('ИИ не ответил.')
+    monkeypatch.setattr(app.engine, 'ask', silent)
     app.set_company(WANT['company'])
     path = tmp_path / LIST
     shutil.copyfile(os.path.join(P, LIST), path)
@@ -100,7 +104,10 @@ def test_order_goes_to_kontur(chat, monkeypatch):
     tg.wait(ANNA, 'не подходит, нужна дата')
     tg.write(ANNA, bot.RESET)
     tg.wait(ANNA, 'Забыл всё')
-    tg.press(ANNA, done, 'XML для Контура')
+    tg.sent.clear()
+    tg.press(ANNA, done, 'XML для Контура')  # документы забыты, а выданное поручение ещё можно получить
+    assert 'ВесНетто="77000"' in tg.wait(ANNA, lambda m: (m['file'] or '').endswith('.xml'))['data'].decode()
+    tg.write(ANNA, press=(done, 'x:00000000'))
     for _ in range(100):
         if any(tg.alerts):
             break
