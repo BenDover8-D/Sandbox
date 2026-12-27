@@ -64,6 +64,20 @@ def test_bot_apologizes_corrects_and_learns(done, monkeypatch):
     assert {f['key'] for f in app.memory.fixes} == {'net_kg', 'gross_kg'}
 
 
+def test_number_from_documents_needs_a_hint_or_yes(done, monkeypatch):
+    """«Вес неверный» не говорит, какой верный: число из документов ИИ может только предложить."""
+    docs = [('з.txt', 'Вес брутто, кг | 63 000\nВес брутто с поддонами, кг | 64 680')]
+    app, tg, last = done
+    o = next(iter(app.bot.chats[ANNA].orders.values()))
+    o.update(places=uchyoba.places(docs))
+    says(monkeypatch, app, ('gross_kg', '64680'))
+    assert zamechaniya.read(app.engine, {}, 'брутто с поддонами берите', o)[1:] == ({'gross_kg': '64680'}, {})
+    tg.write(ANNA, 'вес брутто неверный', reply=last['id'])
+    assert 'есть ещё 64680, строка «вес брутто с поддонами»' in tg.wait(ANNA, 'Каким должно быть')['text']
+    tg.write(ANNA, 'Да')
+    tg.wait(ANNA, '→ 64680')
+
+
 def test_correction_can_be_undone(done, monkeypatch):
     app, tg, last = done
     o = next(iter(app.bot.chats[ANNA].orders.values()))

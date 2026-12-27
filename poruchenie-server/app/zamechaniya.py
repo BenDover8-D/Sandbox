@@ -23,7 +23,7 @@ EMPTY = ('пусто', 'ничего', 'пустое', 'оставьпустым
 
 PROMPT = '''Ты помощник отдела перевозок. Программа заполнила поручение экспедитору, сотрудник его посмотрел и написал сообщение. Определи, что он сообщил.
 vid:
-- «ошибка»: сотрудник говорит, что в поручении что-то неверно, пропущено или должно быть другим.
+- «ошибка»: сотрудник говорит, что в поручении что-то неверно, пропущено или должно быть другим, либо просто называет, каким должно быть поле или какая на самом деле эта перевозка.
 - «верно»: сотрудник говорит, что всё правильно, или просто благодарит.
 - «другое»: сообщение не об этом поручении, например просьба о новой перевозке или вопрос.
 pravki: только при «ошибка», по одной записи на каждое неверное поле.
@@ -35,15 +35,21 @@ pravki: только при «ошибка», по одной записи на 
 {fields}'''
 
 
+def _named(key, spots, text):
+    """Числа документов, строку которых сотрудник назвал: «брутто берите с поддонами». Одного названия поля мало: «вес неверный» не говорит, какой верный."""
+    own = {w[:5] for w in re.findall('[а-яa-z]{4,}', low(NAMES[key]))}
+    return [x for x in spots if any(w[:5] in low(text) for w in re.findall('[а-яa-z]{4,}', low(f'{x[1]} {x[2]}')) if w[:5] not in own)]
+
+
 def _said(key, value, text, o, spots):
     """Есть ли новое значение в сообщении, в документах или в другом поле этого поручения. Иначе ИИ его придумал."""
     if key in NUMBERS:
         n = float(to_number(value))
         told = check.numbers_in(text) | {float(x.replace(',', '.')) * 1000 for x in re.findall(r'(\d+(?:[.,]\d+)?)\s*т(?:н|онн\w*)?\b', low(text)) if key in uchyoba.WEIGHTS}
-        return n in told or any(x[0] == n for x in spots)
+        return n in told or any(x[0] == n for x in _named(key, spots, text))
     if key in DATES:
         day = uchyoba._value(key, value)
-        return any(x[0] == day for x in uchyoba.spots(key, [('', text)]) + spots) or value in text
+        return any(x[0] == day for x in uchyoba.spots(key, [('', text)]) + _named(key, spots, text)) or value in text
     if key in DIGITS:
         return value in re.sub(r'\D', '', text) or any(value in re.sub(r'\D', '', v or '') for k, v in o['values'].items() if k != key)
     if key == 'empty':
@@ -52,7 +58,7 @@ def _said(key, value, text, o, spots):
     if key in check.COUNTRY:
         return low(value)[:4] in whole or any(low(value)[:5] in low(v or '') for k, v in o['values'].items() if k != key) or check.normal(key, text) == value
     words = [w for w in re.findall(r'[а-яa-z]{4,}|\d{2,}', low(value))]
-    have = whole + ' ' + low(' '.join(v or '' for k, v in o['values'].items() if k != key))
+    have = whole + ' ' + low(' '.join(v or '' for v in o['values'].values()))  # «станция Алтынколь, не Достык»: остальное в маршруте прежнее
     return squash(value) in squash(text) or bool(words) and any(w[:5] in whole or squash(value) in squash(v or '') for w in words for v in o['values'].values()) and sum(w[:5] in have for w in words) >= .7 * len(words)
 
 
@@ -71,7 +77,7 @@ def value(key, raw):
 
 
 def read(engine, model, text, o, cancelled=lambda: False):
-    """Что сотрудник написал о поручении: (вид, {поле: новое значение}, [поля, для которых верное значение не названо])."""
+    """Что сотрудник написал о поручении: (вид, {поле: новое значение}, {поле, для которого верное значение не названо: (что похожее есть в документах, в какой строке) или None})."""
     now = o['values']
     listed = '\n'.join(f'- {k}: {NAMES[k]}. Сейчас: {" ".join(str(now.get(k) or "пусто").split())[:160]}' for k in NAMES)
     seen = dict.fromkeys(f'{" / ".join(filter(None, x[2:4]))}: {x[0]:g}{" т" if x[1] else ""}' for x in (o['places'] or {}).get('числа', []) if any(x[2:4]) and not x[8])
@@ -82,8 +88,8 @@ def read(engine, model, text, o, cancelled=lambda: False):
     user = ('Числа в документах, по которым составлено поручение:\n' + '\n'.join(seen) + '\n\n' if seen else '') + f'Сообщение сотрудника:\n{text}'
     a = engine.ask(model, PROMPT.format(fields=listed), user, fields, lambda *x: None, cancelled)
     if a.get('vid') != WRONG:
-        return (a.get('vid') if a.get('vid') == RIGHT else OTHER), {}, []
-    change, ask = {}, []
+        return (a.get('vid') if a.get('vid') == RIGHT else OTHER), {}, {}
+    change, ask = {}, {}
     for x in a.get('pravki') or []:
         key, raw = (str(x.get(k) or '').strip() for k in ('pole', 'znachenie')) if isinstance(x, dict) else ('', '')
         if key not in NAMES or key in change or key in ask:
@@ -91,10 +97,12 @@ def read(engine, model, text, o, cancelled=lambda: False):
         new = value(key, raw) if raw else None
         if new and squash(new) == squash(str(now.get(key) or '')):  # ИИ назвал поле, но оставил прежнее значение
             new = None
-        if new and _said(key, new, text, o, uchyoba.spots(key, o['places']) if o['places'] and key in uchyoba.COUNTS + DATES else []):
+        spots = uchyoba.spots(key, o['places']) if o['places'] and key in uchyoba.COUNTS + DATES else []
+        if new and _said(key, new, text, o, spots):
             change[key] = new
         else:
-            ask.append(key)
+            there = next((x for x in spots if new and x[0] == uchyoba._value(key, new)), None)
+            ask[key] = [new, ' / '.join(filter(None, there[1:3]))] if there else None
     return WRONG, change, ask
 
 

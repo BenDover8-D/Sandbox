@@ -948,10 +948,12 @@ class Chat:
             o['messages'].append(self.say(told, reply_markup={'inline_keyboard': keys}))
         self.wrong = None
         if ask:
-            k, (now, head) = ask[0], (o['values'].get(ask[0]) or '', '' if change else f'Извините за ошибку{about}. ')
-            m = self.say(f'{head}{NAMES[k]}: сейчас {f"«{now[:200]}»" if now else "пусто"}. Каким должно быть? Пришлите верное значение. Если поле должно быть пустым, напишите «пусто».')
+            k = next(iter(ask))
+            (now, head), there = (o['values'].get(k) or '', '' if change else f'Извините за ошибку{about}. '), ask[k]
+            m = self.say(f'{head}{NAMES[k]}: сейчас {f"«{now[:200]}»" if now else "пусто"}. Каким должно быть? ' + (f'В документах есть ещё {there[0]}, строка «{there[1]}». Если верно оно, ответьте «да», иначе пришлите' if there else 'Пришлите')
+                         + ' верное значение. Если поле должно быть пустым, напишите «пусто».')
             o['messages'].append(m)
-            self.wrong = {'order': o, 'keys': ask, 'text': text, 'message': m}
+            self.wrong = {'order': o, 'ask': ask, 'text': text, 'message': m}
         elif o['asked'] == 'x':
             self.inquire(o, 'x')
         elif o['asked'] == 'k':
@@ -961,11 +963,12 @@ class Chat:
 
     def righted(self, text):
         """Ответ на вопрос, каким должно быть поле из замечания."""
-        w, key = self.wrong, self.wrong['keys'][0]
-        value = zamechaniya.value(key, text)
+        w = self.wrong
+        key, there = next(iter(w['ask'].items()))
+        value = there[0] if there and re.fullmatch(r'(?i)\W*(да|верно|оно|ага|угу)\W*', text) else zamechaniya.value(key, text)
         if value is None:
             raise BotError(f'{NAMES[key]}: «{text[:80]}» не подходит, нужн{"а дата ДД.ММ.ГГГГ" if key in check.DATES else "о число"}.')
-        self.amend(w['order'], {key: value}, w['keys'][1:], w['text'] if w['text'] == text else f'{w["text"]}. {text}')
+        self.amend(w['order'], {key: value}, {k: x for k, x in w['ask'].items() if k != key}, w['text'] if w['text'] == text else f'{w["text"]}. {text}')
 
     def restore(self, o, anew):
         """Исправление отменили: поручение и память как до него. anew: это была не ошибка, а просьба о новой перевозке."""

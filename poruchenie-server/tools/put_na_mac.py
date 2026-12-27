@@ -227,6 +227,15 @@ try:
         check(m['data'][:2] == b'PK', f'бот прислал заполненное поручение за {time.time() - t:.0f} с')
         with open(os.path.join(out, 'Поручение от бота.xlsx'), 'wb') as f:
             f.write(m['data'])
+        for words, want in (('вес брутто неправильный, должно быть 64 680 кг', '→ 64680'), ('мест 77, а не столько', '→ 77')):  # замечания своими словами
+            t = time.time()
+            tg.sent.clear()
+            tg.write(who, words, reply=m['id'])
+            r = tg.wait(who, lambda x: any(s in x['text'] for s in ('Извините', 'Не понял', 'Не смог', 'Каким должно быть')), 300)
+            check(want in r['text'], f'замечание «{words}» понято за {time.time() - t:.0f} с' if want in r['text'] else f'замечание «{words}» не понято: {r["text"][:200]}')
+            if want in r['text']:
+                check(tg.wait(who, lambda x: (x['file'] or '').endswith('.xlsx'), 60)['data'][:2] == b'PK', 'бот прислал исправленное поручение')
+        check(state()['memory']['orders'] >= 1 and state()['memory']['fixes'] >= 1, 'бот запомнил замечания')
         tg.write(who, bot.RESET)
         tg.wait(who, 'Забыл всё')
         tg.sent.clear()
