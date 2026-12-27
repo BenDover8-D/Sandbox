@@ -78,6 +78,15 @@ def test_number_from_documents_needs_a_hint_or_yes(done, monkeypatch):
     tg.wait(ANNA, '→ 64680')
 
 
+@pytest.mark.parametrize('said, ai, want', [('нетто 60,4 тонны', '60.4', '60400'), ('нетто 60,4', '60.4', '60400'), ('нетто 60,4 т', '60400', '60400'), ('нетто 60 400 кг', '60 400', '60400'), ('нетто 60 400', '61000', None)])
+def test_tons_and_kilos(said, ai, want):
+    class Engine:
+        def ask(self, *a):
+            return {'vid': 'ошибка', 'pravki': [{'pole': 'net_kg', 'znachenie': ai}]}
+    kind, change, ask = zamechaniya.read(Engine(), {}, said, {'values': {'net_kg': '61200'}, 'places': None})
+    assert change.get('net_kg') == want and (want or 'net_kg' in ask)
+
+
 def test_correction_can_be_undone(done, monkeypatch):
     app, tg, last = done
     o = next(iter(app.bot.chats[ANNA].orders.values()))
@@ -182,7 +191,7 @@ def test_remark_without_a_rule_reminds(memory):  # noqa: F811
     assert not memory.fixes and '1' not in [o['id'] for o in memory.orders]
 
 
-@pytest.mark.parametrize('key, raw, want', [('net_kg', 'должно быть 43 500 кг', '43500'), ('net_kg', '43,5 тонны', '43500'), ('rate', 'надо 90 000 руб.', '90000'), ('ready_from', 'правильно 05.02.2028', '05.02.2028'),
+@pytest.mark.parametrize('key, raw, want', [('net_kg', 'должно быть 43 500 кг', '43500'), ('net_kg', '43,5 тонны', '43500'), ('net_kg', '1534,567 т', '1534567'), ('rate', 'надо 90 000 руб.', '90000'), ('ready_from', 'правильно 05.02.2028', '05.02.2028'),
                                             ('places', 'не помню', None), ('cargo', 'Должен быть кирпич', 'кирпич'), ('rate', 'пусто', ''), ('gross_kg', 'это 12 или 13', None)])
 def test_value(key, raw, want):
     assert zamechaniya.value(key, raw) == want

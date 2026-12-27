@@ -176,7 +176,7 @@ def apply(fixes, found, docs=(), last=True):
             value, file, line = there
             if value == _value(key, field['value']):
                 continue
-            text = f'{value[0]:02}.{value[1]:02}.{(to_date(field["value"] or "") or to_date(found["ready_from"]["value"] or found["delivery_to"]["value"] or "") or _today()).year}' if key in DATES else f'{value:g}' if value < 1e6 else str(int(value))
+            text = f'{value[0]:02}.{value[1]:02}.{(to_date(field["value"] or "") or to_date(found["ready_from"]["value"] or found["delivery_to"]["value"] or "") or _today()).year}' if key in DATES else f'{value:.12g}'
             if firm(fix) or not field['value']:
                 put(found, key, text, f'взято из строки «{fix["good"]}», так вы исправляли, {fix["from"]}', PAST if firm(fix) else 'check', (file, line))
                 found[key]['fix'] = fix['uid']

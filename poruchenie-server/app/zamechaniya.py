@@ -45,7 +45,8 @@ def _said(key, value, text, o, spots):
     """Есть ли новое значение в сообщении, в документах или в другом поле этого поручения. Иначе ИИ его придумал."""
     if key in NUMBERS:
         n = float(to_number(value))
-        told = check.numbers_in(text) | {float(x.replace(',', '.')) * 1000 for x in re.findall(r'(\d+(?:[.,]\d+)?)\s*т(?:н|онн\w*)?\b', low(text)) if key in uchyoba.WEIGHTS}
+        told = check.numbers_in(text)
+        told |= {round(x * 1000, 3) for x in told if key in uchyoba.WEIGHTS}  # «60,4 т»
         return n in told or any(x[0] == n for x in _named(key, spots, text))
     if key in DATES:
         day = uchyoba._value(key, value)
@@ -62,13 +63,17 @@ def _said(key, value, text, o, spots):
     return squash(value) in squash(text) or bool(words) and any(w[:5] in whole or squash(value) in squash(v or '') for w in words for v in o['values'].values()) and sum(w[:5] in have for w in words) >= .7 * len(words)
 
 
+def _kilos(tons):
+    return str(to_number(f'{float(tons.replace(",", ".")) * 1000:.3f}'))
+
+
 def value(key, raw):
     """Ответ на вопрос «каким должно быть это поле»: значение, '' если поле нужно очистить, None если так записать нельзя."""
     raw = LEAD.sub('', raw).strip(' .\n')
     if squash(raw) in EMPTY:
         return ''
     if key in uchyoba.WEIGHTS and (m := re.fullmatch(r'(\d+(?:[.,]\d+)?)\s*т(?:н|онн\w*)?', low(raw))):
-        return check.normal(key, f'{float(m[1].replace(",", ".")) * 1000:g}')
+        return check.normal(key, _kilos(m[1]))
     out = check.normal(key, raw) if raw else None
     if out is None and key in NUMBERS:  # «должно быть примерно так: 43 500 кг»
         found = {to_number(m[1]) for m in uchyoba.NUMBER.finditer(raw)}
@@ -80,7 +85,7 @@ def read(engine, model, text, o, cancelled=lambda: False):
     """Что сотрудник написал о поручении: (вид, {поле: новое значение}, {поле, для которого верное значение не названо: (что похожее есть в документах, в какой строке) или None})."""
     now = o['values']
     listed = '\n'.join(f'- {k}: {NAMES[k]}. Сейчас: {" ".join(str(now.get(k) or "пусто").split())[:160]}' for k in NAMES)
-    seen = dict.fromkeys(f'{" / ".join(filter(None, x[2:4]))}: {x[0]:g}{" т" if x[1] else ""}' for x in (o['places'] or {}).get('числа', []) if any(x[2:4]) and not x[8])
+    seen = dict.fromkeys(f'{" / ".join(filter(None, x[2:4]))}: {x[0]:.12g}{" т" if x[1] else ""}' for x in (o['places'] or {}).get('числа', []) if any(x[2:4]) and not x[8])
     seen = list(seen) if len(seen) < 80 else [x for x in seen if any(w[:5] in x for w in re.findall('[а-я]{4,}', low(text)))][:80]
     fields = {'vid': {'type': 'string', 'enum': [WRONG, RIGHT, OTHER]},
               'pravki': {'type': 'array', 'maxItems': 10, 'items': {'type': 'object', 'additionalProperties': False, 'required': ['pole', 'znachenie'],
@@ -95,6 +100,8 @@ def read(engine, model, text, o, cancelled=lambda: False):
         if key not in NAMES or key in change or key in ask:
             continue
         new = value(key, raw) if raw else None
+        if new and key in uchyoba.WEIGHTS and re.search(rf'(?<![\d.,]){re.escape(new)}(?![\d.])', low(text).replace(',', '.')) and .5 < 1000 * to_number(new) / (to_number(str(now.get(key) or '')) or 1e9) < 2:  # «нетто 60,4»: это тонны
+            new = _kilos(new)
         if new and squash(new) == squash(str(now.get(key) or '')):  # ИИ назвал поле, но оставил прежнее значение
             new = None
         spots = uchyoba.spots(key, o['places']) if o['places'] and key in uchyoba.COUNTS + DATES else []
