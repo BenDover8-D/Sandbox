@@ -48,7 +48,7 @@ import zapusk  # noqa: E402
 import zhurnal  # noqa: E402
 from fields import FIELDS, LONG, OPTIONAL  # noqa: E402
 
-VERSION = '0.15'
+VERSION = '0.16'
 MAX_BODY, MAX_DOCS = 200 * 1024 * 1024, 100  # архив может быть больше одного файла
 QUIT_SECONDS = 10 * 60  # страницу закрыли, программа завершается сама
 FORGET_SECONDS = 10 * 60  # поручение выдано, документы и ответ забываются

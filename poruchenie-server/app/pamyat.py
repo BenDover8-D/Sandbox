@@ -9,6 +9,7 @@ import threading
 from datetime import date
 
 import llm
+import popravki
 import uchyoba
 from check import squash, to_date, to_number
 from fields import FIELDS
@@ -58,14 +59,14 @@ class Memory:
                 saved = json.load(f)
         except (OSError, ValueError):
             saved = {}
-        self.orders, self.fixes, self.scores = (list(saved.get(k, [])) for k in ('orders', 'fixes', 'scores'))
+        self.orders, self.fixes, self.scores, self.rows, self.wrote = (list(saved.get(k, [])) for k in ('orders', 'fixes', 'scores', 'rows', 'wrote'))  # rows: чему научили исправления списка договоров, wrote: какие строки списка записала программа и где их файлы
         self.facts = {'members': {}, 'prolonged': [], 'inns': {}}  # постоянные ответы сотрудника: идентификаторы компаний в ЭДО по ИНН, ИНН компаний по названию и номера продлённых договоров
         self.recall(saved.get('facts'))
 
     def save(self):
         part = self.path + '.part'
         with open(os.open(part, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), 'w', encoding='utf-8') as f:
-            json.dump({'orders': self.orders, 'fixes': self.fixes, 'scores': self.scores, 'facts': self.facts}, f, ensure_ascii=False)
+            json.dump({'orders': self.orders, 'fixes': self.fixes, 'scores': self.scores, 'facts': self.facts, 'rows': self.rows, 'wrote': self.wrote[-500:]}, f, ensure_ascii=False)
         os.replace(part, self.path)
 
     def recall(self, facts):
@@ -155,7 +156,26 @@ class Memory:
         names = {k: n for k, (_, n, _) in FIELDS.items()}
         return [uchyoba.told(f, names) for f in self.fixes if id in f.get('ids', [])]
 
-    def join(self, orders, fixes, scores=()):
+    def lesson(self, was, now, table=None, alts=None):
+        """Человек исправил строку списка договоров. Возвращает новые уроки."""
+        with self.lock:
+            self.rows, fresh = popravki.learn(self.rows, was, now, table, alts)
+            if fresh:
+                self.save()
+            return fresh
+
+    def filed(self, row):
+        """Что программа записала в список и в какой папке файлы: {partner, number, date, folder, alts} или None."""
+        keys = ('partner', 'number', 'date')
+        return next((x for x in reversed(self.wrote) if all(x.get(k, '') == row.get(k, '') for k in keys)), None)
+
+    def file(self, row, folder, alts=None, was=None):
+        with self.lock:
+            entry = {**{k: row.get(k, '') for k in ('partner', 'number', 'date')}, 'folder': folder, 'alts': alts or {}}
+            self.wrote = [x for x in self.wrote if x != entry and x is not was][-500:] + [entry]
+            self.save()
+
+    def join(self, orders, fixes, scores=(), rows=()):
         """Память с другого компьютера. Своё остаётся, одинаковое не повторяется. Возвращает, сколько поручений добавилось."""
         with self.lock:
             key = lambda f: tuple(squash(str(f.get(k, ''))) for k in ('number', 'date', 'forwarder_inn'))
@@ -166,11 +186,13 @@ class Memory:
             self.orders = (new + self.orders)[-MAX_ORDERS:]
             self.fixes = ([f for f in fixes if f['key'] in FIELDS and ('now' in f or 'good' in f or 'said' in f) and sign(f) not in mine] + self.fixes)[-MAX_ORDERS:]
             self.scores = ([s for s in scores if s['id'] not in seen] + self.scores)[-200:]
+            self.rows = ([x for x in rows if isinstance(x, dict) and x.get('kind') in ('name', 'never', 'same', 'usual', 'source') and x not in self.rows] + self.rows)[-500:]
             self.save()
             return len(new)
 
     def clear(self):
         with self.lock:
+            self.rows, self.wrote = [], []
             self.orders, self.fixes, self.scores, self.facts = [], [], [], {'members': {}, 'prolonged': [], 'inns': {}}
             self.save()
 

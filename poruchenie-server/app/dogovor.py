@@ -8,6 +8,7 @@ import openpyxl
 import pdfplumber
 
 import check
+import llm
 import shapka
 import uliki
 from spisok import number_key, similar, words
@@ -129,15 +130,42 @@ def _found(value, status='ok', note='', line=''):
     return {'value': value, 'status': status if value else 'missing', 'note': note, 'line': ' '.join(line.split())[:300]}
 
 
+GOODS = re.compile(r'(?i)^договор\s+(?:поставки|купли[-–\s]+продажи|аренды)$')
+SUBJECT = '''Перед тобой начало договора. Напиши, что именно по нему поставляют, продают или сдают в аренду: одно, два или три слова в родительном падеже, чтобы ими можно было продолжить фразу «{title} …».
+Например: «контейнеров», «запасных частей», «офисной мебели». Бери слова из договора, общие слова «товар», «продукция», «имущество» не годятся. Если предмет не назван, оставь пустым.'''
+OLDEST = 2010  # дата раньше этой в новом договоре стоит по ошибке: бланк, чужая строка, свидетельство
 ONLY_HAN = 'название нашлось только иероглифами, впишите его латиницей'
 
 
-def contract(engine, model, name, text, company, progress, cancelled):
-    """Поля строки списка из договора и подсказка, если это не договор."""
+def contract(engine, model, name, text, company, progress, cancelled, never=''):
+    """Поля строки списка из договора и подсказка, если это не договор. never: названия, о которых человек сказал, что это не контрагент."""
     system = PROMPT.format(company=f' компании {company}' if company else '', fields='\n'.join(f'- {k}: {h}' for k, h in AI_FIELDS.items()))
     answer = engine.ask(model, system, f'<документ имя="{name}">\n{excerpt(text)}\n</документ>',
                         {k: {'type': 'string', **({'enum': ['договор', 'другое']} if k == 'kind' else {})} for k in AI_FIELDS}, progress, cancelled)
-    return checked(answer, text, company), '' if answer['kind'] == 'договор' else 'Похоже, это не договор. Проверьте, нужен ли он в списке.'
+    found = checked(answer, text, ';'.join(filter(None, (company, never))), name)
+    if answer['kind'] == 'договор':
+        _goods(engine, model, found['title'], text, progress, cancelled)
+    return found, '' if answer['kind'] == 'договор' else 'Похоже, это не договор. Проверьте, нужен ли он в списке.'
+
+
+def _goods(engine, model, title, text, progress, cancelled):
+    """«Договор поставки» в списке ничего не говорит, поэтому добавляется, чего именно."""
+    if not GOODS.search(title['value']):
+        return
+    start = excerpt(text, 5000, 0, 6000)
+    try:
+        what = engine.ask(model, SUBJECT.format(title=title['value']), start, {'predmet': {'type': 'string'}}, progress, cancelled).get('predmet', '')
+    except llm.AIError:
+        return
+    what = ' '.join(re.sub(r'[«»"“”.;:()]', ' ', str(what)).split()).strip(' ,')
+    if (m := re.match(re.escape(title['value']) + r'\s+(.+)', what, re.I)):
+        what = m[1]
+    have, stem = set(), lambda w: w[:max(3, min(5, len(w) - 1))]
+    for w in re.findall(r'[а-яёa-z]{3,}', low(text)):
+        have |= {w[:n] for n in (3, 4, 5)}
+    said = re.findall(r'[а-яёa-z]{3,}', low(what))
+    if said and len(what.split()) < 6 and all(stem(w) in have for w in said) and not re.fullmatch(r'(товар|продукц|имуществ|оборудовани)\w*', low(what)):
+        title.update(value=f'{title["value"]} {what if what[1:2].isupper() else what[:1].lower() + what[1:]}', note='предмет договора добавлен из текста')
 
 
 def _line(text, value, first=''):
@@ -156,18 +184,21 @@ def _day_line(text, day):
     return text.split('\n')[t[:at - 1].count('\n')] if at else ''
 
 
-def _partner(value, text, company):
+def _partner(value, text, company, name=''):
     note = ''
     if HAN.search(value):
         name = latin(text, company, value)
         value, note = (name, f'ИИ прочитал «{value}», название латиницей найдено в договоре, сверьте') if name else (value, ONLY_HAN)
     if not value or company and shapka.ours(value, company):  # ИИ назвал нашу компанию
         other = shapka.partners(text, company)
-        if len(other) == 1:
+        if len(other) != 1:  # компаний в начале договора несколько: вернее та, что названа и в имени файла
+            other = [x for x in other or shapka.partners(text, company, True) if any(len(w) > 3 and w[:5] in check.squash(name) for w in words(x))] or other or shapka.partners(text, company, True)
+        if other:
             note = 'ИИ контрагента не назвал, взята вторая сторона договора' if not value else 'ИИ назвал нашу компанию, взята вторая сторона договора'
+            note += ', сверьте' if len(other) > 1 else ''
             value = other[0]
-        elif value:
-            note = 'похоже на нашу компанию, а нужен контрагент'
+        else:  # своя компания контрагентом быть не может
+            value, note = '', 'в договоре нашлась только наша компания, впишите контрагента'
     place = value and check.locate('partner', value, [('', text)])
     if value and not (place and place[2]):  # «ООО» в договоре часто написано полностью, поэтому ищется само название
         lines = text.split('\n')
@@ -209,6 +240,10 @@ def _number(value, text):
 
 def _date(day, text):
     every, best = shapka.dates(low(text))
+    odd = next((d for d in (day, best) if d and d.year < OLDEST), None)
+    every, best, day = {d for d in every if d.year >= OLDEST}, best if best and best.year >= OLDEST else None, day if day and day.year >= OLDEST else None
+    if odd and not day and not best:
+        return _found('', 'check', f'в договоре стоит {odd:%d.%m.%Y}, на дату договора не похоже, впишите её')
     if day and (day == best or day in every and not best):
         return _found(f'{day:%d.%m.%Y}', 'ok', '', _day_line(text, day))
     if day and day in every:
@@ -244,11 +279,11 @@ def _term(value, text):
     return _found(value, 'check' if note else 'ok', note, line)
 
 
-def checked(answer, text, company):
+def checked(answer, text, company, name=''):
     """Каждое значение ИИ сверяется с тем, что программа сама прочитала в договоре. Чего в договоре нет, помечается."""
     text = uliki.tidy('', text)
     value = lambda key: tidy(key, check.normal(key, answer[key]))
-    return {'partner': _partner(value('partner'), text, company), 'title': _title(value('title'), text), 'number': _number(answer['number'], text),
+    return {'partner': _partner(value('partner'), text, company, name), 'title': _title(value('title'), text), 'number': _number(answer['number'], text),
             'date': _date(check.to_date(answer['date']), text), 'term': _term(tidy('term', ' '.join(answer['term'].split())), text)}
 
 
@@ -353,7 +388,7 @@ def sheet(name, data, text, company=''):
     status = next((v for v in ('no', 'wait', 'remarks', 'yes') if v in votes), None)
     if len(last) < len(people):
         note = 'кто-то согласовывал несколько раз, взято последнее решение'
-    head = ' '.join(re.split(r'\n\s*(?:Должность|Комментарий)\b', re.split(r'лист\s+согласования', text, maxsplit=1, flags=re.I)[1])[0].split())
+    head = ' '.join(re.split(r'\n\s*(?:Должность|Комментарий)\b|\bДолжность\s+Подразделение\b', re.split(r'лист\s+согласования', text, maxsplit=1, flags=re.I)[1])[0].split())
     m = re.search(r'№\s*(?P<n>.+?)\s+от\s+(?P<d>\d{1,2}\.\d{1,2}\.\d{4})(?:\s*г\.?)?', head) or re.search(r'№\s*(?P<n>[^\s"»]+)(?P<d>)', head)
     title = re.sub(r'^\s*(внутренний|входящий|исходящий)?\s*документ\s*', '', head[:m.start()] if m else head, flags=re.I).strip(' "«»')
     partner = head[m.end():].strip(' "»,') if m else ''
@@ -362,6 +397,8 @@ def sheet(name, data, text, company=''):
     if HAN.search(partner):
         name = latin('\n'.join(p['comment'] for p in people), company)
         partner, cut = (name, f'в карточке 1С «{partner}», название латиницей взято из комментария, сверьте') if name else (partner, ONLY_HAN)
+    if partner and company and shapka.ours(partner, company):
+        partner, cut = '', 'в листе названа только наша компания, впишите контрагента'
     refusals = [p['comment'] for _, p in last.values() if verdict(p['result']) == 'no' and p['comment']]
     out = {}
     for k, (who, rx, value) in RULES.items():
@@ -375,7 +412,7 @@ def sheet(name, data, text, company=''):
         'date': _found(m['d'] if m else '', 'ok', '', head),
         'title': _found(title, 'check', 'название взято из карточки 1С, уточните', head),
         'added': _found('+', 'ok', 'лист согласования выгружен из 1С ДО, значит договор там есть'),
-        'in_do': _found('+' if partner else '', 'ok', 'контрагент назван в карточке договора в 1С ДО'),
+        'in_do': _found('+' if partner or not head else '', 'ok', 'контрагент назван в карточке договора в 1С ДО'),
         'status': _found(STATUS[status] if status else '', 'check' if note else 'ok', note or '; '.join(dict.fromkeys(p['result'].lower() for _, p in last.values()))),
     }
     if status == 'no':

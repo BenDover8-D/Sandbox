@@ -67,7 +67,7 @@ def save(app, path, version, setup='', light=False):
         with zipfile.ZipFile(path + '.part', 'a' if setup else 'w', zipfile.ZIP_DEFLATED, strict_timestamps=False) as z:
             z.writestr('perenos.json', json.dumps({
                 'program': 'Поручение экспедитору', 'version': version, 'made': f'{datetime.datetime.now():%d.%m.%Y %H:%M}', 'company': app.company, 'signer': app.signer, 'transport': app.transport,
-                'orders': app.memory.orders, 'fixes': app.memory.fixes, 'scores': app.memory.scores, 'facts': app.memory.facts, 'issued': list(app.bot.issued.items.values()), 'people': {str(k): v for k, v in app.bot.people.items()}, 'roles': {str(k): app.bot.role(k) for k in app.bot.people}, 'own': {str(k): v['may'] for k, v in app.bot.own.items() if v['may']}}, ensure_ascii=False))
+                'orders': app.memory.orders, 'fixes': app.memory.fixes, 'scores': app.memory.scores, 'facts': app.memory.facts, 'rows': app.memory.rows, 'issued': list(app.bot.issued.items.values()), 'people': {str(k): v for k, v in app.bot.people.items()}, 'roles': {str(k): app.bot.role(k) for k in app.bot.people}, 'own': {str(k): v['may'] for k, v in app.bot.own.items() if v['may']}}, ensure_ascii=False))
             if book.path and not light:
                 z.writestr(LIST + os.path.splitext(book.path)[1].lower(), spisok.load(book.path))
             for f in files:
@@ -139,5 +139,5 @@ def load(app, path, folder=''):
     app.remember(app.signer, str(about.get('transport', '4')))
     app.memory.recall(about.get('facts'))
     app.bot.issued.join(about.get('issued', []))
-    out.update(orders=app.memory.join(about.get('orders', []), about.get('fixes', []), about.get('scores', [])), people=app.bot.join(about.get('people', {}), about.get('roles', {}), about.get('own', {})))
+    out.update(orders=app.memory.join(about.get('orders', []), about.get('fixes', []), about.get('scores', []), about.get('rows', [])), people=app.bot.join(about.get('people', {}), about.get('roles', {}), about.get('own', {})))
     return out

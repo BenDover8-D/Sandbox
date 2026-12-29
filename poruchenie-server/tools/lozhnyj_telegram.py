@@ -44,6 +44,8 @@ class Telegram:
                 params, files = (json.loads(body or b'{}'), {}) if 'json' in kind else form(body, kind.partition('boundary=')[2])
                 with fake.lock:
                     fake.calls.append(method)
+                if method == 'editMessageText' and any(x['id'] == params['message_id'] and x['fixed'] for x in fake.sent):  # так отвечает настоящий: сообщение с кнопками внизу экрана не исправить
+                    return self.answer(json.dumps({'ok': False, 'error_code': 400, 'description': "Bad Request: message can't be edited"}).encode(), 400)
                 self.answer(json.dumps({'ok': True, 'result': getattr(fake, method)(params, files)}, ensure_ascii=False).encode())
         self.server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Handler)
         self.server.daemon_threads = True
@@ -73,7 +75,7 @@ class Telegram:
         assert len(p.get('text', '')) <= 4096 and (p.get('parse_mode') != 'HTML' or p['text'].count('<b>') == p['text'].count('</b>'))
         keys = p.get('reply_markup') or {}
         m = {'id': self.number(), 'chat': int(p['chat_id']), 'text': re.sub('</?b>', '', p.get('text') or p.get('caption') or ''),
-             'buttons': {b['text']: b['callback_data'] for row in keys.get('inline_keyboard', []) for b in row}, 'file': file and file[0], 'data': file and file[1]}
+             'buttons': {b['text']: b['callback_data'] for row in keys.get('inline_keyboard', []) for b in row}, 'fixed': 'keyboard' in keys, 'file': file and file[0], 'data': file and file[1]}
         with self.lock:
             self.sent.append(m)
             self.lock.notify_all()

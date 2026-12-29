@@ -3,7 +3,7 @@ import re
 from datetime import date
 
 import sroki
-from check import squash
+from check import LOOKALIKE, squash
 from pamyat import core
 from spisok import number_key, similar
 from strany import low
@@ -187,15 +187,28 @@ PERSON = r'\bИП\s+[А-ЯЁ][а-яё-]+\s+(?:[А-ЯЁ][а-яё]+\s+[А-ЯЁ][а
 
 
 def ours(name, company):
-    """Это наша компания? Название бывает и латиницей."""
+    """Это наша компания? Название бывает и латиницей, буквами по звучанию или похожими на вид. В настройке бывает и одно короткое слово: «Нлт» это и «НЛТ-Транс»."""
     import dogovor  # здесь, а не наверху: dogovor сам пользуется этим файлом
-    return any(similar(name, x) for c in company.split(';') if c.strip() for x in (c, c.lower().translate(dogovor.TRANSLIT)))
+    from spisok import words
+    parts = words(name.replace('-', ' '))
+    for c in company.split(';'):
+        if not (mine := words(c)):
+            continue
+        twin = re.sub(r'\b[АВСЕНКМОРТХУ]{2,5}\b', lambda m: m[0].translate(LOOKALIKE), c)
+        if any(similar(name, x) for x in (c, c.lower().translate(dogovor.TRANSLIT), twin.lower().translate(dogovor.TRANSLIT))) or len(mine) == 1 and 1 < len(mine[0]) < 5 and mine[0] in parts[:1]:
+            return True
+    return False
 
 
-def partners(raw, company):
-    """Названия второй стороны из начала договора, без нашей компании и банков. Второе название той же компании в скобках пропускается."""
+def partners(raw, company, wide=False):
+    """Названия второй стороны из начала договора, без нашей компании и банков. Второе название той же компании в скобках пропускается.
+    wide: искать и там, где стоят реквизиты, и названия без кавычек или с кавычками, которые прочитаны с ошибкой."""
     import dogovor
-    text, out, last, second = dogovor.tidy('partner', ' '.join(raw[:TOP].split())), {}, 0, set()
+    raw = raw[:TOP] + (' ' + raw[max(TOP, len(raw) - TOP):] if wide else '')
+    text, out, last, second = dogovor.tidy('partner', ' '.join(raw.split())), {}, 0, set()
+    if wide:
+        text = re.sub(rf"\b({FORMS})\s*(?:<<|,,|''|[«\"“”„‘'»<*])+\s*([^«»\"“”„<>*,;()]{{2,60}}?)\s*(?:>>|''|[«\"“”„’'»>*])+", r'\1 «\2»', text)
+        text = re.sub(rf'\b({FORMS})\s+((?:[А-ЯЁA-Z][\w-]+\s+){{0,3}}[А-ЯЁA-Z][\w-]+)(?=\s*(?:,|\(|именуем|в лице|ИНН|$))', r'\1 «\2»', text)
     text = re.sub(rf'({QUOTED})\s*,?\s*({FORMS})(?![\w-])(?!\s*[«"“])', r'\2 \1', text)  # «СтальКонтейнер», ООО
     for m in re.finditer(rf'\b{FORMS}\s*{QUOTED}|{PERSON}', text):
         alias, last = re.fullmatch(r'\s*\(?\s*(?:сокращ\w+\s*[–—-]?\s*)?', text[last:m.start()]) and last, m.end()

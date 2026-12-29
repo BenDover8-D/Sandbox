@@ -128,6 +128,10 @@ def match(table, found):
     hits = [r for r, x in table.rows.items() if same_contract(x, found)]
     if hits:
         return hits[0], '' if len(hits) == 1 else 'Похожих строк несколько: № ' + ', '.join(str(label(table, r)) for r in hits) + '. Проверьте, та ли выбрана.', 0
+    # тот же контрагент, у обоих договоров нет номера, а строка заполнена не до конца: это и есть та строка, в ней бывает неверная дата
+    half = [r for r, x in table.rows.items() if similar(x['partner'], found['partner']) and not number_key(x['number']) and not number_key(found['number']) and not x.get('status')]
+    if len(half) == 1:
+        return half[0], f'Строка № {label(table, half[0])} с этим контрагентом заполнена не до конца, дополню её. Если договор другой, нажмите кнопку ниже.', 0
     near = [r for r, x in table.rows.items() if number_key(found['number']) and number_key(x['number']) == number_key(found['number'])]
     if near:
         return 0, f'Договор с таким номером уже есть в строке № {label(table, near[0])}, но контрагент другой.', near[0]
@@ -161,10 +165,10 @@ def saved(root, partner, number=''):
     return [path for *_, path in sorted(named or (out if partner else ()), reverse=True)[:3]]
 
 
-def keep(root, values, files):
-    """Кладёт файлы в папку договора. Ничего не перезаписывает: такой же файл пропускает, другой с тем же именем получает номер."""
+def keep(root, values, files, to=''):
+    """Кладёт файлы в папку договора. Ничего не перезаписывает: такой же файл пропускает, другой с тем же именем получает номер. to: папка этого договора, если она уже есть."""
     try:
-        to = folder(root, {k: v for k, v in values.items() if v})
+        to = to if to and os.path.isdir(to) else folder(root, {k: v for k, v in values.items() if v})
         os.makedirs(to, exist_ok=True)
         for name, data in files:
             base, ext = os.path.splitext(re.sub(r'[\\/:*?"<>|]', '-', UNPRINTABLE.sub('', name)).strip(' .') or 'документ')
@@ -272,14 +276,73 @@ def edit(data, row, values):
         a, b = size.get('ref').split(':')
         if int(re.sub(r'\D', '', b)) < target:
             size.set('ref', f'{a}:{re.sub(r"[0-9]", "", b)}{target}')
+    out = _pack(src, part, root)
+    _compare(data, out, table, target, values)
+    return out, target
+
+
+def cut(data, row):
+    """Файл без одной строки договора: строки под ней поднимаются. Номера «№ п/п» остаются прежними, по ним люди узнают договоры."""
+    table = Table(data)
+    src = zipfile.ZipFile(io.BytesIO(data))
+    part, _ = _parts(src, table.sheet)
+    root = etree.fromstring(src.read(part))
+    lock, body = root.find(NS + 'sheetProtection'), root.find(NS + 'sheetData')
+    if lock is not None and lock.get('sheet') in ('1', 'true'):
+        raise ListError('Лист защищён от изменений. Снять защиту может тот, кто её поставил.')
+    merged = [m for m in root.iter(NS + 'mergeCell') if max(map(int, re.findall('[0-9]+', m.get('ref')))) >= row]
+    if merged or any(root.find('.//' + NS + t) is not None for t in ('f', 'tableParts', 'legacyDrawing', 'drawing', 'hyperlink')):
+        raise ListError('В файле есть формулы, примечания, ссылки или объединённые ячейки, поэтому удалить строку сам не могу. Удалите её в Excel и пришлите мне файл сюда, я поставлю его вместо текущего.')
+    for line in list(body):
+        n = int(line.get('r'))
+        if n == row:
+            body.remove(line)
+        elif n > row:
+            line.set('r', str(n - 1))
+            for c in line:
+                c.set('r', re.sub('[0-9]+', str(n - 1), c.get('r')))
+    out = _pack(src, part, root)
+    want = [x for r, x in table.rows.items() if r != row]
+    try:
+        fine = list(Table(out).rows.values()) == want if want else True
+    except ListError:
+        fine = False
+    if not fine:
+        raise ListError('Не получилось аккуратно удалить строку, список не изменён. Удалите её в Excel и пришлите мне файл сюда.')
+    return out
+
+
+def _pack(src, part, root):
     out = io.BytesIO()
     with zipfile.ZipFile(out, 'w') as z:
         for i in src.infolist():
-            z.writestr(i, etree.tostring(root, xml_declaration=True, encoding='UTF-8', standalone=True) if i.filename == part else src.read(i),
-                       i.compress_type)
-    out = out.getvalue()
-    _compare(data, out, table, target, values)
-    return out, target
+            z.writestr(i, etree.tostring(root, xml_declaration=True, encoding='UTF-8', standalone=True) if i.filename == part else src.read(i), i.compress_type)
+    return out.getvalue()
+
+
+def pairs(old, new):
+    """Что изменил человек в своём файле: ([(строка была, строка стала)], [удалённые], [новые]). Строки узнаются по договору, потом по номеру и контрагенту."""
+    a, b, out = dict(old.rows), dict(new.rows), []
+
+    def take(test):
+        for r, x in list(a.items()):
+            hits = [q for q, y in b.items() if test(x, y)]
+            if len(hits) == 1 and sum(test(z, b[hits[0]]) for z in a.values()) == 1:
+                out.append((r, hits[0]))
+                del a[r], b[hits[0]]
+    same = lambda *keys: lambda x, y: all(x.get(k, '') == y.get(k, '') for k in keys)
+    take(lambda x, y: x == y)
+    take(lambda x, y: same('no')(x, y) and (same_contract(x, y) or similar(x['partner'], y['partner'])))
+    take(same_contract)
+    take(lambda x, y: similar(x['partner'], y['partner']))
+    take(lambda x, y: bool(number_key(x['number'])) and number_key(x['number']) == number_key(y['number']))
+    take(lambda x, y: same('no')(x, y) and bool(x['partner']))
+    if len(a) == len(b) == 1 or len([r for r, x in a.items() if x['partner']]) == len(b) == 1:  # осталась одна строка здесь и одна там
+        r = next((r for r, x in a.items() if x['partner']), next(iter(a)))
+        q = next(iter(b))
+        out.append((r, q))
+        del a[r], b[q]
+    return sorted((p for p in out if old.rows[p[0]] != new.rows[p[1]]), key=lambda p: p[1]), sorted(a), sorted(b)
 
 
 def _compare(old, new, table, target, values):
@@ -349,11 +412,18 @@ def load(path):
 
 def save(path, row, values, check):
     """Записывает строку. check(таблица) вызывается на свежем содержимом файла и может отказаться. Возвращает (номер строки, где копия)."""
+    def make(old):
+        check(Table(old))
+        return edit(old, row, values)
+    return change(path, make)
+
+
+def change(path, make):
+    """Меняет файл списка: make(прежнее содержимое) возвращает (новое содержимое, что угодно). Прежнее остаётся в копиях. Возвращает (что угодно, где копия)."""
     try:
         with _open(path) as f:
             old = f.read()
-            check(Table(old))
-            new, target = edit(old, row, values)
+            new, target = make(old)
             folder = os.path.join(llm.data_dir(), 'kopii')
             os.makedirs(folder, exist_ok=True)
             name, ext = os.path.splitext(os.path.basename(path))

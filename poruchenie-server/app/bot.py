@@ -31,7 +31,9 @@ import pachka
 import partner
 import perenos
 import poisk
+import popravki
 import reader
+import shapka
 import spisok
 import uchyoba
 import voprosy
@@ -39,7 +41,7 @@ import zamechaniya
 import zhurnal
 from check import squash
 from fields import NAMES, OPTIONAL
-from stroki import Rows
+from stroki import Rows, SHEET
 
 API = os.environ.get('TELEGRAM_API', 'https://api.telegram.org')
 MAX_FILE, MAX_DOCS = 20 * 1024 * 1024, 100  # больше 20 МБ Telegram ботам не отдаёт
@@ -58,19 +60,16 @@ FINDS = ('Напишите, какой документ нужен, обычны
          'Я ищу по содержанию, название файла знать не нужно. Подходящий документ пришлю сюда.')
 HELLO = (f'Пришлите документы: PDF, Word, Excel, письмо из почты, скан, фото или архив ZIP с ними. Потом нажмите кнопку внизу.\n\n«{FILL}»: по заявке, договору и выгрузке из 1С '
          f'пришлю поручение экспедитору в Excel, а потом сделаю из него черновик для Контура. Документы на несколько перевозок можно прислать сразу, я разложу их сам.\n\n«{PARTNER}»: то же, но заказчик партнёр, а экспедитор мы. Можно прислать готовое поручение в XML и договор, я поменяю стороны.')
-LISTS = {'list': f'«{LIST}»: прочитаю договор или лист согласования из 1С и предложу строку.', 'get': f'«{GET}»: пришлю текущий файл.'}
+LISTS = {'list': f'«{LIST}»: прочитаю договор и лист согласования из 1С и предложу строку. Ошибку в списке напишите словами, например «убери 15 строку», или пришлите исправленный файл списка, я поставлю его вместо текущего.', 'get': f'«{GET}»: пришлю текущий файл.'}
 CLOSED = {'list': 'Пополнять список договоров вам не разрешено. Это включает админ.', 'get': 'Получать список договоров вам не разрешено. Это включает админ.',
           'order': 'Поручения вам не включены. Их включает админ.', 'find': 'Поиск документов вам не включён. Его включает админ.', 'staff': 'Сотрудниками управляет только админ.'}
 MEMORY = ('Документы читает ИИ внутри компании. После ответа я их забываю, в этом чате всё остаётся. Поля поручений программа помнит, чтобы заполнять похожие перевозки и исправлять ошибки. '
           'Нашли в поручении ошибку? Ответьте на него и напишите своими словами, что не так: я исправлю и запомню. Если за час замечаний нет, записываю поручение как выполненное.')
-# как сотрудник может назвать столбец, когда исправляет строку
-COLUMN = (('in_do', '^наличие|1сдо'), ('added', '^добавлениев|^добавленв'), ('founding', 'учредительн'), ('sheet', '^лист|листасогл'), ('sent', '^направл'), ('notes', '^примечани'),
-          ('status', '^статус'), ('term', '^срок'), ('date', '^дата'), ('number', '^номер'), ('title', '^наименованиедог|^названи|^договор$'), ('partner', '^контрагент|контрагента$|^компания'))
-
 # как сотрудник может назвать поле поручения: так же, как в Excel, можно без «кг» и «руб.»
 FIELD = {squash(x): k for k, name in NAMES.items() for x in (name, name.split(',')[0])} | {'подписывает': 'signer', 'ктоподписывает': 'signer', 'заказчик': 'client'}
 DRAFT, XML, EXCEL, RIGHT = 'Черновик в Контуре', 'XML для Контура', 'Excel с исправлениями', 'Всё верно, запомнить'
 CODE = {DRAFT: 'k', XML: 'x', EXCEL: 'e', RIGHT: 'm'}
+EDIT = 'Напишите, например: «убери 15 строку», «в 14 строке дата 12.10.2026», «заполни 14», или пришлите сюда исправленный файл списка.'
 UNDO, ANEW = 'Вернуть как было', 'Это новая перевозка'
 FOR, SWAP = 'XML для партнёра', 'Поменять местами клиента и экспедитора'
 SKIP, ENOUGH = 'Пропустить', 'Остальное не спрашивать'
@@ -203,6 +202,8 @@ class Chat:
         self.docs, self.rows, self.shown = [], Rows(self.app, self.app.contracts), {}  # shown: {номер строки: что показано в чате}
         self.group, self.note = None, None
         self.finding, self.seen = False, None  # finding: человек ищет документ, seen: что нашлось и сколько показано
+        self.topic, self.batch, self.listed, self.last = '', [], {}, ''  # topic: 'list', пока говорим о списке договоров, batch: документы последнего пополнения и строки из них, listed: {сообщение: № строки}, last: № последней строки
+        self.target, self.unsaid, self.incoming, self.undone, self.count = None, None, None, None, 0  # target: № строки, которую ждём дополнить, unsaid: о чём спросили, incoming: присланный список, undone: как вернуть прежний
         self.wrong = None  # замечание, в котором не названо верное значение: ждёт его
         self.queue, self.ask = [], None  # queue: поручения, о которых ещё есть вопросы, ask: вопрос, который ждёт ответа
         self.orders, self.alone, self.pack = {}, None, None  # orders: готовые поручения, alone: последнее, если оно было одно, pack: документы сразу на несколько перевозок
@@ -336,14 +337,17 @@ class Chat:
             self.clear()
             self.say('Забыл всё, что вы присылали, в чате это остаётся. Можно присылать новые документы. Замечание к готовому поручению по-прежнему можно написать: ответьте на его файл.')
         elif text == FILL:
+            self.topic = ''
             self.fill()
         elif text == PARTNER:
+            self.topic = ''
             self.fill('')
         elif text == LIST:
             self.to_list()
-        elif text and not self.can('order'):  # делопроизводитель: словами можно только исправить строку
-            if not self.correct(text, m.get('reply_to_message', {}).get('message_id')):
-                raise BotError(f'Не понял. Пришлите договор или лист согласования и нажмите «{LIST}», а строку исправляйте так: «Номер: 15-А».')
+        elif text and not self.can('order'):  # делопроизводитель: словами можно только исправить список
+            reply, self.topic = m.get('reply_to_message', {}).get('message_id'), 'list'
+            if not self.correct(text, reply) and not self.list_talk(text, None if self.docs else reply):
+                raise BotError(f'Не понял. Пришлите договор или лист согласования и нажмите «{LIST}». ' + EDIT)
         elif text:
             reply = m.get('reply_to_message', {}).get('message_id')
             about = self.known(reply=reply) if reply else None  # ответили на это поручение
@@ -353,13 +357,15 @@ class Chat:
                 return self.choose(p, text, len(p['where']) + len(p['deals']))
             if self.told(text, reply):
                 return
+            if not about and (self.topic == 'list' and self.shown and self.correct(text, reply) or self.list_talk(text, reply)):
+                return
             if reply and not about and m['reply_to_message'].get('from', {}).get('is_bot') and all(FIELD.get(squash(x.partition(':')[0])) for x in text.split('\n') if x.strip()) and not self.shown:
                 raise BotError(f'Это поручение я уже забыл, помню их {zamechaniya.DAYS} дней. Исправьте поля прямо в файле или пришлите документы ещё раз.')
             if (self.docs and not about or not self.fix(text, about)) and not self.correct(text, reply) and not self.complaint(text, about):
                 if self.orders and not self.docs and re.fullmatch(r'[^:\n]{1,60}:[^\n]*', text):
                     raise BotError('Не понял, что исправить. ' + FIX)
                 if self.shown and not self.docs:
-                    raise BotError('Не понял. Строка выше ждёт ответа: нажмите кнопку под ней или пришлите исправление, например «Номер: 15-А».')
+                    raise BotError('Не понял. Строка выше ждёт ответа: нажмите кнопку под ней или напишите, что в ней исправить, например «дата договора 12.10.2026».')
                 self.remark(text)
                 self.say(f'Записал как уточнение к поручению. Когда всё пришлёте, нажмите «{FILL}».')
         else:
@@ -454,6 +460,8 @@ class Chat:
             raise BotError(f'{name}: {e}') from e
         if len(files) > 3:
             self.say(f'Открыл {"архив" if m["document"]["file_name"].lower().endswith(".zip") else "письмо"}, файлов: {len(files)}. Читаю их, сканы занимают больше времени.')
+        if len(files) == 1 and self.can('list') and spisok.is_list(files[0][0], files[0][1]):  # исправленный список вместо нашего
+            return self.offer_list(files[0][0], files[0][1])
         for name, data, folder in files:
             try:
                 if len(self.docs) >= MAX_DOCS:
@@ -474,9 +482,12 @@ class Chat:
                           '', f'Это готовое поручение. Чтобы заказчиком стал партнёр, нажмите «{PARTNER}». Договор с ним тоже пришлите, если есть.' if self.can('order') and self.ready() else 'Прислали всё? Нажмите нужную кнопку внизу.'])
         group = m.get('media_group_id')
         if group and group == self.group:  # несколько файлов одним сообщением: один общий ответ
-            self.call('editMessageText', message_id=self.note, text=text[:4000])
-        else:
-            self.group, self.note = group, self.say(text)
+            try:
+                return self.call('editMessageText', message_id=self.note, text=text[:4000])
+            except TelegramError as e:
+                if not e.code or e.code == 403:
+                    raise
+        self.group, self.note = group, self.say(text, **({'reply_markup': None} if group else {}))  # сообщение с кнопками внизу экрана Telegram исправить не даёт
 
     def wait_text(self, text):
         return lambda ahead: (ahead or text) and self.say(f'Перед вами в очереди: {ahead}. Напишу, когда будет готово.' if ahead else text)
@@ -986,11 +997,12 @@ class Chat:
 
     def send_list(self):
         self.need('get')
-        book = self.app.contracts
+        self.topic, book = 'list', self.app.contracts
         if not book.path:
             raise BotError('Файл «Список договоров» ещё не выбран в программе на компьютере компании.')
         book.reload()
-        self.send(os.path.basename(book.path), spisok.load(book.path), f'Договоров в списке: {len(book.table.rows)}' if book.table else book.problem)
+        m = self.send(os.path.basename(book.path), spisok.load(book.path), (f'Договоров в списке: {len(book.table.rows)}. ' + ('Нашли ошибку? Напишите словами, что исправить, или пришлите исправленный файл.' if self.can('list') else '')).strip() if book.table else book.problem)
+        self.listed[m] = self.last or ''
 
     def to_list(self):
         self.need('list')
@@ -1002,29 +1014,298 @@ class Chat:
         book.reload()
         if not book.table:
             raise BotError(book.problem)
-        docs, self.docs, told, touched, bad = [x for x in self.docs if x['data'] and not x['past']], [], False, {}, []
-        for x in sorted(docs, key=lambda x: dogovor.is_sheet(x['text'])):
-            try:
-                if dogovor.is_sheet(x['text']):
-                    row = self.rows.add_sheet(x['name'], x['data'], x.get('raw', x['text']))
-                elif spisok.is_list(x['name'], x['data']):
-                    raise BotError('это сам список договоров, его добавлять не нужно')
-                elif not self.app.engine.model():
-                    raise BotError('договор читает ИИ, а на компьютере компании он ещё не подключён')
-                else:
-                    with self.bot.line.place((lambda ahead: None) if told else self.wait_text('Читаю договор, обычно это меньше минуты.')):
-                        told = True
-                        row = self.rows.add_contract(x['name'], x['data'], x.get('raw', x['text']), lambda *a: None, lambda: False)
-                touched[row['id']] = row
-            except (BotError, llm.AIError) as e:
-                bad.append(f'{x["name"]}: {e}')
-            except Exception as e:
-                zhurnal.fault('бот, список договоров')
-                bad.append(f'{x["name"]}: внутренняя ошибка {type(e).__name__}')
-        for row in touched.values():
-            self.show(row)
+        docs, words = [x for x in self.docs if x['data'] and not x['past']], ' '.join(x['text'] for x in self.docs if not x['data'])
+        self.docs, self.topic, lists = [], 'list', [x for x in docs if spisok.is_list(x['name'], x['data'])]
+        files = [(x['name'], x['data'], x.get('raw', x['text'])) for x in docs if x not in lists]
+        rows, bad = self.sorted(files, bool(words and popravki.SAME.search(words))) if files else ([], [])
+        self.batch = [{'id': x['id'], 'no': None, 'files': list(self.rows.raw[x['id']])} for x in rows]
+        for x in rows:
+            self.show(x, row=self.meant(x) if len(rows) == 1 else None)
+        self.target = None
+        if len(rows) > 1:
+            self.say('Строк получилось несколько. Если это один и тот же договор, нажмите кнопку, и я сведу всё в одну строку.', reply_markup={'inline_keyboard': [[{'text': 'Это один договор', 'callback_data': 'l:j'}]]})
         if bad:
-            self.say('Не добавил:\n' + '\n'.join(bad))
+            self.say('Не добавил:\n' + '\n'.join(f'{n}: {e}' for n, e in bad))
+        for x in lists:
+            self.offer_list(x['name'], x['data'])
+
+    def sorted(self, files, one=False, text='Читаю договор, обычно это меньше минуты.'):
+        """Читает документы и складывает их в строки. Если ИИ не нужен, очередь не занимается."""
+        if all(dogovor.is_sheet(t) for *_, t in files):
+            return self.rows.gather(files, lambda *a: None, lambda: False, one)
+        with self.bot.line.place(self.wait_text(text)):
+            return self.rows.gather(files, lambda *a: None, lambda: self.bot.chats.get(self.id) is not self, one)
+
+    def meant(self, x):
+        """Строка, которую бот просил дополнить: присланное после этого относится к ней, если компания та же."""
+        with contextlib.suppress(spisok.ListError):
+            if self.target:
+                row = self.app.contracts.row_of(self.target)
+                a, b = self.app.contracts.table.rows[row]['partner'], x['found']['partner']['value']
+                return row if not a or not b or spisok.similar(a, b) else None
+        return None
+
+    # ---------- замечания к списку договоров
+
+    def table(self):
+        book = self.app.contracts
+        if not book.path:
+            raise BotError('Файл «Список договоров» ещё не выбран в программе на компьютере компании.')
+        book.reload()
+        if not book.table:
+            raise BotError(book.problem)
+        return book.table
+
+    def list_talk(self, text, reply):
+        """Замечание к списку договоров своими словами. False: сообщение не о нём."""
+        if not self.can('list') or len(text) > 700:
+            return False
+        sure = bool(popravki.ABOUT.search(text) or reply and reply in self.listed)
+        if self.unsaid and reply in (None, self.unsaid['message']) and not sure and not self.docs:
+            return self.list_told(text)
+        if not sure and (self.topic != 'list' or self.docs or reply):
+            return False
+        table, waiting = self.table(), [x for x in self.rows.items if x['id'] in self.shown]
+        if popravki.SAME.search(text) and self.together(text):
+            return True
+        labels = {str(spisok.label(table, r)): x for r, x in table.rows.items()}
+        focus = self.listed.get(reply) or (self.last if not waiting else '') or ''
+        focus = focus if focus in labels else ''
+        if waiting and not popravki.ABOUT.search(text):  # речь о строке, которая ещё не записана
+            return self.about_new(waiting, text, reply)
+        ops, ask, kind = popravki.quick(text, focus), [], popravki.FIX
+        if not ops and focus and (said := popravki.lines(text)):
+            values = {k: popravki.value(k, v) if v else '' for k, v in said.items() if k in table.titles}
+            if wrong := [k for k, v in values.items() if v is None]:
+                raise BotError(f'{table.titles[wrong[0]]}: «{said[wrong[0]][:80]}» так записать нельзя.')
+            ops = [(popravki.SET, focus, k, v) for k, v in values.items()]
+        if not ops:
+            if not sure and not popravki.SOUNDS.search(text) and self.can('order') and self.orders:
+                return False
+            if not (model := self.app.engine.model()):
+                raise BotError('ИИ сейчас не подключён, поэтому понимаю только простое: «убери 15 строку», «заполни 14» или, ответом на строку, «Номер: 15-А».')
+            with self.bot.line.place(self.wait_text('Читаю замечание.')):
+                kind, ops, ask = popravki.read(self.app.engine, model, text, [(spisok.label(table, r), x) for r, x in table.rows.items()], focus, lambda: self.bot.chats.get(self.id) is not self)
+        if kind == popravki.RIGHT:
+            self.say('Спасибо, записал, что список верный.')
+            return True
+        if kind == popravki.OTHER and not ops:
+            if self.can('order') and not sure:
+                return False
+            raise BotError('Не понял, что сделать со списком. ' + EDIT)
+        if gone := [o[1] for o in ops if o[1] not in labels]:
+            raise BotError(f'Строки № {", ".join(dict.fromkeys(gone))} в списке нет. Напишите номер из столбца «№ п/п».')
+        if not ops and not ask:
+            raise BotError('Не понял, что исправить в списке. ' + EDIT)
+        if ops:
+            self.mend(ops, labels)
+        if ask:
+            no, key = ask[0]
+            now = labels[no].get(key, '')
+            m = self.say(('' if ops else 'Извините за ошибку. ') + f'Строка № {no}, {table.titles.get(key, key)}: сейчас {f"«{now[:200]}»" if now else "пусто"}. Что там должно быть? Если ничего, напишите «пусто».')
+            self.unsaid = {'ask': ask, 'message': m}
+        return True
+
+    def list_told(self, text):
+        """Ответ на вопрос, что должно стоять в столбце."""
+        (no, key), *rest = self.unsaid['ask']
+        new = popravki.value(key, zamechaniya.LEAD.sub('', text))
+        if new is None:
+            raise BotError('Так записать нельзя' + (', нужна дата ДД.ММ.ГГГГ.' if key == 'date' else ', статус бывает таким: ' + ', '.join(dict.fromkeys(dogovor.STATUS.values())) + '.' if key == 'status' else '.'))
+        self.unsaid = None
+        table = self.table()
+        self.mend([(popravki.SET, no, key, new)], {str(spisok.label(table, r)): x for r, x in table.rows.items()})
+        if rest:
+            no, key = rest[0]
+            self.unsaid = {'ask': rest, 'message': self.say(f'Строка № {no}, {table.titles.get(key, key)}: что там должно быть?')}
+        return True
+
+    def about_new(self, waiting, text, reply):
+        """Замечание к строке, которую бот предложил, но ещё не записал."""
+        some = [x for x in waiting if self.shown[x['id']]['message'] == reply] or waiting
+        if len(some) > 1:
+            raise BotError('Строк на проверке несколько. Ответьте на сообщение с той строкой, которую нужно исправить.')
+        x, model, table = some[0], self.app.engine.model(), self.app.contracts.table
+        shown = self.shown[x['id']]
+        if m := popravki.ALL.match(text):
+            edits = popravki.DONE
+        else:
+            if not model:
+                return False
+            row = {k: value for k, _, value, _, _ in self.rows.plan(x, shown['row'], shown['edits'])}
+            no = str(spisok.label(table, shown['row']) if shown['row'] else table.next_no)
+            with self.bot.line.place(self.wait_text('Читаю замечание.')):
+                kind, ops, ask = popravki.read(self.app.engine, model, text, [(no, row)], no, lambda: self.bot.chats.get(self.id) is not self)
+            if any(o[0] == popravki.DELETE for o in ops):
+                self.rows.skip(x['id'])
+                del self.shown[x['id']]
+                self.close(shown, 'Не записано.')
+                return True
+            edits = {o[2]: o[3] for o in ops if o[0] == popravki.SET}
+            if not edits and ask:
+                raise BotError(f'{table.titles.get(ask[0][1], "")}: напишите, что там должно быть.')
+            if not edits:
+                return False
+        shown['edits'].update({k: v for k, v in edits.items() if k in table.titles})
+        with contextlib.suppress(TelegramError):
+            self.close(shown, 'Извините за ошибку. Исправлено, новый вид строки ниже.')
+        self.show(x, row=shown['row'])
+        return True
+
+    def together(self, text):
+        """«Это один и тот же договор»: последние присланные документы и записанные из них строки сводятся в одну."""
+        batch = [b for b in self.batch if b['files']]
+        numbers = [n for n in dict.fromkeys(re.findall(r'(?<![\d.])\d{1,4}(?![\d.])', text))]
+        if len(batch) < 2 or len(numbers) > 1:
+            return False
+        for b in batch:
+            self.rows.skip(b['id'])
+            if shown := self.shown.pop(b['id'], None):
+                with contextlib.suppress(TelegramError):
+                    self.close(shown, 'Свожу в одну строку.')
+        files, table = [], self.table()
+        for b in batch:
+            files += [f for f in b['files'] if f not in files]
+        labels = {str(spisok.label(table, r)): x for r, x in table.rows.items()}
+        there = [b['no'] for b in batch if b['no'] in labels]
+        if there:  # строки уже в списке: остаётся та, что заполнена лучше
+            best = max(there, key=lambda n: (bool(labels[n]['partner']) and not shapka.ours(labels[n]['partner'], self.rows.ours), sum(map(bool, labels[n].values()))))
+            self.batch = [{'id': None, 'no': best, 'files': files}]
+            self.mend([(popravki.FILL, best), *((popravki.DELETE, n) for n in dict.fromkeys(there) if n != best)], labels, files)
+            return True
+        rows, bad = self.sorted([(n, d, (doc := self.app.read(n, d)).get('raw', doc['text'])) for n, d in files], True)
+        self.batch = [{'id': x['id'], 'no': None, 'files': files} for x in rows]
+        for x in rows:
+            self.show(x)
+        return True
+
+    def mend(self, ops, labels, files=()):
+        """Исправляет записанный список, извиняется, показывает, что изменилось, и говорит, чему научился. files: документы, по которым дополнить строку, кроме тех, что уже в её папке."""
+        book, titles = self.app.contracts, self.app.contracts.table.titles
+        before, lessons = spisok.load(book.path), [list(self.app.memory.rows), list(self.app.memory.wrote)]
+        said, fresh, need, bad, name = [], [], [], [], lambda v: f'«{v[:120]}»' if v else 'пусто'
+        ops = [o for x in ops for o in ([(popravki.FILL, x[1]), (popravki.DELETE, x[2])] if x[0] == popravki.JOIN else [x])]
+        gone = [o[1] for o in ops if o[0] == popravki.DELETE]
+        try:
+            for no in dict.fromkeys(o[1] for o in ops if o[0] == popravki.SET and o[1] not in gone):
+                old, new = labels[no], {o[2]: o[3] for o in ops if o[0] == popravki.SET and o[1] == no and o[2] in titles}
+                alts = (self.app.memory.filed(old) or {}).get('alts')
+                new = {k: v for k, v in new.items() if v != old.get(k, '')}
+                if not new:
+                    said.append(f'строка № {no}: там это уже записано')
+                    continue
+                book.set(no, new)
+                fresh += self.app.memory.lesson(old, {**old, **new}, book.table, alts)
+                said += [f'строка № {no}, {titles[k]}: {name(old.get(k, ""))} → {name(v)}' for k, v in new.items()]
+                self.last = no
+            for no in dict.fromkeys(o[1] for o in ops if o[0] == popravki.FILL and o[1] not in gone):
+                have = [*files]
+                for n in (no, *(g for g in gone if not labels[g]['partner'] or shapka.ours(labels[g]['partner'], self.rows.ours) or spisok.similar(labels[g]['partner'], labels[no]['partner']))):
+                    have += [f for f in self.rows.files_of(labels[n]) if f not in have]  # у лишней строки бывают документы от этого же договора
+                changed, sheet = {}, False
+                if have:
+                    with self.bot.line.place(self.wait_text(f'Перечитываю документы строки № {no}, обычно это меньше минуты.')):
+                        changed, wrong, sheet = self.rows.complete(no, have, lambda *a: None, lambda: self.bot.chats.get(self.id) is not self)
+                    bad += [f'{n}: {e}' for n, e in wrong]
+                said += [f'строка № {no}, {titles[k]}: {name(a)} → {name(b)}' for k, (a, b) in changed.items()]
+                row = book.table.rows[book.row_of(no)]
+                empty = [t for k, t in titles.items() if not row.get(k) and k not in ('no', 'notes')]
+                if empty:
+                    need.append(f'В строке № {no} ещё пусто: {"; ".join(empty)}. ' + (
+                        'Документов этой строки у меня нет, пришлите договор и лист согласования.' if not have else 'В документах этого нет, напишите сами, например: «в 14 дата 12.10.2026» или «всё согласовано».'.replace('14 ', f'{no} ', 1) if sheet else
+                        'Пришлите лист согласования из 1С, и я дополню эту строку. Можно и словами: «всё согласовано».'))
+                    self.target = no
+                elif not changed:
+                    need.append(f'Строка № {no} уже заполнена целиком. Если в ней ошибка, напишите, что исправить.')
+                self.last = no
+            for no in sorted(gone, key=lambda n: -book.row_of(n)):
+                old = book.drop(no)
+                said.append(f'строка № {no} удалена' + (f': {old["partner"]}' if old['partner'] else ', она была пустая'))
+                self.batch = [b for b in self.batch if b['no'] != no]
+                self.last = '' if self.last == no else self.last
+        finally:
+            after = spisok.load(book.path)
+            if after != before:
+                self.count += 1
+                self.undone = {'id': self.count, 'before': before, 'after': after, 'lessons': lessons}
+        if after == before:
+            return self.say('\n\n'.join([*(['Проверил: ' + '; '.join(said) + '.'] if said else []), *need, *(['Не прочитал:\n' + '\n'.join(bad)] if bad else [])]) or 'Менять нечего.')
+        text = '\n\n'.join(x for x in ('Извините, это моя ошибка. Исправил список договоров:\n' + '\n'.join('• ' + x for x in said[:30]), '\n'.join(need), 'Не прочитал:\n' + '\n'.join(bad) if bad else '',
+                                        self.taught(fresh)) if x)
+        self.after(text)
+
+    def taught(self, fresh):
+        titles = self.app.contracts.table.titles if self.app.contracts.table else {}
+        return 'Запомнил на будущее:\n' + '\n'.join('• ' + popravki.told(x, titles) for x in fresh[:6]) + '\nВ новой строке покажу это с пометкой «сверьте».' if fresh else ''
+
+    def after(self, text):
+        """Сообщение об исправленном списке, кнопка отмены и сам список."""
+        self.topic = 'list'
+        m = self.say(text, reply_markup={'inline_keyboard': [[{'text': UNDO, 'callback_data': f'l:u:{self.undone["id"]}'}]]})
+        self.listed[m] = self.last or ''
+        if self.can('get'):
+            self.send_list()
+
+    def offer_list(self, name, data):
+        """Прислали исправленный список: бот показывает отличия и ставит его вместо своего."""
+        if not self.can('get'):
+            raise BotError(CLOSED['get'])
+        old, new, path = self.table(), spisok.Table(data), self.app.contracts.path
+        if os.path.splitext(name)[1].lower() != os.path.splitext(path)[1].lower():
+            raise BotError(f'Список у меня в формате {os.path.splitext(path)[1]}, а вы прислали {os.path.splitext(name)[1]}. Сохраните файл в том же формате и пришлите ещё раз.')
+        self.topic, cur = 'list', spisok.load(path)
+        changed, gone, added = spisok.pairs(old, new)
+        if not changed and not gone and not added:
+            return self.say(f'Этот список такой же, как у меня, договоров: {len(new.rows)}. Менять нечего.')
+        no, short = lambda t, r: spisok.label(t, r), lambda v: f'«{v[:60]}»' if v else 'пусто'
+        about = lambda x: x['partner'] or x['title'] or 'пустая'
+        text = [f'Это исправленный «Список договоров». Поставить его вместо текущего?\n\nДоговоров в нём {len(new.rows)}, сейчас в списке {len(old.rows)}.']
+        text += [f'• № {no(new, q)}, {about(new.rows[q])}: ' + '; '.join(f'{t} {short(old.rows[r].get(k, ""))} → {short(new.rows[q].get(k, ""))}' for k, t in new.titles.items() if k != 'no' and old.rows[r].get(k, '') != new.rows[q].get(k, ''))
+                 for r, q in changed if any(old.rows[r].get(k, '') != new.rows[q].get(k, '') for k in new.titles if k != 'no')][:15]
+        text += [f'• новая строка № {no(new, q)}: {about(new.rows[q])}' for q in added[:15]] + [f'• строки № {no(old, r)} больше не будет: {about(old.rows[r])}' for r in gone[:15]]
+        text = '\n'.join(text)
+        m = self.say(text[:3900] + ('…' if len(text) > 3900 else ''), reply_markup={'inline_keyboard': [[{'text': 'Поставить вместо текущего', 'callback_data': 'l:p'}], [{'text': 'Не заменять', 'callback_data': 'l:o'}]]})
+        self.incoming = {'data': data, 'seen': cur, 'message': m}
+
+    def take_list(self):
+        """Человек подтвердил: его файл становится списком, а отличия становятся уроками."""
+        x, book, old = self.incoming, self.app.contracts, self.table()
+        lessons = [list(self.app.memory.rows), list(self.app.memory.wrote)]
+        new = spisok.Table(x['data'])
+        folders = {r: (self.rows.folder_of(row), (self.app.memory.filed(row) or {}).get('alts')) for r, row in old.rows.items()}
+        book.replace(x['data'], x['seen'])
+        self.incoming, fresh = None, []
+        changed, gone, _ = spisok.pairs(old, new)
+        for r, q in changed:
+            fresh += self.app.memory.lesson(old.rows[r], new.rows[q], new, folders[r][1])
+            if folders[r][0]:
+                self.app.memory.file(new.rows[q], *folders[r])
+        for r in gone:  # строка с нашей компанией вместо контрагента: её человек просто убрал
+            if old.rows[r]['partner'] and shapka.ours(old.rows[r]['partner'], self.app.company):
+                fresh += self.app.memory.lesson(old.rows[r], {**old.rows[r], 'partner': 'другая компания'}, new)
+        self.count += 1
+        self.undone = {'id': self.count, 'before': x['seen'], 'after': spisok.load(book.path), 'lessons': lessons}
+        self.batch, self.last, self.target = [], '', None
+        text = '\n\n'.join(filter(None, (f'Готово, теперь это и есть список, договоров: {len(new.rows)}. Прежний сохранён в копиях.', self.taught(fresh))))
+        with contextlib.suppress(TelegramError):
+            self.close(x, 'Исправленный список принят.')
+        m = self.say(text, reply_markup={'inline_keyboard': [[{'text': UNDO, 'callback_data': f'l:u:{self.undone["id"]}'}]]})
+        self.listed[m] = ''
+
+    def list_back(self):
+        x, self.undone = self.undone, None
+
+        def make(now):
+            if now != x['after']:
+                raise spisok.ListError('Список с тех пор уже меняли, поэтому вернуть как было не могу. Прежний файл лежит в копиях на компьютере компании.')
+            return x['before'], None
+        try:
+            spisok.change(self.app.contracts.path, make)
+        finally:
+            self.app.contracts.reload()
+        self.app.memory.rows, self.app.memory.wrote = x['lessons']
+        self.app.memory.save()
+        self.say('Вернул список как было и забыл это исправление.')
 
     def show(self, x, edit=False, row=None):
         """Показывает, что будет записано в список, и ждёт подтверждения."""
@@ -1042,12 +1323,14 @@ class Chat:
                     text.append(f'{e(title)}: <b>{e(value, size)}</b>' + (f'\n   ⚠️ {e(note or "проверьте", size)}' if mark == 'check' else f'\n   {e(note, size)}' if note and mark == 'ok' and (row or k in dogovor.RULES) else ''))
             if empty := [title for k, title, value, _, _ in plan if not value and k != 'notes']:
                 text += ['', 'Пусто: ' + e('; '.join(empty), 700) + '.' + ('' if x['people'] else ' Пришлите лист согласования из 1С, и я заполню остальное.')]
-            text += ['', *(f'⚠️ {e(t, 300)}' for t in (x['hint'], '' if row else x['match']) if t), 'Исправить: пришлите, например, «Номер: 15-А» или «Срок: до 31.12.2027».']
+            text += ['', *(f'⚠️ {e(t, 300)}' for t in (x['hint'], x['match'] if not row or row == x['row'] else '') if t), 'Что-то не так? Напишите словами, например «дата договора 12.10.2026», или коротко: «Номер: 15-А».']
+            if not next(v for k, _, v, _, _ in plan if k == 'partner'):
+                text.insert(2, '⚠️ Контрагента в документах не нашёл. Напишите его, например: «Контрагент: ООО «Название»». Тогда появится кнопка записи.')
             text = '\n'.join(text)
             if len(text) < 4000:
                 break
         other = 0 if row else x['row'] or x['near']
-        keys = [[{'text': 'Дополнить строку в списке' if row else 'Записать в список', 'callback_data': f'w:{x["id"]}'}],
+        keys = [*([[{'text': 'Дополнить строку в списке' if row else 'Записать в список', 'callback_data': f'w:{x["id"]}'}]] if next(v for k, _, v, _, _ in plan if k == 'partner') else []),
                 *([[{'text': f'Это строка № {no(other)}, дополнить её', 'callback_data': f'r:{x["id"]}:{other}'}]] if other else []),
                 *([[{'text': 'Это другой договор, нужна новая строка', 'callback_data': f'r:{x["id"]}:0'}]] if row else []),
                 [{'text': 'Не записывать', 'callback_data': f's:{x["id"]}'}]]
@@ -1067,7 +1350,7 @@ class Chat:
         found, titles = {}, self.app.contracts.table.titles if self.app.contracts.table else {}
         for line in text.split('\n'):
             head, colon, value = line.partition(':')
-            key = next((k for k, rx in COLUMN if colon and k in titles and re.search(rx, squash(head))), None)
+            key = next((k for k, rx in popravki.COLUMN if colon and k in titles and re.search(rx, squash(head))), None)
             if not key:
                 return False
             found[key] = value.strip()
@@ -1100,7 +1383,7 @@ class Chat:
                 return answer(text=str(e)[:190], show_alert=True)
             answer(**({'text': done} if done else {}))
             return self.staff(id if int(id) in self.bot.people or int(id) in self.bot.asks else '0', *more, edit=q['message']['message_id'])
-        need = 'find' if what == 'f' else 'list' if what in ('r', 's', 'w') else 'order'
+        need = 'find' if what == 'f' else 'list' if what in ('r', 's', 'w', 'l') else 'order'
         if not self.can(need):
             return answer(text=CLOSED[need], show_alert=True)
         if what == 'f':
@@ -1113,6 +1396,19 @@ class Chat:
                 raise BotError(CLOSED['get'])
             name, data = self.app.search.fetch(int(id), self.bot.folders(self.id))
             return self.send(name, data, name)
+        if what == 'l':
+            live = self.undone and more and str(self.undone['id']) == more[0] if id == 'u' else len(self.batch) > 1 if id == 'j' else self.incoming and self.incoming['message'] == q['message']['message_id']
+            answer(**({} if live else {'text': 'Это уже сделано или забыто. Пришлите ещё раз.', 'show_alert': True}))
+            if live and id == 'u':
+                return self.list_back()
+            if live and id == 'j':
+                return self.together('')
+            if live and id == 'p':
+                return self.take_list()
+            if live:
+                shown, self.incoming = self.incoming, None
+                return self.close(shown, 'Список оставил прежний.')
+            return
         if what in 'un':
             o = self.known(id)
             live = o and o.get('back')
@@ -1159,7 +1455,7 @@ class Chat:
         if what == 's':
             self.rows.skip(x['id'])
             del self.shown[x['id']]
-            return self.close(shown, 'Не записано. Документы забыты.')
+            return self.close(shown, 'Не записано.')
         values = {k: value for k, _, value, _, _ in self.rows.plan(x, shown['row'], shown['edits'])}
         try:
             last = self.rows.write(x['id'], shown['row'], values, shown['seen'], shown['force'])
@@ -1168,8 +1464,17 @@ class Chat:
                 self.show(x)
             raise
         del self.shown[x['id']]
-        self.close(shown, f'✅ {"Добавлена" if last["new"] else "Дополнена"} строка № {last["no"]}: '
-                          f'{last["partner"]}, {last["number"]}\nФайлы сохранены в папку «{os.path.basename(last["folder"])}».')
+        self.last = str(last['no'])
+        self.listed[shown['message']] = self.last
+        for b in self.batch:
+            if b['id'] == x['id']:
+                b['no'] = self.last
+        empty = [t for k, t in self.app.contracts.table.titles.items() if not self.app.contracts.table.rows[last['row']].get(k) and k not in ('no', 'notes')] if self.app.contracts.table else []
+        if empty and SHEET not in x['kinds']:
+            self.target = self.last
+        self.close(shown, '\n'.join(filter(None, (
+            f'✅ {"Добавлена" if last["new"] else "Дополнена"} строка № {last["no"]}: {last["partner"]}, {last["number"]}', f'Файлы сохранены в папку «{os.path.basename(last["folder"])}».',
+            f'Ещё пусто: {"; ".join(empty)}. ' + ('Напишите, что там должно быть.' if SHEET in x['kinds'] else 'Пришлите лист согласования из 1С, и я дополню эту строку.') if empty else '', self.taught(last['lessons'])))))
 
     # ---------- сотрудники: видит и меняет только админ
 

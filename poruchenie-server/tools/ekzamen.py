@@ -123,6 +123,10 @@ def main():
         import ekzamen_zamechaniy
         ekzamen_zamechaniy.run(engine, model)
         return engine.stop()
+    if sys.argv[2:] == ['список']:
+        import ekzamen_spiska
+        ekzamen_spiska.run(engine, model)
+        return engine.stop()
     results = []
     for how, name, docs, want in (t for x in sys.argv[2:] for t in tasks(x)):
         CACHE[name] = (want, None)
