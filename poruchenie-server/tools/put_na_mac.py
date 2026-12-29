@@ -205,6 +205,40 @@ try:
                 print(f'  {query}: словами {"да" if first else "нет"} ({quick:.1f} с), с ИИ {"да" if top else "НЕТ"} ({time.time() - t:.0f} с). {j["why"] or j["error"]}', flush=True)
             check(ai >= words, f'{title}, первым показан нужный документ: словами {words} из {len(asks)}, с ИИ {ai} из {len(asks)}')
 
+    if 'правки' in parts:
+        print('\nСПИСОК ДОГОВОРОВ В БОТЕ: замечания словами и исправленный файл')
+        import bot
+        P, book = os.path.join(HERE, 'primer', 'spisok'), os.path.join(out, 'Список договоров для бота.xlsx')
+        shutil.copyfile(os.path.join(P, 'Список договоров.xlsx'), book)
+        assert call('POST', '/api/list/path', {'path': book})[0] == 200
+        assert call('POST', '/api/bot/on', {'token': tg.token})[0] == 200
+        if not state()['bot']['people']:
+            tg.write(who, '/start')
+            t = time.time()
+            while not state()['bot']['asks'] and time.time() - t < 30:
+                time.sleep(0.5)
+            call('POST', '/api/bot/allow', {'id': who, 'name': 'Сотрудник', 'role': 'admin'})
+        for n in ('1-list-soglasovaniya.pdf', '1-dogovor.docx'):
+            tg.write(who, file=(n, open(os.path.join(P, n), 'rb').read()), group='s1')
+        tg.wait(who, 'документов: 2', 120)
+        t = time.time()
+        tg.write(who, bot.LIST)
+        m = tg.wait(who, lambda m: 'Записать в список' in m['buttons'], 300)
+        check(sum('Записать в список' in x['buttons'] for x in tg.sent) == 1 and 'Магистраль-Тест' in m['text'] and 'согласован' in m['text'], f'договор и лист согласования стали одной строкой за {time.time() - t:.0f} с')
+        tg.press(who, m, 'Записать в список')
+        tg.wait(who, '✅ Добавлена строка № 6', 60)
+        for words, want in (('у контейнер-пробы дата договора 10.09.2026, и её уже согласовали', '→ «10.09.2026»'), ('срок в 6 строке до 31.12.2028', '→ «до 31.12.2028»'), ('Убери 3 строку и заполни 6 полностью', 'строка № 3 удалена')):
+            t = time.time()
+            tg.sent.clear()
+            tg.write(who, words)
+            r = tg.wait(who, lambda x: any(s in x['text'] for s in ('Извините', 'Не понял', 'Не смог', 'уточнение')), 300)
+            check(want in r['text'], f'замечание «{words}» выполнено за {time.time() - t:.0f} с' if want in r['text'] else f'замечание «{words}» не понято: {r["text"][:300]}')
+        tg.wait(who, 'Договоров в списке: 5', 60)
+        tg.write(who, file=('Список договоров.xlsx', open(os.path.join(P, 'Список договоров.xlsx'), 'rb').read()))
+        tg.press(who, tg.wait(who, 'Поставить его вместо текущего?', 60), 'Поставить вместо текущего')
+        tg.wait(who, 'теперь это и есть список', 60)
+        check(open(book, 'rb').read() == open(os.path.join(P, 'Список договоров.xlsx'), 'rb').read(), 'присланный файл стал текущим списком')
+
     if 'бот' in parts:
         print('\nБОТ (Telegram ложный, на этом компьютере)')
         import bot

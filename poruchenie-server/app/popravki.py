@@ -34,6 +34,8 @@ QUICK = ((DELETE, re.compile(rf'(?i){START}{REMOVE}\s+(?:из\s+списка\s+)
 ALL = re.compile(rf'(?i){START}(?:(?:в|по)\s+)?(?:строк\w*\s+)?(?:{N}\s+)?(?:строк\w*\s*)?[,:\s–—-]*(?:там\s+|по\s+(?:нему|ней)\s+|у\s+(?:него|неё)\s+)?(?:договор\s+)?(?:уже\s+)?вс[её]\s+(?:уже\s+)?(?:согласован\w*|есть|готово|подписан\w*)(?:\s*,?\s*(?:и\s+)?вс[её]\s+(?:есть|согласован\w*))?\W*$')
 DONE = {'founding': 'да', 'in_do': '+', 'added': '+', 'status': 'согласован', 'sent': '+', 'sheet': '+'}
 
+NTH = {w: n for n, w in enumerate('перв втор трет четв пят шест седьм восьм девят десят одиннадц двенадц тринадц четырнадц пятнадц шестнадц семнадц восемнадц девятнадц двадцат'.split(), 1)}
+
 PROMPT = '''Ты помощник делопроизводителя. Программа ведёт таблицу «Список договоров». Сотрудник посмотрел на неё и написал сообщение. Определи, что нужно сделать с таблицей.
 vid:
 - «правка»: сотрудник говорит, что в таблице что-то неверно, лишнее, пропущено или должно быть другим.
@@ -58,9 +60,40 @@ def split(text):
     return [x for x in re.split(rf'[\n;]+|\.\s+|,\s*(?=(?:а\s+|и\s+)?(?:{REMOVE}|{COMPLETE})\b)|\s+(?:и|а)\s+(?=(?:{REMOVE}|{COMPLETE})\b)', text, flags=re.I) if x and x.strip(' .,!')]
 
 
+def about(text, rows):
+    """Какие строки человек назвал: номером, по порядку («пятая строка», «последняя») или по контрагенту. Это программа определяет сама: ИИ путает номера."""
+    known, t, out = [str(no) for no, _ in rows], low(text), []
+    bare = re.sub(r'\d{1,2}[./]\d{1,2}(?:[./]\d{2,4})?|\d{1,2}\s+(?:январ|феврал|март|апрел|ма[йя]|июн|июл|август|сентябр|октябр|ноябр|декабр)\w*(?:\s+\d{4})?', lambda m: '*' * len(m[0]), t)  # даты это не номера строк
+    end = r'(?:\s*-?\s*(?:ую|ю|й|я|ая|ой|ей|м|ом))?'
+    for m in re.finditer(rf'(?<![\w/*-])строк\w*\W{{0,3}}(?:номер\s*|№\s*)?(\d+(?:\s*(?:,|и)\s*\d+)*)(?![\w/*-])|(?<![\w/*-])(\d+(?:{end}\s*(?:,|и)\s*\d+)*){end}\s+строк|(?:^|[\s,])(?:в|во|из|у|по|и|оставь|объедини|соедини|сведи)\s+(?:№\s*)?(\d+)(?=[\s,.!?]|$)(?!\s*(?:контейн|вагон|тонн|кг|руб|мест|шт))|(?:^|[\s,.])(?:№|номер)\s*(\d+)\W*$|(?<![\w/*-])(\d+){end}\s+(?:не\s+)?(?:заполн|дополн|пуст|лишн)', bare):
+        if not m[4] or 'строк' in t:  # «номер 5» это чаще номер договора
+            out += re.findall(r'\d+', next(filter(None, m.groups())))
+    for m in re.finditer(r'(?:([а-яё]+)\s+строк|строк\w*\s+([а-яё]+))', t):
+        word = m[1] or m[2]
+        if n := next((n for w, n in sorted(NTH.items(), key=lambda x: -len(x[0])) if word.startswith(w)), None):
+            out.append(str(n))
+        elif word.startswith('последн') and known:
+            out.append(known[-1])
+    lost, out = [n for n in out if n not in known], [n for n in out if n in known]
+    if lost and not out and re.search('строк', t):
+        return ['?' + lost[0]]
+    if not out:
+        said = re.findall(r'[a-zа-я]{3,}', t + ' ' + t.translate(dogovor.TRANSLIT))
+        stems = {str(no): {w[:max(4, min(5, len(w) - 1))] for w in words(row.get('partner', '').replace('-', ' ')) if len(w) > 3} for no, row in rows}
+        every = [s for some in stems.values() for s in some]
+        hits = {no: sum(any(w.startswith(s) for w in said) for s in some if every.count(s) == 1) for no, some in stems.items()}
+        best = max(hits.values(), default=0)
+        out = [no for no, n in hits.items() if n and n == best]
+    return list(dict.fromkeys(out))
+
+
 def quick(text, focus=''):
     """Просьбы, которые понятны и без ИИ: [(что, номер строки, …)] или None."""
     out = []
+    if SAME.search(text) and len(some := about(text, [(n, {}) for n in re.findall(r'\d+', text)])) == 2:
+        left = re.search(r'(?i)остав\w*\D{0,12}(\d+)', text)
+        keep = left[1] if left and left[1] in some else some[0]
+        return [(JOIN, keep, next(n for n in some if n != keep))]
     if (m := ALL.match(text)) and (m[1] or focus):
         return [(SET, m[1] or focus, k, v) for k, v in DONE.items()]
     for part in split(text):
@@ -150,15 +183,19 @@ def read(engine, model, text, rows, focus='', cancelled=lambda: False):
     if a.get('vid') != FIX:
         return (RIGHT if a.get('vid') == RIGHT else OTHER), [], []
     ops, ask = [], []
-    named = lambda no: bool(re.search(rf'(?<!\d){re.escape(no)}(?!\d)', text)) or no == focus or any(len(w) > 3 and w[:5] in squash(text) for w in words(known[no].get('partner', '')))
+    named = about(text, rows) or ([focus] if focus in known else [])
+    if not named or named[0] not in known:
+        return FIX, [], [(named[0] if named else '', '')]
+    column = any(re.search(rx.lstrip('^'), squash(w)) for w in re.findall(r'\w+', low(text)) for k, rx in (('notes', 'примечани'), ('date', '^дат'), ('term', '^срок'), ('number', '^номер'), ('status', '^статус')))
     for x in a.get('deistviya') or []:
         what, no, second, key, raw = (str(x.get(k) or '').strip(' №') for k in ('chto', 'stroka', 'vtoraya', 'pole', 'znachenie')) if isinstance(x, dict) else [''] * 5
-        no = no if no in known else focus
-        if no not in known or not named(no):
-            continue
-        if what == DELETE and (re.search(rf'(?i){REMOVE}|лишн|не\s+нужн|убра|удал', text)):
+        if no not in named:
+            if len(named) > 1:  # строк названо несколько, а ИИ говорит о другой
+                continue
+            no = named[0]
+        if what == DELETE and re.search(rf'(?i){REMOVE}|лишн|не\s+нужн|убра|удал', text) and (re.search(r'(?i)строк|запис', text) or not column):
             ops.append((DELETE, no))
-        elif what == JOIN and second in known and second != no and named(second):
+        elif what == JOIN and second in named and second != no:
             ops.append((JOIN, no, second))
         elif what == FILL:
             ops.append((FILL, no))
@@ -169,6 +206,9 @@ def read(engine, model, text, rows, focus='', cancelled=lambda: False):
                     ops.append((SET, no, key, new))
             elif not any(o[:3] == (SET, no, key) for o in ops):
                 ask.append((no, key))
+    if len(named) == 1 and known[named[0]].get('notes') and re.search(rf'(?i)примечани\w*\W.{{0,15}}(?:{REMOVE}|очисти)|(?:{REMOVE}|очисти)\W.{{0,15}}примечани', text) and not any(o[2:3] == ('notes',) for o in ops):
+        ops.append((SET, named[0], 'notes', ''))
+        ask = [x for x in ask if x[1] != 'notes']
     return FIX, list(dict.fromkeys(ops)), [x for x in dict.fromkeys(ask) if not any(o[:3] == (SET, *x) for o in ops)]
 
 

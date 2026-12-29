@@ -232,6 +232,24 @@ def test_simple_requests_need_no_ai(text, want):
     assert popravki.quick(text) == want
 
 
+ROWS = [('4', {'partner': 'АО «Контейнер-Проба»'}), ('5', {'partner': 'ООО «Ртутный Кот»'}), ('6', {'partner': 'Demo Lotus Freight Ltd'}), ('7', {'partner': ''})]
+
+
+@pytest.mark.parametrize('text,want', [
+    ('в 5 строке дата 11.12.2026', ['5']), ('у ртутного кота срок другой', ['5']), ('у лотуса номер 5', ['6']), ('в пятой строке ошибка', ['5']), ('последняя строка не нужна', ['7']), ('почему 5 не заполнена? заполни', ['5']),
+    ('дата 5 декабря', []), ('в 44 строке дата не та', ['?44']), ('контейнер-пробу уже согласовали', ['4']), ('строки 5 и 6 перепутаны', ['5', '6']), ('контрагент не наш', [])])
+def test_which_row_is_meant(text, want):
+    assert popravki.about(text, ROWS) == want
+
+
+def test_wrong_row_from_ai_changes_nothing_else():
+    class Engine:
+        def ask(self, *a):
+            return {'vid': 'правка', 'deistviya': [{'chto': 'изменить', 'stroka': '7', 'vtoraya': '', 'pole': 'date', 'znachenie': '11.12.2026'}]}
+    assert popravki.read(Engine(), None, 'в 5 строке дата 11.12.2026', ROWS, '7') == ('правка', [('изменить', '5', 'date', '11.12.2026')], [])
+    assert popravki.read(Engine(), None, 'дата 11.12.2026', ROWS, '')[2] == [('', '')]
+
+
 @pytest.mark.parametrize('key,new,text,ok', [
     ('date', '11.12.2026', 'дата 11 декабря', True), ('date', '11.12.2026', 'дата от 11.12', True), ('date', '11.12.2026', 'дата неверная', False), ('partner', 'ООО «Берег Тест»', 'это берег тест', True),
     ('partner', 'ООО «Берег Тест»', 'контрагент не тот', False), ('status', 'согласован', 'уже согласовали', True), ('number', '15-А', 'номер 15-а', True), ('sent', '+', 'юристу отправлено, поставь плюс', True),

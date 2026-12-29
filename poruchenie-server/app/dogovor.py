@@ -115,12 +115,15 @@ def tidy(key, value):
             value = re.sub(long.replace(' ', r'\s+'), short, value, flags=re.I)
         value = re.sub(r'\s*\((кнр|китай|рф|россия|казахстан|республика казахстан)\)\s*$', '', value, flags=re.I)
         value = re.sub(r'^(.{5,}?)\s*\(\1\)$', r'\1', value)
+        value = re.sub(r'^(ООО|АО|ПАО|ЗАО|ОАО|ТОО)\s+([^«»"“”()„]*[А-Яа-яЁё][^«»"“”()„]*)$', r'\1 «\2»', value)
     elif key == 'title':
         value = value[:1].upper() + (value[1:].lower() if value.isupper() else value[1:])
     elif key == 'term':
         value = re.sub(r'автоматическ\w+\s+(пролонгац|продлен)', r'авто\1', value, flags=re.I).replace('автопродлением', 'автопролонгацией')
         value = re.sub(r'(автопролонгацией)\s+на\s+(1\s*\(один\)\s+|один\s+|1\s+)?(каждый\s+)?((следующий|последующий|очередной)\s+)?(календарный\s+)?год\b.*', r'\1 на год', value, flags=re.I)
         value = re.sub(r'до\s+(полного\s+)?исполнения\s+(сторонами\s+)?(своих\s+|всех\s+)?обязательств\b.*', 'до исполнения обязательств', value, flags=re.I)
+        for a, b, day in reversed(shapka.days(low(value))):  # «до 31 декабря 2027 года»
+            value = value[:a] + f'{day:%d.%m.%Y}' + re.sub(r'^\s*(?:года?|г\.?)(?!\w)', '', value[b:])
         value = re.sub(r'^(\d\d\.\d\d\.\d{4})$', r'до \1', value)
         value = re.sub(r'^(до|по)\s+(?=\S+\s+с\s+автопролонгацией)', '', value, flags=re.I)
     return value
@@ -160,7 +163,7 @@ def _goods(engine, model, title, text, progress, cancelled):
     what = ' '.join(re.sub(r'[«»"“”.;:()]', ' ', str(what)).split()).strip(' ,')
     if (m := re.match(re.escape(title['value']) + r'\s+(.+)', what, re.I)):
         what = m[1]
-    have, stem = set(), lambda w: w[:max(3, min(5, len(w) - 1))]
+    have, stem = set(), lambda w: w[:max(3, min(4, len(w) - 1))]
     for w in re.findall(r'[а-яёa-z]{3,}', low(text)):
         have |= {w[:n] for n in (3, 4, 5)}
     said = re.findall(r'[а-яёa-z]{3,}', low(what))

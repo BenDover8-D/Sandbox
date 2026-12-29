@@ -1093,6 +1093,10 @@ class Chat:
             if self.can('order') and not sure:
                 return False
             raise BotError('Не понял, что сделать со списком. ' + EDIT)
+        if ask and ask[0][0].startswith('?'):
+            raise BotError(f'Строки № {ask[0][0][1:]} в списке нет. Напишите номер из столбца «№ п/п».')
+        if ask and not ask[0][0]:
+            raise BotError('Не понял, о какой строке речь. Напишите её номер из столбца «№ п/п», например: «в 14 строке дата 12.10.2026».')
         if gone := [o[1] for o in ops if o[1] not in labels]:
             raise BotError(f'Строки № {", ".join(dict.fromkeys(gone))} в списке нет. Напишите номер из столбца «№ п/п».')
         if not ops and not ask:
