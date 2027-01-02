@@ -1,6 +1,6 @@
 // Оболочка: из кэша сразу, обновление в фоне (видно при следующем запуске).
 // Тексты Библии: из кэша, если уже открывались или скачаны.
-const SHELL = 'glas-shell-14', DATA = 'glas-data-2';
+const SHELL = 'glas-shell-15', DATA = 'glas-data-2';
 const FILES = ['./', 'app.css', 'app.js', 'scenes.js', 'store.js', 'pay.js', 'shop.js', 'faiths.js', 'pay.html', 'privacy.html', 'manifest.webmanifest', 'icons/icon.svg', 'icons/icon-192.png',
   'fonts/alegreya-cyrillic-wght-normal.woff2', 'fonts/alegreya-latin-wght-normal.woff2', 'fonts/golos-text-cyrillic-wght-normal.woff2', 'fonts/golos-text-latin-wght-normal.woff2'];
 const TEXTS = ['data/index.json', 'data/feed.json', 'data/b/19.json'];

@@ -98,6 +98,7 @@ async function sayNative(btn, parts, onPart) {
   } catch (e) { if (my === run) noSound(e.message || 'ошибка голоса'); }
 }
 /** Узнать о беззвучном режиме сайт не может: iPhone этого не сообщает. Поэтому напоминаем при первом прослушивании. */
+let auto = false; // человек включил звук в ленте: следующие карточки читаются сами
 let hinted = false;
 function quietHint() {
   if (hinted) return;
@@ -107,12 +108,17 @@ function quietHint() {
 let voiced = {}; // псалом -> начало каждого стиха в записи
 if (!native) fetch('audio/marks.json').then(r => r.json()).then(m => { voiced = m.p; }).catch(() => {});
 /** Готовая запись: слышна и в беззвучном режиме, голос в телефоне не нужен. Не загрузилась - читает телефон. */
-function playFile(btn, file, parts, onPart) {
+function playFile(btn, file, parts, onPart, byScroll) {
   speaking = btn; btn.setAttribute('aria-pressed', 'true'); btn.querySelector('svg').innerHTML = ICONS.stop;
   const my = run;
   let part = -1;
   const marks = onPart && voiced[file.slice(2)];
-  const failed = () => { if (my === run) { hush(); say(btn, parts, onPart); } };
+  const failed = () => {
+    if (my !== run) return;
+    hush();
+    // Голос телефона iPhone запускает только по нажатию, поэтому при пролистывании честно говорим, что записи нет.
+    if (byScroll) { auto = false; toast('Запись не загрузилась. Проверьте интернет', 4000); } else say(btn, parts, onPart);
+  };
   player.onended = () => { if (my === run) hush(); };
   player.onerror = failed;
   player.ontimeupdate = () => {
@@ -126,12 +132,12 @@ function playFile(btn, file, parts, onPart) {
   player.src = `audio/${file}.mp3`;
   player.play().catch(e => { if (e.name !== 'AbortError') failed(); });
 }
-function say(btn, parts, onPart, file) {
+function say(btn, parts, onPart, file, byScroll) {
   const same = speaking === btn, busy = !!speech && (speech.speaking || speech.pending);
   hush();
   if (same) return;
   if (native) return sayNative(btn, parts, onPart);
-  if (file) return playFile(btn, file, parts, onPart);
+  if (file) return playFile(btn, file, parts, onPart, byScroll);
   if (!speech || !window.SpeechSynthesisUtterance) return noSound('нет поддержки в браузере');
   const voices = speech.getVoices(), voice = voices.find(v => /^ru/i.test(v.lang));
   if (voices.length && !voice) return noSound('нет русского голоса');
@@ -186,7 +192,19 @@ function more(n = 5) {
   while (n--) { if (!queue.length) refill(); const c = queue.shift(); html += cardHtml(c, shown.length); shown.push(c); }
   reel.insertAdjacentHTML('beforeend', html);
 }
-function resetFeed() { hush(); shown = []; refill(); reel.innerHTML = ''; more(); reel.scrollTop = 0; }
+let lastPos = 0, autoTimer;
+function sayCard(btn, c, byScroll) {
+  say(btn, [c.text, refName(c.b, c.c, c.v, c.e).replace(/[:–]/g, ' ')], null, `c/${c.b}-${c.c}-${c.v}`, byScroll);
+}
+/** Ждём, пока лента остановится, чтобы при быстром пролистывании не читать каждую карточку. */
+function sayNext() {
+  clearTimeout(autoTimer);
+  if (auto) autoTimer = setTimeout(() => {
+    const el = reel.querySelector(`.card[data-i="${lastPos}"] [data-a=say]`);
+    if (auto && el && !speaking && !$('#feed').hidden && !document.hidden) sayCard(el, shown[lastPos], true);
+  }, 350);
+}
+function resetFeed() { hush(); shown = []; refill(); reel.innerHTML = ''; more(); reel.scrollTop = 0; lastPos = 0; sayNext(); }
 function drawTopics() {
   $('#topics').innerHTML = [['Все', null], ...feed.topics.map((t, i) => [t, i])]
     .map(([t, i]) => `<button data-t="${i}" aria-pressed="${topic === i}">${esc(t)}</button>`).join('');
@@ -198,12 +216,11 @@ $('#topics').addEventListener('click', e => {
   b.scrollIntoView({ inline: 'center', block: 'nearest' });
   resetFeed();
 });
-let lastPos = 0;
 reel.addEventListener('scroll', () => {
   const h = reel.clientHeight; if (!h) return;
   if (reel.scrollTop + h * 3 > reel.scrollHeight) more();
   const pos = Math.round(reel.scrollTop / h);
-  if (pos !== lastPos) { lastPos = pos; hush(); if (!state.swiped) { state.swiped = true; save(); } }
+  if (pos !== lastPos) { lastPos = pos; hush(); sayNext(); if (!state.swiped) { state.swiped = true; save(); } }
 }, { passive: true });
 reel.addEventListener('keydown', e => {
   const d = { ArrowDown: 1, PageDown: 1, ArrowUp: -1, PageUp: -1 }[e.key];
@@ -218,7 +235,7 @@ reel.addEventListener('click', e => {
       if (state.likes[k]) delete state.likes[k]; else { state.likes[k] = 1; toast(`Больше карточек на тему «${feed.topics[c.topic]}»`); }
       save(); press(!!state.likes[k]); break;
     case 'save': { const on = toggleSaved(k, c.text); press(on); toast(on ? 'Сохранено' : 'Убрано из сохранённого'); break; }
-    case 'say': say(btn, [c.text, name.replace(/[:–]/g, ' ')], null, `c/${c.b}-${c.c}-${c.v}`); break;
+    case 'say': clearTimeout(autoTimer); auto = speaking !== btn; sayCard(btn, c); break;
     case 'share': share(c.text, name, readUrl(c.b, c.c, c.v, c.e)); break;
     case 'note':
       openSheet(`<h2>${esc(name)}</h2><p>${esc(c.note)}</p>
@@ -457,6 +474,7 @@ async function route() {
   hush(); if (sheet.open) sheet.close();
   $('#toast').classList.remove('on');
   const isFeed = !name;
+  if (!isFeed) auto = false;
   const tab = name === 'read' ? (+a[0] === PS ? 'psalms' : 'bible') : { set: 'psalms', plan: 'me', pro: 'me', code: 'me', install: 'me', faiths: 'bible' }[name] ?? name;
   $('#tabs').innerHTML = TABS.map(([h, t, i]) => `<a href="#/${h}" ${h === tab ? 'aria-current="page"' : ''}>${icon(i)}${t}</a>`).join('');
   const at = lastPos;

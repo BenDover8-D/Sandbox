@@ -1,6 +1,6 @@
 """Озвучка голосом владельца через ElevenLabs. Те же файлы и audio/marks.json, что у build_audio.py.
 
-Запуск: python tools/build_voice.py c/ [лимит кредитов]   (c/ - карточки, p/ - псалмы, p/22 - один псалом)
+Запуск: python tools/build_voice.py c/ [лимит кредитов]   (c/ - карточки, p/ - псалмы, p/22,p/50 - список по порядку, next - сначала частые псалмы, потом остальные)
 Переменные: ELEVENLABS_API_KEY и ELEVENLABS_VOICE (ID голоса). Нужен платный тариф: записи бесплатного нельзя использовать в платном приложении.
 """
 import hashlib
@@ -9,6 +9,7 @@ import os
 import re
 import subprocess
 import sys
+import time
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -28,8 +29,15 @@ def speak(text):
     body = json.dumps({"text": clean(text), "model_id": MODEL, "voice_settings": SETTINGS}).encode()
     req = urllib.request.Request(f"https://api.elevenlabs.io/v1/text-to-speech/{VOICE}?output_format=mp3_44100_128", body,
                                  {"Content-Type": "application/json", "User-Agent": "glas-audio/1.0", "xi-api-key": os.environ.get("ELEVENLABS_API_KEY", "")})
-    with urllib.request.urlopen(req, timeout=120) as r:
-        mp3, cost = r.read(), int(r.headers.get("character-cost") or 0)
+    for attempt in range(4):
+        try:
+            with urllib.request.urlopen(req, timeout=120) as r:
+                mp3, cost = r.read(), int(r.headers.get("character-cost") or 0)
+            break
+        except OSError as e:
+            if attempt == 3 or getattr(e, "code", 500) not in (429, 500, 502, 503):
+                raise
+            time.sleep(5 * (attempt + 1))
     pcm = subprocess.run(["ffmpeg", "-v", "error", "-i", "-", "-f", "s16le", "-ar", "44100", "-ac", "1", "-"], input=mp3, check=True, capture_output=True).stdout
     return pcm, cost
 
@@ -56,7 +64,19 @@ def main():
     index, spent = OUT / "marks.json", 0
     old = json.loads(index.read_text())
     sums = {k: hashlib.sha256(json.dumps([VOICE, MODEL, SETTINGS, PAUSE, v]).encode()).hexdigest()[:12] for k, v in jobs.items()}
-    todo = [k for k in jobs if (k.startswith(only) if only.endswith("/") else k == only) and old["sums"].get(k) != sums[k]]
+    if only == "next":
+        sets = json.loads((ROOT / "data/feed.json").read_text())["sets"]
+        order = list(dict.fromkeys([*sets[0]["p"], 22, 50, 90, *(n for s in sets[1:] for n in s["p"]), *range(1, 152)]))
+        names = [f"p/{n}" for n in order]
+    else:
+        names = [k for k in jobs if k.startswith(only)] if only.endswith("/") else only.split(",")
+    todo, plan = [], 0
+    for k in names:
+        price = sum(map(len, jobs[k])) * 0.42  # оценка заранее, чтобы не упереться в лимит посреди псалма
+        if old["sums"].get(k) != sums[k] and plan + price <= budget:
+            todo.append(k)
+            plan += price
+    print("в очереди", len(todo), "оценка", round(plan), flush=True)
     with ThreadPoolExecutor(3) as pool:
         for i in range(0, len(todo), 3):
             if spent >= budget:
