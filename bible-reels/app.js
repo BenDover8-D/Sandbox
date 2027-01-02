@@ -117,7 +117,7 @@ function playFile(btn, file, parts, onPart, byScroll) {
     if (my !== run) return;
     hush();
     // Голос телефона iPhone запускает только по нажатию, поэтому при пролистывании честно говорим, что записи нет.
-    if (byScroll) { auto = false; toast('Запись не загрузилась. Проверьте интернет', 4000); } else say(btn, parts, onPart);
+    if (byScroll) { auto = false; toast('Запись не загрузилась. Проверьте интернет', 4000); } else { toast('Запись не загрузилась, читает голос телефона', 4000); say(btn, parts, onPart); }
   };
   player.onended = () => { if (my === run) hush(); };
   player.onerror = failed;
