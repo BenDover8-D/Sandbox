@@ -348,7 +348,7 @@ const pages = {
         const r = parseKey(x.k);
         return `<li><a href="${readUrl(...r)}"><span>${esc(x.text.length > 120 ? x.text.slice(0, 120) + '…' : x.text)}<small>${esc(refName(...r))}</small></span></a><button class="x" data-del="${esc(x.k)}" aria-label="Убрать">${icon('x')}</button></li>`;
       }).join('')}</ul>` : '<p class="empty">Здесь появятся стихи, которые вы сохраните в ленте или при чтении.</p>'}
-      ${native ? '' : '<p class="note">Озвучка: синтезированный голос Supertonic 3</p>'}
+      ${native ? '' : '<p class="note">Озвучка: голос автора приложения, синтез ElevenLabs</p>'}
       <p class="note"><a href="privacy.html">Политика конфиденциальности</a></p>`;
     page.onclick = e => { const d = e.target.closest('[data-del]'); if (d) { toggleSaved(d.dataset.del); pages.me(); } };
     if (native) {

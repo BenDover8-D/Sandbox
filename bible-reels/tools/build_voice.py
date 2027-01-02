@@ -15,8 +15,8 @@ from pathlib import Path
 
 OUT = Path(__file__).resolve().parent.parent / "audio"
 ROOT = OUT.parent
-VOICE, MODEL = os.environ["ELEVENLABS_VOICE"], "eleven_multilingual_v2"
-SETTINGS = {"stability": 0.6, "similarity_boost": 0.8, "speed": 0.85}
+VOICE, MODEL = os.environ["ELEVENLABS_VOICE"], "eleven_v4"
+SETTINGS = {"stability": 0.9, "similarity_boost": 0.75, "speed": 0.8}
 PAUSE = 0.6
 
 
