@@ -176,6 +176,22 @@ class SbpTest(BotTest):
         self.assertEqual(self.store.db.execute("SELECT COUNT(*) FROM orders").fetchone()[0], 1)
         self.assertEqual(self.store.invoices("status='done'")[0]["id"], "inv1")
 
+    def test_support_reaches_owner_and_back(self):
+        async def go():
+            await bot.support(self.msg(), self.ctx)
+            u = self.msg()
+            u.message.text, u.effective_user.full_name = "Код не пришёл", "Иван"
+            await bot.got_text(u, self.ctx)
+            own = self.msg(1)
+            own.message.text = "/reply 5 Сейчас\nпроверим"
+            await bot.reply(own, self.ctx)
+            stranger = self.msg(6)
+            stranger.message.text = "/reply 5 спам"
+            await bot.reply(stranger, self.ctx)
+        asyncio.run(go())
+        self.assertIn("Код не пришёл", self.texts(1)[0])
+        self.assertEqual(self.texts(5), ["Ответ поддержки:\n\nСейчас\nпроверим"])
+
     def test_plan_without_offer_is_hidden(self):
         self.assertTrue(bot.sbp_on("month"))
         self.assertFalse(bot.sbp_on("year"))

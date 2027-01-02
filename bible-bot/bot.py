@@ -137,11 +137,16 @@ async def sbp(update: Update, ctx):
     if email:
         return await send_link(ctx, q.from_user.id, plan, email)
     ctx.user_data["plan"] = plan
+    ctx.user_data.pop("help", None)
     await ctx.bot.send_message(q.from_user.id, "Напишите вашу почту: платёжный сервис lava.top пришлёт на неё подтверждение оплаты.")
 
 
 async def got_text(update: Update, ctx):
     plan, text = ctx.user_data.get("plan"), update.message.text.strip()
+    if ctx.user_data.pop("help", False):
+        user = update.effective_user
+        await ctx.bot.send_message(OWNER, f"Вопрос от {user.full_name} (ID {user.id}):\n\n{text[:3000]}\n\nОтветить: /reply {user.id} текст")
+        return await update.message.reply_text("Передали. Ответ придёт в этот чат.")
     if not plan:
         return await update.message.reply_text("Оформить подписку: /start\nПовторить код: /mycode\nПомощь с оплатой: /paysupport")
     if len(text) > 200 or not EMAIL.fullmatch(text):
@@ -278,7 +283,9 @@ async def mycode(update: Update, ctx):
 
 
 async def support(update: Update, ctx):
-    who = f"Напишите {escape(SUPPORT)}" if SUPPORT else "Ответьте на это сообщение описанием проблемы"
+    who = f"Напишите {escape(SUPPORT)}" if SUPPORT else "Опишите проблему следующим сообщением"
+    if not SUPPORT:
+        ctx.user_data["help"] = True
     await update.message.reply_html(f"{who} и укажите дату оплаты. Если доступ не заработал, вернём деньги.\n"
                                     f"Ваш ID: <code>{update.effective_user.id}</code>")
 
@@ -331,6 +338,19 @@ async def stats(update: Update, ctx):
 
 
 @owner_only
+async def reply(update: Update, ctx):
+    """/reply 12345 текст - ответить покупателю от имени бота."""
+    parts = update.message.text.split(maxsplit=2)
+    if len(parts) < 3 or not parts[1].isdigit():
+        return await update.message.reply_text("Напишите так: /reply ID текст ответа")
+    try:
+        await ctx.bot.send_message(int(parts[1]), f"Ответ поддержки:\n\n{parts[2]}")
+    except TelegramError as e:
+        return await update.message.reply_text(f"Не отправлено: {e}")
+    await update.message.reply_text("Отправлено.")
+
+
+@owner_only
 async def pubkey(update: Update, ctx):
     await update.message.reply_html(f"Открытый ключ для приложения:\n<code>{codes.public(ctx.bot_data['key'])}</code>")
 
@@ -357,7 +377,7 @@ def main():
     app = Application.builder().token(os.environ["BOT_TOKEN"]).post_init(started).post_stop(stopping).build()
     app.bot_data.update(key=codes.load_key(DATA / "key.pem"), store=Store(DATA / "orders.db"), lava=lava.Lava(LAVA_KEY), lock=asyncio.Lock())
     private = filters.ChatType.PRIVATE
-    for name, fn in dict(start=start, mycode=mycode, paysupport=support, terms=terms, email=email_cmd, code=give, refund=refund, stats=stats, pubkey=pubkey).items():
+    for name, fn in dict(start=start, mycode=mycode, paysupport=support, terms=terms, email=email_cmd, code=give, refund=refund, stats=stats, reply=reply, pubkey=pubkey).items():
         app.add_handler(CommandHandler(name, fn, private))
     app.add_handler(CallbackQueryHandler(buy, r"^buy:"))
     app.add_handler(CallbackQueryHandler(sbp, r"^sbp:"))

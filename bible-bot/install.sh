@@ -1,0 +1,81 @@
+#!/bin/bash
+# Установка и обновление бота на чистый сервер Ubuntu 24.04, без Docker. Запускать от root:
+#   curl -fsSL <адрес этого файла> -o install.sh && OWNER_ID=<твой ID> bash install.sh
+# Повторный запуск обновляет код, настройки и ключ не трогает.
+set -euo pipefail
+SRC=${SRC:-https://raw.githubusercontent.com/BenDover8-D/Sandbox/claude/confident-ptolemy-mp4z22/bible-bot}
+APP=/opt/glas-bot DATA=/var/lib/glas-bot ENV=/etc/glas-bot.env
+say() { printf '\n== %s\n' "$*"; }
+[ "$(id -u)" = 0 ] || { echo "Запусти от root"; exit 1; }
+
+if [ ! -s "$ENV" ]; then
+  [[ "${OWNER_ID:-}" =~ ^[0-9]+$ ]] || { echo "Не указан OWNER_ID"; exit 1; }
+  while :; do
+    printf 'Вставь НОВЫЙ токен бота и нажми Enter (на экране он не появится): '
+    IFS= read -rs TOKEN </dev/tty; echo
+    TOKEN=$(printf %s "$TOKEN" | tr -cd 'A-Za-z0-9_:-')
+    [[ "$TOKEN" =~ ^[0-9]+:[A-Za-z0-9_-]{30,}$ ]] || { echo "Это не похоже на токен, попробуй ещё раз."; continue; }
+    # Адрес с токеном передаём через stdin, чтобы его не было в списке процессов
+    if printf 'url = "https://api.telegram.org/bot%s/getMe"\n' "$TOKEN" | curl -fsS -m 20 -K - >/dev/null 2>&1; then break; fi
+    echo "Telegram не принял токен. Проверь, что это новый токен, и вставь ещё раз."
+  done
+  (umask 077; printf 'BOT_TOKEN=%s\nOWNER_ID=%s\nSUPPORT=%s\nDATA_DIR=%s\n' "$TOKEN" "$OWNER_ID" "${SUPPORT:-}" "$DATA" >"$ENV")
+  unset TOKEN; echo "Токен принят."
+fi
+
+if [ "$(awk '/MemTotal/{print int($2/1024)}' /proc/meminfo)" -lt 1100 ] && [ -z "$(swapon --show --noheadings)" ]; then
+  say "Добавляю файл подкачки"
+  fallocate -l 1G /swapfile && chmod 600 /swapfile && mkswap /swapfile >/dev/null && swapon /swapfile
+  grep -q '^/swapfile' /etc/fstab || echo '/swapfile none swap sw 0 0' >>/etc/fstab
+fi
+
+say "Ставлю Python (пара минут)"
+export DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a
+apt-get -o DPkg::Lock::Timeout=600 -qq update
+apt-get -o DPkg::Lock::Timeout=600 -qq -y install python3-venv ca-certificates curl >/dev/null
+
+say "Скачиваю бота"
+id glas >/dev/null 2>&1 || useradd --system --home-dir "$DATA" --shell /usr/sbin/nologin glas
+install -d -m 755 "$APP"; install -d -m 700 -o glas -g glas "$DATA"
+TMP=$(mktemp -d); trap 'rm -rf "$TMP"' EXIT
+for f in bot.py codes.py lava.py requirements.txt; do curl -fsSL --retry 3 "$SRC/$f" -o "$TMP/$f"; done
+install -m 644 "$TMP"/* "$APP/"
+[ -x "$APP/venv/bin/pip" ] || python3 -m venv "$APP/venv"
+"$APP/venv/bin/pip" install -q --no-cache-dir --disable-pip-version-check -r "$APP/requirements.txt"
+
+say "Запускаю"
+cat >/etc/systemd/system/glas-bot.service <<UNIT
+[Unit]
+Description=Glas bot
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+User=glas
+WorkingDirectory=$APP
+EnvironmentFile=$ENV
+Environment=PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
+ExecStart=$APP/venv/bin/python bot.py
+Restart=always
+RestartSec=10
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ReadWritePaths=$DATA
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+systemctl daemon-reload
+systemctl enable -q glas-bot
+systemctl restart glas-bot
+sleep 8
+if systemctl is-active -q glas-bot && [ -s "$DATA/key.pem" ]; then
+  say "ГОТОВО: бот работает. Отправь ему в Telegram /start и /pubkey"
+else
+  say "Бот не запустился. Пришли эти строки:"
+  journalctl -u glas-bot -n 20 --no-pager | sed -E 's/[0-9]{6,}:[A-Za-z0-9_-]{30,}/<токен>/g'
+  exit 1
+fi

@@ -5,8 +5,15 @@
 ## Запуск
 
 1. Создай **нового** бота в [@BotFather](https://t.me/BotFather), получи токен.
-2. `cp .env.example .env` и заполни. Токен никому не показывай и не отправляй в репозиторий.
-3. На сервере с Docker:
+2. На чистом сервере Ubuntu 24.04 от root (токен спросит сам; повторный запуск обновляет бота):
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/BenDover8-D/Sandbox/claude/confident-ptolemy-mp4z22/bible-bot/install.sh -o install.sh && OWNER_ID=твой_ID bash install.sh
+```
+
+Настройки лежат в `/etc/glas-bot.env`, ключ и заказы в `/var/lib/glas-bot`. Журнал: `journalctl -u glas-bot -n 50`.
+
+3. Вместо шага 2 можно через Docker: `cp .env.example .env`, заполни и запусти:
 
 ```bash
 docker build -t glas-bot .
@@ -15,7 +22,7 @@ docker run -d --name glas-bot --restart unless-stopped --env-file .env -v glas-d
 
 4. Напиши боту `/pubkey` и вставь ключ в `bible-reels/shop.js` (поле `key`), туда же ссылку на бота (`bot`). Увеличь номер `SHELL` в `bible-reels/sw.js`.
 
-Сделай копию `data/key.pem` и `data/orders.db` в надёжном месте: без ключа новые коды не подойдут к приложению. GitHub Actions для постоянной работы бота не годится.
+Сделай копию `key.pem` и `orders.db` в надёжном месте: без ключа новые коды не подойдут к приложению. GitHub Actions для постоянной работы бота не годится.
 
 ## СБП через lava.top
 
@@ -37,7 +44,7 @@ curl -H "X-Api-Key: КЛЮЧ" https://gate.lava.top/api/v2/products
 ## Команды
 
 Покупатель: `/start`, `/mycode`, `/email`, `/paysupport`, `/terms`.
-Владелец: `/code month` или `/code year` (код для оплаты рублями), `/refund 12`, `/stats`, `/pubkey`.
+Владелец: `/code month` или `/code year` (код для оплаты рублями), `/refund 12`, `/reply ID текст`, `/stats`, `/pubkey`.
 
 ## Ограничения
 
