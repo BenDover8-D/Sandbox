@@ -6,3 +6,4 @@ keystore.properties
 screens/
 build/
 emu.log
+ios/App/CapApp-SPM/symlinks/

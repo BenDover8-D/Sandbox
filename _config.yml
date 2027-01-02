@@ -1,0 +1,2 @@
+# GitHub Pages: публикуем только приложение
+exclude: [mobile, bible-bot, .github]
