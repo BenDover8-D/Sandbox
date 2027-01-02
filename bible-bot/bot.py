@@ -298,16 +298,14 @@ async def donate(update: Update, ctx):
         "Спасибо, что хотите помочь «Гласу»! Все деньги идут на разработку приложения.\n\n"
         f"<b>От {gift_min()} ⭐ открывается доступ к полной версии приложения.</b> Чем больше сумма, тем дольше он действует: "
         f"{gift_min()} ⭐ – {days_text(gift_days(gift_min()))}, {PLANS['month']['stars']} ⭐ – {days_text(PLANS['month']['days'])}, "
-        f"{PLANS['year']['stars']} ⭐ – {days_text(PLANS['year']['days'])}.\n\n"
-        "Честно: вывести звёзды мы сможем примерно через 3 недели, таковы правила Telegram." + card,
+        f"{PLANS['year']['stars']} ⭐ – {days_text(PLANS['year']['days'])}." + card,
         reply_markup=InlineKeyboardMarkup(rows))
 
 
 async def send_gift_invoice(ctx, user_id, amount):
     await ctx.bot.send_invoice(user_id, title="Поддержать «Глас»",
                                description=(f"Помощь на разработку. Откроется полная версия приложения на {days_text(gift_days(amount))}, код придёт сразу." if gift_days(amount)
-                                            else f"Помощь на разработку. Полная версия открывается от {gift_min()} ⭐, за эту сумму код не придёт.")
-                               + " Вывести звёзды мы сможем примерно через 3 недели.",
+                                            else f"Помощь на разработку. Полная версия открывается от {gift_min()} ⭐, за эту сумму код не придёт."),
                                payload="gift", currency="XTR", prices=[LabeledPrice("Поддержка", amount)], provider_token="")
 
 

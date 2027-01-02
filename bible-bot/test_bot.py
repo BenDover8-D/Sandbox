@@ -225,7 +225,7 @@ class BotTest(unittest.TestCase):
         u = NS(effective_user=NS(id=5), effective_message=NS(reply_html=AsyncMock()))
         self.ctx.args = ["donate"]
         asyncio.run(bot.start(u, self.ctx))
-        self.assertIn("3 недели", u.effective_message.reply_html.call_args.args[0])
+        self.assertNotIn("недел", u.effective_message.reply_html.call_args.args[0])
         self.assertIn("От 5 ⭐ открывается доступ к полной версии", u.effective_message.reply_html.call_args.args[0])
 
     def test_old_buyers_become_visitors(self):
