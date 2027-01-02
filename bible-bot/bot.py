@@ -1,6 +1,8 @@
-"""Бот продаёт доступ к приложению за звёзды Telegram и сразу выдаёт код."""
+"""Бот продаёт доступ к приложению (звёзды Telegram или СБП через lava.top) и сам выдаёт код."""
+import asyncio
 import logging
 import os
+import re
 import sqlite3
 import time
 from datetime import datetime, timezone
@@ -8,31 +10,47 @@ from html import escape
 from pathlib import Path
 
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, LabeledPrice, Update
-from telegram.error import TelegramError
+from telegram.error import Forbidden, TelegramError
 from telegram.ext import (Application, CallbackQueryHandler, CommandHandler, ContextTypes, MessageHandler,
                           PreCheckoutQueryHandler, filters)
 
 import codes
+import lava
 
 DATA = Path(os.environ.get("DATA_DIR", Path(__file__).parent / "data"))
 APP_URL = os.environ.get("APP_URL", "https://bendover8-d.github.io/Sandbox/bible-reels/")
 SUPPORT = os.environ.get("SUPPORT", "")
 OWNER = int(os.environ.get("OWNER_ID") or 0)
 PLANS = {
-    "month": {"name": "Месяц", "days": 30, "stars": int(os.environ.get("STARS_MONTH") or 150)},
-    "year": {"name": "Год", "days": 365, "stars": int(os.environ.get("STARS_YEAR") or 1000)},
+    "month": {"name": "Месяц", "days": 30, "stars": int(os.environ.get("STARS_MONTH") or 150),
+              "rub": int(os.environ.get("RUB_MONTH") or 199), "offer": os.environ.get("LAVA_OFFER_MONTH", "")},
+    "year": {"name": "Год", "days": 365, "stars": int(os.environ.get("STARS_YEAR") or 1000),
+             "rub": int(os.environ.get("RUB_YEAR") or 1490), "offer": os.environ.get("LAVA_OFFER_YEAR", "")},
 }
+LAVA_KEY = os.environ.get("LAVA_API_KEY", "")
+EMAIL = re.compile(r"[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}")
+HOUR = 3600
 log = logging.getLogger("glas")
+
+
+def sbp_on(plan):
+    return bool(LAVA_KEY and PLANS[plan]["offer"])
 
 
 class Store:
     def __init__(self, path):
         self.db = sqlite3.connect(path)
         self.db.execute("""CREATE TABLE IF NOT EXISTS orders(
-            id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER, plan TEXT NOT NULL, stars INTEGER NOT NULL,
+            id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER, plan TEXT NOT NULL,
+            amount INTEGER NOT NULL, currency TEXT NOT NULL,
             charge TEXT UNIQUE, until INTEGER NOT NULL, created INTEGER NOT NULL, refunded INTEGER NOT NULL DEFAULT 0)""")
+        self.db.execute("CREATE TABLE IF NOT EXISTS emails(user_id INTEGER PRIMARY KEY, email TEXT NOT NULL)")
+        # status: open - ждём оплату, done - код отправлен, closed - не оплачен
+        self.db.execute("""CREATE TABLE IF NOT EXISTS invoices(
+            id TEXT PRIMARY KEY, user_id INTEGER NOT NULL, plan TEXT NOT NULL, price REAL NOT NULL, url TEXT NOT NULL,
+            created INTEGER NOT NULL, checked INTEGER NOT NULL DEFAULT 0, status TEXT NOT NULL DEFAULT 'open')""")
 
-    def add(self, user_id, plan, stars, charge, now=None):
+    def add(self, user_id, plan, amount, currency, charge, now=None):
         """Записывает покупку. Повтор того же платежа вернёт прежний заказ."""
         now = int(now or time.time())
         with self.db:
@@ -42,13 +60,33 @@ class Store:
             # Продление прибавляется к ещё не закончившемуся сроку.
             start = max(now, (self.latest(user_id) or (0, 0))[1]) if user_id else now
             until = start + PLANS[plan]["days"] * codes.DAY
-            cur = self.db.execute("INSERT INTO orders(user_id, plan, stars, charge, until, created) VALUES(?,?,?,?,?,?)",
-                                  (user_id, plan, stars, charge, until, now))
+            cur = self.db.execute("INSERT INTO orders(user_id, plan, amount, currency, charge, until, created) VALUES(?,?,?,?,?,?,?)",
+                                  (user_id, plan, amount, currency, charge, until, now))
             return cur.lastrowid, until
 
     def latest(self, user_id):
         return self.db.execute("SELECT id, until FROM orders WHERE user_id=? AND refunded=0 ORDER BY until DESC LIMIT 1",
                                (user_id,)).fetchone()
+
+    def email(self, user_id, new=None):
+        if new:
+            with self.db:
+                self.db.execute("INSERT INTO emails VALUES(?,?) ON CONFLICT(user_id) DO UPDATE SET email=excluded.email", (user_id, new))
+        row = self.db.execute("SELECT email FROM emails WHERE user_id=?", (user_id,)).fetchone()
+        return row and row[0]
+
+    def add_invoice(self, inv, user_id, plan):
+        with self.db:
+            self.db.execute("INSERT INTO invoices(id, user_id, plan, price, url, created) VALUES(?,?,?,?,?,?)",
+                            (inv["id"], user_id, plan, inv["price"], inv["url"], int(time.time())))
+
+    def invoices(self, where, *args):
+        cur = self.db.execute(f"SELECT id, user_id, plan, price, url, created FROM invoices WHERE {where}", args)
+        return [dict(zip(("id", "user_id", "plan", "price", "url", "created"), row)) for row in cur]
+
+    def mark(self, inv_id, status="open"):
+        with self.db:
+            self.db.execute("UPDATE invoices SET status=?, checked=? WHERE id=?", (status, int(time.time()), inv_id))
 
 
 def date(ts):
@@ -66,7 +104,9 @@ def code_message(ctx, order):
 
 
 async def start(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
-    rows = [[InlineKeyboardButton(f"{p['name']}: {p['stars']} ⭐", callback_data=f"buy:{k}")] for k, p in PLANS.items()]
+    rows = [[InlineKeyboardButton(f"{p['name']}: {p['stars']} ⭐", callback_data=f"buy:{k}")]
+            + ([InlineKeyboardButton(f"{p['name']}: {p['rub']} ₽, СБП", callback_data=f"sbp:{k}")] if sbp_on(k) else [])
+            for k, p in PLANS.items()]
     rows.append([InlineKeyboardButton("Открыть приложение", url=APP_URL)])
     await update.effective_message.reply_text(
         "Это бот приложения «Глас»: Библия в ленте.\n\nВся Библия и псалмы бесплатны. Подписка добавляет подборки псалмов, "
@@ -86,6 +126,130 @@ async def buy(update: Update, ctx):
                                payload=plan, currency="XTR", prices=[LabeledPrice(p["name"], p["stars"])], provider_token="")
 
 
+async def sbp(update: Update, ctx):
+    """Нажали «СБП»: нужна почта (её требует lava.top для чека и доступа), потом ссылка."""
+    q = update.callback_query
+    await q.answer()
+    plan = q.data.split(":")[1]
+    if plan not in PLANS or not sbp_on(plan):
+        return
+    email = ctx.bot_data["store"].email(q.from_user.id)
+    if email:
+        return await send_link(ctx, q.from_user.id, plan, email)
+    ctx.user_data["plan"] = plan
+    await ctx.bot.send_message(q.from_user.id, "Напишите вашу почту: платёжный сервис lava.top пришлёт на неё подтверждение оплаты.")
+
+
+async def got_text(update: Update, ctx):
+    plan, text = ctx.user_data.get("plan"), update.message.text.strip()
+    if not plan:
+        return await update.message.reply_text("Оформить подписку: /start\nПовторить код: /mycode\nПомощь с оплатой: /paysupport")
+    if len(text) > 200 or not EMAIL.fullmatch(text):
+        return await update.message.reply_text("Не похоже на почту. Пример: ivan@mail.ru")
+    del ctx.user_data["plan"]
+    ctx.bot_data["store"].email(update.effective_user.id, text)
+    await send_link(ctx, update.effective_user.id, plan, text)
+
+
+async def email_cmd(update: Update, ctx):
+    """/email ivan@mail.ru - сменить почту."""
+    text = ctx.args[0] if ctx.args else ""
+    if not EMAIL.fullmatch(text):
+        return await update.message.reply_text("Напишите новую почту после команды, например: /email ivan@mail.ru")
+    ctx.bot_data["store"].email(update.effective_user.id, text)
+    await update.message.reply_text("Почта сохранена.")
+
+
+async def send_link(ctx, user_id, plan, email):
+    store, now = ctx.bot_data["store"], int(time.time())
+    recent = store.invoices("user_id=? AND created>? ORDER BY created DESC", user_id, now - HOUR)
+    # Свежую неоплаченную ссылку отдаём повторно, чтобы не плодить заказы.
+    inv = next(iter(store.invoices("user_id=? AND plan=? AND status='open' AND created>? ORDER BY created DESC", user_id, plan, now - HOUR)), None)
+    if not inv:
+        if len(recent) >= 5:
+            return await ctx.bot.send_message(user_id, "Слишком много попыток. Попробуйте через час или оплатите звёздами: /start")
+        back = f"{APP_URL}pay.html?b={ctx.bot.username}&s="
+        try:
+            inv = await ctx.bot_data["lava"].create(PLANS[plan]["offer"], email, back)
+        except lava.LavaError as e:
+            log.error("lava.top не создала платёж: %s", e)
+            return await ctx.bot.send_message(user_id, "Оплата по СБП сейчас недоступна. Попробуйте позже или оплатите звёздами: /start")
+        store.add_invoice(inv, user_id, plan)
+    token = codes.sign_link(ctx.bot_data["key"], {"u": inv["url"], "p": inv["price"], "n": PLANS[plan]["name"], "b": ctx.bot.username})
+    await ctx.bot.send_message(user_id, f"Подписка «Глас», {PLANS[plan]['name'].lower()}: {inv['price']:g} ₽.\nКод придёт сюда сам, обычно в течение минуты после оплаты.",
+                               reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("Перейти к оплате по СБП", url=f"{APP_URL}pay.html#{token}")],
+                                                                  [InlineKeyboardButton("Я оплатил, проверить", callback_data=f"chk:{inv['id']}")]]))
+
+
+async def settle(app, inv):
+    """Спрашивает у lava.top статус и при оплате отправляет код. Повторный вызов безопасен."""
+    store = app.bot_data["store"]
+    info = await app.bot_data["lava"].status(inv["id"])
+    status = info["status"]
+    if status == "COMPLETED":
+        if info["currency"] != "RUB" or info["total"] + 0.01 < inv["price"]:
+            store.mark(inv["id"], "closed")
+            log.error("счёт %s оплачен на другую сумму: %s %s", inv["id"], info["total"], info["currency"])
+            await app.bot.send_message(OWNER, f"Счёт {inv['id']} оплачен на другую сумму: {info['total']} {info['currency']}. Код не выдан, проверь вручную.")
+            return "WRONG_AMOUNT"
+        order = store.add(inv["user_id"], inv["plan"], round(info["total"]), "RUB", f"lava:{inv['id']}")
+        text, kb = code_message(app, order)
+        try:
+            await app.bot.send_message(inv["user_id"], text, parse_mode="HTML", reply_markup=kb)
+        except Forbidden:
+            log.warning("покупатель заблокировал бота, заказ %s ждёт его в /mycode", order[0])
+        store.mark(inv["id"], "done")
+        try:
+            await app.bot.send_message(OWNER, f"Покупка №{order[0]}: {inv['plan']}, {info['total']:g} ₽ по СБП")
+        except TelegramError:
+            log.warning("не удалось сообщить владельцу о покупке %s", order[0])
+    else:
+        store.mark(inv["id"], "closed" if status in ("FAILED", "CANCELLED") else "open")
+    return status
+
+
+async def check(update: Update, ctx):
+    q = update.callback_query
+    store = ctx.bot_data["store"]
+    inv = next(iter(store.invoices("id=? AND user_id=?", q.data.split(":")[1], q.from_user.id)), None)
+    if not inv:
+        return await q.answer("Заказ не найден. Отправьте /start")
+    async with ctx.bot_data["lock"]:
+        if store.invoices("id=? AND status='done'", inv["id"]):
+            return await q.answer("Оплата получена, код уже отправлен. Повторить: /mycode", show_alert=True)
+        try:
+            status = await settle(ctx.application, inv)
+        except lava.LavaError:
+            status = ""
+    await q.answer({"COMPLETED": "Оплата получена!", "FAILED": "Платёж не прошёл. Отправьте /start и попробуйте снова.",
+                    "CANCELLED": "Платёж отменён. Отправьте /start и попробуйте снова.",
+                    "WRONG_AMOUNT": "Сумма не совпала. Напишите в /paysupport"}.get(status, "Оплата пока не поступила. Проверим ещё раз сами."), show_alert=True)
+
+
+async def poll_once(app, now=None):
+    now = int(now or time.time())
+    # Первые полчаса проверяем часто, потом раз в 10 минут, через 3 дня перестаём.
+    due = app.bot_data["store"].invoices("status='open' AND created>? AND (created>? OR checked<?) ORDER BY created DESC LIMIT 50",
+                                         now - 72 * HOUR, now - HOUR // 2, now - 600)
+    for inv in due:
+        async with app.bot_data["lock"]:
+            if not app.bot_data["store"].invoices("id=? AND status='open'", inv["id"]):
+                continue
+            try:
+                await settle(app, inv)
+            except (lava.LavaError, TelegramError) as e:
+                log.warning("счёт %s проверим позже: %s", inv["id"], e)
+
+
+async def poll(app):
+    while True:
+        try:
+            await poll_once(app)
+        except Exception:
+            log.exception("сбой проверки оплат")
+        await asyncio.sleep(10)
+
+
 async def precheckout(update: Update, ctx):
     q = update.pre_checkout_query
     p = PLANS.get(q.invoice_payload)
@@ -95,7 +259,7 @@ async def precheckout(update: Update, ctx):
 
 async def paid(update: Update, ctx):
     pay, user = update.message.successful_payment, update.effective_user
-    order = ctx.bot_data["store"].add(user.id, pay.invoice_payload, pay.total_amount, pay.telegram_payment_charge_id)
+    order = ctx.bot_data["store"].add(user.id, pay.invoice_payload, pay.total_amount, "XTR", pay.telegram_payment_charge_id)
     text, kb = code_message(ctx, order)
     await update.message.reply_html(text, reply_markup=kb)
     if OWNER:
@@ -115,7 +279,7 @@ async def mycode(update: Update, ctx):
 
 async def support(update: Update, ctx):
     who = f"Напишите {escape(SUPPORT)}" if SUPPORT else "Ответьте на это сообщение описанием проблемы"
-    await update.message.reply_html(f"{who} и укажите дату оплаты. Если доступ не заработал, вернём звёзды.\n"
+    await update.message.reply_html(f"{who} и укажите дату оплаты. Если доступ не заработал, вернём деньги.\n"
                                     f"Ваш ID: <code>{update.effective_user.id}</code>")
 
 
@@ -137,29 +301,33 @@ async def give(update: Update, ctx):
     plan = ctx.args[0] if ctx.args else ""
     if plan not in PLANS:
         return await update.message.reply_text("Напишите /code month или /code year")
-    text, kb = code_message(ctx, ctx.bot_data["store"].add(None, plan, 0, None))
+    text, kb = code_message(ctx, ctx.bot_data["store"].add(None, plan, 0, "", None))
     await update.message.reply_html(text, reply_markup=kb)
 
 
 @owner_only
 async def refund(update: Update, ctx):
-    """/refund 12 - вернуть звёзды за покупку №12."""
+    """/refund 12 - вернуть звёзды за покупку №12. Рубли возвращаются в кабинете lava.top."""
     db = ctx.bot_data["store"].db
     num = ctx.args[0] if ctx.args else ""
-    row = db.execute("SELECT user_id, charge FROM orders WHERE id=? AND refunded=0 AND charge IS NOT NULL", (num,)).fetchone()
+    row = db.execute("SELECT user_id, charge, currency FROM orders WHERE id=? AND refunded=0 AND charge IS NOT NULL", (num,)).fetchone()
     if not row:
         return await update.message.reply_text("Такой оплаченной покупки нет. Пример: /refund 12")
-    await ctx.bot.refund_star_payment(*row)
+    if row[2] == "XTR":
+        await ctx.bot.refund_star_payment(*row[:2])
     with db:
         db.execute("UPDATE orders SET refunded=1 WHERE id=?", (num,))
-    await update.message.reply_text("Звёзды возвращены. Уже выданный код доработает до конца своего срока.")
+    await update.message.reply_text(("Звёзды возвращены." if row[2] == "XTR" else "Заказ отменён в боте. Рубли верни в кабинете lava.top.")
+                                    + " Уже выданный код доработает до конца своего срока.")
 
 
 @owner_only
 async def stats(update: Update, ctx):
-    n, stars = ctx.bot_data["store"].db.execute("SELECT COUNT(*), COALESCE(SUM(stars),0) FROM orders WHERE refunded=0 AND charge IS NOT NULL").fetchone()
-    gifts = ctx.bot_data["store"].db.execute("SELECT COUNT(*) FROM orders WHERE charge IS NULL").fetchone()[0]
-    await update.message.reply_text(f"Покупок за звёзды: {n}, всего {stars} ⭐\nКодов выдано вручную: {gifts}")
+    db = ctx.bot_data["store"].db
+    lines = [f"{'Звёзды' if cur == 'XTR' else 'СБП'}: {n} покупок, {total} {'⭐' if cur == 'XTR' else '₽'}" for cur, n, total in
+             db.execute("SELECT currency, COUNT(*), SUM(amount) FROM orders WHERE refunded=0 AND charge IS NOT NULL GROUP BY currency")]
+    gifts = db.execute("SELECT COUNT(*) FROM orders WHERE charge IS NULL").fetchone()[0]
+    await update.message.reply_text("\n".join([*(lines or ["Покупок пока нет"]), f"Кодов выдано вручную: {gifts}"]))
 
 
 @owner_only
@@ -177,14 +345,26 @@ def main():
     if not os.environ.get("BOT_TOKEN") or not OWNER:
         raise SystemExit("Заполни BOT_TOKEN и OWNER_ID в .env")
     DATA.mkdir(parents=True, exist_ok=True)
-    app = Application.builder().token(os.environ["BOT_TOKEN"]).build()
-    app.bot_data.update(key=codes.load_key(DATA / "key.pem"), store=Store(DATA / "orders.db"))
+    async def started(app):
+        if LAVA_KEY:
+            app.bot_data["poll"] = asyncio.create_task(poll(app))
+
+    async def stopping(app):
+        if LAVA_KEY:
+            app.bot_data["poll"].cancel()
+            await app.bot_data["lava"].close()
+
+    app = Application.builder().token(os.environ["BOT_TOKEN"]).post_init(started).post_stop(stopping).build()
+    app.bot_data.update(key=codes.load_key(DATA / "key.pem"), store=Store(DATA / "orders.db"), lava=lava.Lava(LAVA_KEY), lock=asyncio.Lock())
     private = filters.ChatType.PRIVATE
-    for name, fn in dict(start=start, mycode=mycode, paysupport=support, terms=terms, code=give, refund=refund, stats=stats, pubkey=pubkey).items():
+    for name, fn in dict(start=start, mycode=mycode, paysupport=support, terms=terms, email=email_cmd, code=give, refund=refund, stats=stats, pubkey=pubkey).items():
         app.add_handler(CommandHandler(name, fn, private))
     app.add_handler(CallbackQueryHandler(buy, r"^buy:"))
+    app.add_handler(CallbackQueryHandler(sbp, r"^sbp:"))
+    app.add_handler(CallbackQueryHandler(check, r"^chk:"))
     app.add_handler(PreCheckoutQueryHandler(precheckout))
     app.add_handler(MessageHandler(filters.SUCCESSFUL_PAYMENT, paid))
+    app.add_handler(MessageHandler(private & filters.TEXT & ~filters.COMMAND, got_text))
     app.add_error_handler(on_error)
     app.run_polling(allowed_updates=["message", "callback_query", "pre_checkout_query"])
 

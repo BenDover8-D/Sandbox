@@ -316,7 +316,7 @@ const pages = {
         <button class="btn" id="buy">Включить тестовый доступ</button><p class="note"><span class="tag">Тестовый режим.</span> Деньги не списываются.</p>`)
         : `<h2>${on ? 'Продлить' : 'Оформить'}</h2><p class="sub">На месяц или на год. Сама не продлевается.</p>
         ${SHOP.card ? `<a class="btn" style="margin-bottom:10px" target="_blank" rel="noopener" href="${esc(SHOP.card)}">Оплатить картой или СБП</a>` : ''}
-        ${SHOP.bot ? `<a class="btn ${SHOP.card ? 'alt' : ''}" target="_blank" rel="noopener" href="${esc(SHOP.bot)}">Купить за звёзды в Telegram</a>` : ''}
+        ${SHOP.bot ? `<a class="btn ${SHOP.card ? 'alt' : ''}" target="_blank" rel="noopener" href="${esc(SHOP.bot)}">Купить в Telegram</a>` : ''}
         <h2>У меня есть код</h2><form class="field" id="redeem"><input id="code" placeholder="Вставьте код" aria-label="Код доступа" autocomplete="off" autocapitalize="off" spellcheck="false" required><button class="btn" style="width:auto;min-height:48px">Открыть</button></form>`}`;
     $('#bk').onclick = goBack;
     if ($('#buy')) $('#buy').onclick = async () => { pay.startTest(page.querySelector('[name=plan]:checked').value); toast('Тестовый доступ включён'); route(); };

@@ -1,4 +1,5 @@
 import asyncio
+import json
 import os
 import tempfile
 import time
@@ -7,9 +8,12 @@ from pathlib import Path
 from types import SimpleNamespace as NS
 from unittest.mock import AsyncMock
 
-os.environ.update(OWNER_ID="1", STARS_MONTH="150", STARS_YEAR="1000")
+os.environ.update(OWNER_ID="1", STARS_MONTH="150", STARS_YEAR="1000", LAVA_API_KEY="k", LAVA_OFFER_MONTH="off-m", LAVA_OFFER_YEAR="")
+import httpx
+
 import bot
 import codes
+import lava
 
 
 class BotTest(unittest.TestCase):
@@ -31,12 +35,12 @@ class BotTest(unittest.TestCase):
         self.assertEqual(p.stat().st_mode & 0o777, 0o600)
 
     def test_same_payment_twice_gives_one_order(self):
-        self.assertEqual(self.store.add(5, "month", 150, "c1"), self.store.add(5, "month", 150, "c1"))
+        self.assertEqual(self.store.add(5, "month", 150, "XTR", "c1"), self.store.add(5, "month", 150, "XTR", "c1"))
 
     def test_renewal_extends(self):
         now = int(time.time())
-        _, a = self.store.add(5, "month", 150, "c1", now)
-        _, b = self.store.add(5, "year", 1000, "c2", now)
+        _, a = self.store.add(5, "month", 150, "XTR", "c1", now)
+        _, b = self.store.add(5, "year", 1000, "XTR", "c2", now)
         self.assertEqual((a - now, b - a), (30 * 86400, 365 * 86400))
 
     def test_precheckout_rejects_wrong_price(self):
@@ -63,11 +67,118 @@ class BotTest(unittest.TestCase):
         u.message.reply_html.assert_awaited()
 
     def test_refund_cancels_order(self):
-        n, _ = self.store.add(5, "month", 150, "c1")
+        n, _ = self.store.add(5, "month", 150, "XTR", "c1")
         self.ctx.args = [str(n)]
         asyncio.run(bot.refund(self.msg(uid=1), self.ctx))
         self.ctx.bot.refund_star_payment.assert_awaited_with(5, "c1")
         self.assertIsNone(self.store.latest(5))
+
+
+
+class SbpTest(BotTest):
+    """Подменяем только сеть: запросы сверяются с форматом API lava.top."""
+
+    def setUp(self):
+        super().setUp()
+        self.state, self.total, self.made = "NEW", 199, []
+
+        def server(req):
+            if req.method == "POST":
+                self.made.append(json.loads(req.content))
+                return httpx.Response(201, json={"id": f"inv{len(self.made)}", "status": "new", "amountTotal": {"currency": "RUB", "amount": 199},
+                                                 "paymentUrl": "https://pay.example/x"})
+            if self.state == "DOWN":
+                return httpx.Response(500, text="oops")
+            return httpx.Response(200, json={"id": "inv1", "status": self.state, "amount": {"currency": "RUB", "total": self.total, "feePayer": "AUTHOR"}})
+
+        self.ctx.bot.username = "glas_bot"
+        self.ctx.user_data = {}
+        self.ctx.bot_data.update(lava=lava.Lava("k", httpx.MockTransport(server)), lock=asyncio.Lock())
+        self.ctx.application = self.ctx
+        self.sent = self.ctx.bot.send_message
+
+    def press(self, data, uid=5):
+        q = NS(data=data, from_user=NS(id=uid), answer=AsyncMock())
+        return NS(callback_query=q), q
+
+    def texts(self, uid):
+        return [c.args[1] for c in self.sent.call_args_list if c.args[0] == uid]
+
+    def order(self):
+        async def go():
+            await bot.sbp(self.press("sbp:month")[0], self.ctx)
+            for t in ("не почта", "ivan@mail.ru"):
+                u = self.msg()
+                u.message.text = t
+                await bot.got_text(u, self.ctx)
+        asyncio.run(go())
+
+    def test_asks_email_then_sends_signed_page(self):
+        self.order()
+        self.assertEqual(len(self.made), 1)
+        sent = self.made[0]
+        self.assertEqual((sent["email"], sent["offerId"], sent["currency"], sent["paymentProvider"], sent["paymentMethod"]),
+                         ("ivan@mail.ru", "off-m", "RUB", "PAY2ME", "SBP"))
+        url = self.sent.call_args.kwargs["reply_markup"].inline_keyboard[0][0].url
+        self.assertIn("pay.html#", url)
+        asyncio.run(bot.sbp(self.press("sbp:month")[0], self.ctx))
+        self.assertEqual(len(self.made), 1, "свежая ссылка должна использоваться повторно")
+
+    def test_poll_gives_code_once(self):
+        self.order()
+        asyncio.run(bot.poll_once(self.ctx))
+        self.assertIsNone(self.store.latest(5))
+        self.state = "COMPLETED"
+        for _ in range(3):
+            asyncio.run(bot.poll_once(self.ctx))
+        self.assertEqual(sum("Ваш код" in t for t in self.texts(5)), 1)
+        self.assertEqual(self.store.db.execute("SELECT COUNT(*) FROM orders").fetchone()[0], 1)
+
+    def test_button_and_poll_together_give_one_code(self):
+        self.order()
+        self.state = "COMPLETED"
+
+        async def both():
+            await asyncio.gather(bot.check(self.press("chk:inv1")[0], self.ctx), bot.poll_once(self.ctx))
+        asyncio.run(both())
+        self.assertEqual(sum("Ваш код" in t for t in self.texts(5)), 1)
+
+    def test_wrong_amount_gives_no_code(self):
+        self.order()
+        self.state, self.total = "COMPLETED", 1
+        asyncio.run(bot.poll_once(self.ctx))
+        self.assertIsNone(self.store.latest(5))
+        self.assertTrue(self.texts(1))
+
+    def test_stranger_cannot_check(self):
+        self.order()
+        self.state = "COMPLETED"
+        u, q = self.press("chk:inv1", uid=6)
+        asyncio.run(bot.check(u, self.ctx))
+        self.assertIsNone(self.store.latest(6))
+        self.assertIn("не найден", q.answer.call_args.args[0])
+
+    def test_outage_then_recovery(self):
+        self.order()
+        self.state = "DOWN"
+        asyncio.run(bot.poll_once(self.ctx))
+        self.state = "COMPLETED"
+        asyncio.run(bot.poll_once(self.ctx))
+        self.assertIsNotNone(self.store.latest(5))
+
+    def test_send_failure_is_retried(self):
+        self.order()
+        self.state = "COMPLETED"
+        self.sent.side_effect = bot.TelegramError("сеть")
+        asyncio.run(bot.poll_once(self.ctx))
+        self.sent.side_effect = None
+        asyncio.run(bot.poll_once(self.ctx))
+        self.assertEqual(self.store.db.execute("SELECT COUNT(*) FROM orders").fetchone()[0], 1)
+        self.assertEqual(self.store.invoices("status='done'")[0]["id"], "inv1")
+
+    def test_plan_without_offer_is_hidden(self):
+        self.assertTrue(bot.sbp_on("month"))
+        self.assertFalse(bot.sbp_on("year"))
 
 
 if __name__ == "__main__":

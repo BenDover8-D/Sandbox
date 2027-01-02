@@ -13,13 +13,24 @@ export const TEST = !SHOP.key;
 export const active = () => !!state.pro && !!state.pro.test === TEST && state.pro.until > Date.now();
 
 const bytes = s => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
+async function signed(sig, body) {
+  const key = await crypto.subtle.importKey('raw', bytes(SHOP.key), { name: 'ECDSA', namedCurve: 'P-256' }, false, ['verify']);
+  return crypto.subtle.verify({ name: 'ECDSA', hash: 'SHA-256' }, key, sig, body);
+}
+/** Ссылка на оплату из бота: { u: адрес, p: цена, n: срок, b: бот } или null, если подпись чужая. */
+export async function openLink(token) {
+  try {
+    const raw = bytes(token), body = raw.slice(64), text = new TextDecoder().decode(body);
+    if (!text.startsWith('pay:') || !await signed(raw.slice(0, 64), body)) return null;
+    const order = JSON.parse(text.slice(4));
+    return order.u.startsWith('https://') ? order : null;
+  } catch { return null; }
+}
 /** Возвращает срок действия в мс или null, если код поддельный. */
 async function check(code) {
   try {
     const raw = bytes(code); if (raw.length !== 71 || raw[0] !== 1) return null;
-    const key = await crypto.subtle.importKey('raw', bytes(SHOP.key), { name: 'ECDSA', namedCurve: 'P-256' }, false, ['verify']);
-    const ok = await crypto.subtle.verify({ name: 'ECDSA', hash: 'SHA-256' }, key, raw.slice(7), raw.slice(0, 7));
-    return ok ? ((raw[5] << 8 | raw[6]) + 1) * 864e5 : null;
+    return await signed(raw.slice(7), raw.slice(0, 7)) ? ((raw[5] << 8 | raw[6]) + 1) * 864e5 : null;
   } catch { return null; }
 }
 /** При запуске перепроверяем сохранённый код: дату в хранилище легко поправить руками. */

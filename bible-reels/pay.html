@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>Оплата подписки «Глас»</title>
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="robots" content="noindex">
+<meta name="referrer" content="no-referrer">
+<link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="app.css">
+<style>
+html,body{overflow:auto}
+body{background:var(--bg)}
+#pay{max-width:480px;margin:auto;padding:0 20px 32px}
+#pay .hero{margin:0 -20px 24px}
+#pay .sum{font:700 46px/1 Alegreya,Georgia,serif;margin:0 0 6px}
+#pay .btn{margin-top:12px}
+</style>
+</head>
+<body>
+<main id="pay"><div class="hero" id="art"><h1 id="head">Проверяем ссылку</h1></div><div id="body"></div></main>
+<noscript>Для оплаты нужен JavaScript.</noscript>
+<script type="module">
+import { scene } from './scenes.js';
+import { openLink } from './pay.js';
+const $ = id => document.getElementById(id), q = new URLSearchParams(location.search);
+$('art').insertAdjacentHTML('afterbegin', scene('sea', '0 372 400 246'));
+const el = (tag, text, cls = '', href) => { const e = document.createElement(tag); e.textContent = text; e.className = cls; if (href) e.href = href; $('body').append(e); return e; };
+const toBot = (name, text = 'Вернуться в бот', cls = 'btn alt') => /^\w{5,32}$/.test(name || '') && el('a', text, cls, `https://t.me/${name}`);
+// Эта страница сама ничего не подтверждает: оплату бот проверяет у lava.top.
+const back = {
+  done: ['Спасибо!', 'Как только банк подтвердит оплату, бот пришлёт код доступа. Обычно это занимает до минуты.'],
+  fail: ['Платёж не прошёл', 'Если деньги списались, подождите несколько минут: бот проверит ещё раз. Иначе создайте новую ссылку в боте.'],
+  cancel: ['Оплата отменена', 'Деньги не списаны. Вернуться к оплате можно по ссылке из бота.'],
+}[q.get('s')];
+if (back) {
+  $('head').textContent = back[0]; el('p', back[1]); toBot(q.get('b'), 'Вернуться в бот', 'btn');
+} else {
+  const order = await openLink(location.hash.slice(1));
+  if (order) {
+    $('head').textContent = 'Оплата по СБП';
+    el('p', `${order.p.toLocaleString('ru-RU')} ₽`, 'sum');
+    el('p', `Подписка «Глас»: ${order.n.toLowerCase()}. Разовый платёж, сама не продлевается.`, 'sub');
+    el('a', 'Оплатить через СБП', 'btn', order.u);
+    toBot(order.b);
+    el('p', 'Платёж принимает сервис lava.top: вы перейдёте на его страницу и подтвердите оплату в приложении банка. Если банк не открылся, откройте эту страницу в Safari или Chrome.', 'note');
+  } else {
+    $('head').textContent = 'Ссылка не работает';
+    el('p', 'Она скопирована не полностью или создана не нашим ботом. Откройте бота и получите новую.');
+  }
+}
+</script>
+</body>
+</html>

@@ -5,6 +5,7 @@
 работать, но новые выпускать придётся с новым ключом и обновлять приложение.
 """
 import base64
+import json
 import os
 import struct
 from pathlib import Path
@@ -39,5 +40,15 @@ def public(key) -> str:
 def make(key, serial: int, until: int) -> str:
     """until - время в секундах; код действует до конца этого дня (UTC)."""
     body = struct.pack(">BIH", 1, serial, until // DAY)
+    return b64(body + _sign(key, body))
+
+
+def sign_link(key, data: dict) -> str:
+    """Подпись ссылки на оплату: pay.html откроет только адрес, который выдал бот."""
+    body = b"pay:" + json.dumps(data, ensure_ascii=False, separators=(",", ":")).encode()
+    return b64(_sign(key, body) + body)
+
+
+def _sign(key, body: bytes) -> bytes:
     r, s = decode_dss_signature(key.sign(body, ec.ECDSA(hashes.SHA256())))
-    return b64(body + r.to_bytes(32, "big") + s.to_bytes(32, "big"))
+    return r.to_bytes(32, "big") + s.to_bytes(32, "big")
