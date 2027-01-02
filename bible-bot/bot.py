@@ -188,15 +188,16 @@ async def start(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         return await update.effective_message.reply_text("Здравствуйте! Напишите следующим сообщением, чем хотите помочь или что хотите узнать. Разработчик ответит в этом чате.")
     shop = await tribute_shop(ctx.bot_data)
     rows = [[InlineKeyboardButton(f"{p['name']}: {p['stars']} ⭐", callback_data=f"buy:{k}")]
-            + ([InlineKeyboardButton(f"{p['name']}: {money_text(shop[k]['price'], shop[k]['currency'])}", url=shop[k]["url"])] if k in shop else [])
             + ([InlineKeyboardButton(f"{p['name']}: {p['rub']} ₽, СБП", callback_data=f"sbp:{k}")] if sbp_on(k) else [])
             for k, p in PLANS.items()]
+    rows += [[InlineKeyboardButton(f"{p['name']}: {money_text(shop[k]['price'], shop[k]['currency'])} + сбор Tribute", url=shop[k]["url"])]
+             for k, p in PLANS.items() if k in shop]
     rows.append([InlineKeyboardButton("Поддержать проект", callback_data="gift:menu")])
     rows.append([InlineKeyboardButton("Открыть приложение", url=APP_URL)])
     await update.effective_message.reply_text(
         "Это бот приложения «Глас»: Библия в ленте.\n\nВся Библия и псалмы бесплатны. Подписка добавляет подборки псалмов, "
         "озвучку псалмов целиком, план по кафизмам и скачивание всей Библии.\n\nОплата разовая, сама не продлевается."
-        + ("\n\nОплата деньгами идёт через Tribute, код бот пришлёт сюда сам." if shop else ""),
+        + ("\n\nПо СБП или картой можно заплатить через Tribute. Он добавит к цене свой сбор, итог вы увидите до оплаты. Код бот пришлёт сюда сам." if shop else ""),
         reply_markup=InlineKeyboardMarkup(rows))
 
 
