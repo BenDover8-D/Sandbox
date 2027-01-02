@@ -84,6 +84,45 @@ class BotTest(unittest.TestCase):
                      "30 дней: 1 шт. на 150 ⭐", "Возвраты: 1", "вручную: 1"]:
             self.assertIn(want, t)
 
+    def test_gift_any_amount(self):
+        say = lambda text: NS(effective_user=NS(id=5), message=NS(text=text, reply_text=AsyncMock()))
+        self.ctx.user_data = {"plan": "month"}
+        q = NS(data="gift:own", from_user=NS(id=5), answer=AsyncMock())
+        asyncio.run(bot.gift(NS(callback_query=q), self.ctx))
+        for bad in ["0", "abc", "10001", "-5", "1.5"]:
+            asyncio.run(bot.got_text(say(bad), self.ctx))
+        self.ctx.bot.send_invoice.assert_not_called()
+        asyncio.run(bot.got_text(say("70 ⭐"), self.ctx))
+        self.assertEqual(self.ctx.bot.send_invoice.call_args.kwargs["prices"][0].amount, 70)
+        self.assertEqual(self.ctx.user_data, {})
+
+    def test_gift_payment_gives_no_code_and_refunds(self):
+        for amount, want in [(70, True), (0, False), (10001, False)]:
+            q = NS(invoice_payload="gift", currency="XTR", total_amount=amount, answer=AsyncMock())
+            asyncio.run(bot.precheckout(NS(pre_checkout_query=q), self.ctx))
+            self.assertIs(q.answer.call_args.kwargs["ok"], want)
+        for _ in range(2):  # Telegram может прислать оплату повторно
+            u = self.msg(successful_payment=NS(invoice_payload="gift", total_amount=70, telegram_payment_charge_id="g1"))
+            asyncio.run(bot.paid(u, self.ctx))
+            u.message.reply_html.assert_not_called()
+        self.assertIsNone(self.store.latest(5))
+        u = self.msg(uid=1)
+        asyncio.run(bot.stats(u, self.ctx))
+        self.assertIn("Поддержка проекта: 1 шт. на 70 ⭐", u.message.reply_text.call_args.args[0])
+        self.ctx.args = ["1"]
+        asyncio.run(bot.refund_gift(self.msg(uid=5), self.ctx))
+        self.ctx.bot.refund_star_payment.assert_not_called()
+        asyncio.run(bot.refund_gift(self.msg(uid=1), self.ctx))
+        self.ctx.bot.refund_star_payment.assert_awaited_once_with(5, "g1")
+
+    def test_donate_menu(self):
+        u = NS(effective_user=NS(id=5), effective_message=NS(reply_html=AsyncMock()))
+        self.ctx.args = ["donate"]
+        asyncio.run(bot.start(u, self.ctx))
+        self.assertIn("3 недели", u.effective_message.reply_html.call_args.args[0])
+        urls = [b.url for row in u.effective_message.reply_html.call_args.kwargs["reply_markup"].inline_keyboard for b in row if b.url]
+        self.assertEqual(urls, [bot.CRYPTO_URL])
+
     def test_old_buyers_become_visitors(self):
         self.store.add(9, "month", 150, "XTR", "z")
         again = bot.Store(Path(self.dir.name) / "o.db")

@@ -56,3 +56,7 @@ curl -H "X-Api-Key: КЛЮЧ" https://gate.lava.top/api/v2/products
 ## Сайт на своём сервере
 
 `install.sh` ставит рядом с ботом Caddy и раздаёт приложение из `/srv/glas/bible-reels` по адресу `https://<IP через дефис>.sslip.io/`. Код обновляется из репозитория раз в 10 минут (`glas-site.timer`). Свой домен: `SITE=example.com bash install.sh` и добавить `APP_URL=https://example.com/` в `/etc/glas-bot.env`. Ссылки бота по умолчанию ведут на GitHub Pages: из РФ сайт на DigitalOcean не загружается (проверено 2 января 2027 года).
+
+## Поддержка проекта
+
+`/donate` (или `t.me/<бот>?start=donate`): любая сумма в звёздах, код подписки не выдаётся. Вернуть: `/refundgift <номер>`. Ссылка на криптовалюту задаётся `CRYPTO_URL`, пустое значение убирает кнопку. На странице `bible-reels/sponsor.html` ссылка записана отдельно.

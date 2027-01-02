@@ -29,6 +29,8 @@ PLANS = {
              "rub": int(os.environ.get("RUB_YEAR") or 1490), "offer": os.environ.get("LAVA_OFFER_YEAR", "")},
 }
 LAVA_KEY = os.environ.get("LAVA_API_KEY", "")
+CRYPTO_URL = os.environ.get("CRYPTO_URL", "https://nowpayments.io/donation/BenDover_kys")  # пусто - без кнопки
+GIFTS, GIFT_MAX = (50, 100, 250, 500), 10000
 EMAIL = re.compile(r"[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}")
 HOUR = 3600
 log = logging.getLogger("glas")
@@ -50,6 +52,10 @@ class Store:
         self.db.execute("""CREATE TABLE IF NOT EXISTS invoices(
             id TEXT PRIMARY KEY, user_id INTEGER NOT NULL, plan TEXT NOT NULL, price REAL NOT NULL, url TEXT NOT NULL,
             created INTEGER NOT NULL, checked INTEGER NOT NULL DEFAULT 0, status TEXT NOT NULL DEFAULT 'open')""")
+        # Добровольная поддержка: кодов не даёт, поэтому отдельно от заказов
+        self.db.execute("""CREATE TABLE IF NOT EXISTS gifts(
+            id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL, amount INTEGER NOT NULL,
+            charge TEXT UNIQUE NOT NULL, created INTEGER NOT NULL, refunded INTEGER NOT NULL DEFAULT 0)""")
         # Кто и когда впервые нажал «Старт», только для /stats. Прежних покупателей добавляем по дате первой покупки.
         with self.db:
             self.db.execute("CREATE TABLE IF NOT EXISTS visitors(user_id INTEGER PRIMARY KEY, first INTEGER NOT NULL)")
@@ -73,6 +79,13 @@ class Store:
             cur = self.db.execute("INSERT INTO orders(user_id, plan, amount, currency, charge, until, created) VALUES(?,?,?,?,?,?,?)",
                                   (user_id, plan, amount, currency, charge, until, now))
             return cur.lastrowid, until
+
+    def add_gift(self, user_id, amount, charge, now=None):
+        """Номер подарка и True, если он новый."""
+        with self.db:
+            new = self.db.execute("INSERT OR IGNORE INTO gifts(user_id, amount, charge, created) VALUES(?,?,?,?)",
+                                  (user_id, amount, charge, int(now or time.time()))).rowcount == 1
+        return self.db.execute("SELECT id FROM gifts WHERE charge=?", (charge,)).fetchone()[0], new
 
     def latest(self, user_id):
         return self.db.execute("SELECT id, until FROM orders WHERE user_id=? AND refunded=0 ORDER BY until DESC LIMIT 1",
@@ -128,13 +141,16 @@ def code_message(ctx, order):
 
 async def start(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     ctx.bot_data["store"].visit(update.effective_user.id)
+    if ctx.args == ["donate"]:
+        return await donate(update, ctx)
     if ctx.args == ["sponsor"]:  # кнопка на странице для спонсора
+        ctx.user_data.clear()
         ctx.user_data["help"] = True
-        ctx.user_data.pop("plan", None)
         return await update.effective_message.reply_text("Здравствуйте! Напишите следующим сообщением, чем хотите помочь или что хотите узнать. Разработчик ответит в этом чате.")
     rows = [[InlineKeyboardButton(f"{p['name']}: {p['stars']} ⭐", callback_data=f"buy:{k}")]
             + ([InlineKeyboardButton(f"{p['name']}: {p['rub']} ₽, СБП", callback_data=f"sbp:{k}")] if sbp_on(k) else [])
             for k, p in PLANS.items()]
+    rows.append([InlineKeyboardButton("Поддержать проект", callback_data="gift:menu")])
     rows.append([InlineKeyboardButton("Открыть приложение", url=APP_URL)])
     await update.effective_message.reply_text(
         "Это бот приложения «Глас»: Библия в ленте.\n\nВся Библия и псалмы бесплатны. Подписка добавляет подборки псалмов, "
@@ -154,6 +170,41 @@ async def buy(update: Update, ctx):
                                payload=plan, currency="XTR", prices=[LabeledPrice(p["name"], p["stars"])], provider_token="")
 
 
+async def donate(update: Update, ctx):
+    """/donate - добровольная поддержка, сумма любая."""
+    stars = [InlineKeyboardButton(f"{n} ⭐", callback_data=f"gift:{n}") for n in GIFTS]
+    rows = [stars[:2], stars[2:], [InlineKeyboardButton("Своя сумма в звёздах", callback_data="gift:own")]]
+    crypto = ""
+    if CRYPTO_URL:
+        rows.append([InlineKeyboardButton("Криптовалютой", url=CRYPTO_URL)])
+        crypto = "\n\n<b>Криптовалютой.</b> Перевод приходит почти сразу, обычно после подтверждения сети, и сразу идёт на разработку."
+    await update.effective_message.reply_html(
+        "Спасибо, что хотите помочь «Гласу»! Все деньги идут на разработку приложения.\n\n"
+        "<b>Звёздами.</b> Сумма любая. Честно: вывести звёзды мы сможем примерно через 3 недели, таковы правила Telegram." + crypto +
+        "\n\nЭто добровольная помощь, код подписки за неё не приходит. Подписка оформляется отдельно: /start",
+        reply_markup=InlineKeyboardMarkup(rows))
+
+
+async def send_gift_invoice(ctx, user_id, amount):
+    await ctx.bot.send_invoice(user_id, title="Поддержать «Глас»",
+                               description="Добровольная помощь на разработку. Вывести звёзды мы сможем примерно через 3 недели.",
+                               payload="gift", currency="XTR", prices=[LabeledPrice("Поддержка", amount)], provider_token="")
+
+
+async def gift(update: Update, ctx):
+    q = update.callback_query
+    await q.answer()
+    what = q.data.split(":")[1]
+    if what == "menu":
+        return await donate(update, ctx)
+    if what == "own":
+        ctx.user_data.clear()
+        ctx.user_data["gift"] = True
+        return await ctx.bot.send_message(q.from_user.id, f"Напишите число звёзд, от 1 до {GIFT_MAX}.")
+    if what.isdigit() and int(what) in GIFTS:
+        await send_gift_invoice(ctx, q.from_user.id, int(what))
+
+
 async def sbp(update: Update, ctx):
     """Нажали «СБП»: нужна почта (её требует lava.top для чека и доступа), потом ссылка."""
     q = update.callback_query
@@ -164,8 +215,8 @@ async def sbp(update: Update, ctx):
     email = ctx.bot_data["store"].email(q.from_user.id)
     if email:
         return await send_link(ctx, q.from_user.id, plan, email)
+    ctx.user_data.clear()
     ctx.user_data["plan"] = plan
-    ctx.user_data.pop("help", None)
     await ctx.bot.send_message(q.from_user.id, "Напишите вашу почту: платёжный сервис lava.top пришлёт на неё подтверждение оплаты.")
 
 
@@ -175,8 +226,14 @@ async def got_text(update: Update, ctx):
         user = update.effective_user
         await ctx.bot.send_message(OWNER, f"Вопрос от {user.full_name} (ID {user.id}):\n\n{text[:3000]}\n\nОтветить: /reply {user.id} текст")
         return await update.message.reply_text("Передали. Ответ придёт в этот чат.")
+    if ctx.user_data.get("gift"):
+        number = re.sub(r"[\s⭐️]", "", text)
+        if not re.fullmatch(r"[0-9]{1,5}", number) or not 1 <= int(number) <= GIFT_MAX:
+            return await update.message.reply_text(f"Нужно число от 1 до {GIFT_MAX}, например 70. Передумали: /start")
+        del ctx.user_data["gift"]
+        return await send_gift_invoice(ctx, update.effective_user.id, int(number))
     if not plan:
-        return await update.message.reply_text("Оформить подписку: /start\nПовторить код: /mycode\nПомощь с оплатой: /paysupport")
+        return await update.message.reply_text("Оформить подписку: /start\nПоддержать проект: /donate\nПовторить код: /mycode\nПомощь с оплатой: /paysupport")
     if len(text) > 200 or not EMAIL.fullmatch(text):
         return await update.message.reply_text("Не похоже на почту. Пример: ivan@mail.ru")
     del ctx.user_data["plan"]
@@ -286,12 +343,22 @@ async def poll(app):
 async def precheckout(update: Update, ctx):
     q = update.pre_checkout_query
     p = PLANS.get(q.invoice_payload)
-    ok = bool(p) and q.currency == "XTR" and q.total_amount == p["stars"]
+    right = 1 <= q.total_amount <= GIFT_MAX if q.invoice_payload == "gift" else bool(p) and q.total_amount == p["stars"]
+    ok = q.currency == "XTR" and right
     await q.answer(ok=ok, error_message=None if ok else "Цена изменилась. Отправьте /start и попробуйте снова.")
 
 
 async def paid(update: Update, ctx):
     pay, user = update.message.successful_payment, update.effective_user
+    if pay.invoice_payload == "gift":
+        num, new = ctx.bot_data["store"].add_gift(user.id, pay.total_amount, pay.telegram_payment_charge_id)
+        if new:
+            await update.message.reply_text(f"Спасибо! Вы поддержали «Глас» на {pay.total_amount} ⭐. Они пойдут на разработку, когда Telegram разрешит вывод, примерно через 3 недели.")
+            try:
+                await ctx.bot.send_message(OWNER, f"Поддержка №{num}: {pay.total_amount} ⭐\nВернуть: /refundgift {num}")
+            except TelegramError:
+                log.warning("не удалось сообщить владельцу о поддержке %s", num)
+        return
     order = ctx.bot_data["store"].add(user.id, pay.invoice_payload, pay.total_amount, "XTR", pay.telegram_payment_charge_id)
     text, kb = code_message(ctx, order)
     await update.message.reply_html(text, reply_markup=kb)
@@ -313,6 +380,7 @@ async def mycode(update: Update, ctx):
 async def support(update: Update, ctx):
     who = f"Напишите {escape(SUPPORT)}" if SUPPORT else "Опишите проблему следующим сообщением"
     if not SUPPORT:
+        ctx.user_data.clear()
         ctx.user_data["help"] = True
     await update.message.reply_html(f"{who} и укажите дату оплаты. Если доступ не заработал, вернём деньги.\n"
                                     f"Ваш ID: <code>{update.effective_user.id}</code>")
@@ -370,6 +438,20 @@ async def refund(update: Update, ctx):
 
 
 @owner_only
+async def refund_gift(update: Update, ctx):
+    """/refundgift 3 - вернуть звёзды, подаренные на разработку."""
+    db = ctx.bot_data["store"].db
+    num = ctx.args[0] if ctx.args else ""
+    row = db.execute("SELECT user_id, charge FROM gifts WHERE id=? AND refunded=0", (num,)).fetchone()
+    if not row:
+        return await update.message.reply_text("Нет такой поддержки или она уже возвращена. Пример: /refundgift 3")
+    await ctx.bot.refund_star_payment(*row)
+    with db:
+        db.execute("UPDATE gifts SET refunded=1 WHERE id=?", (num,))
+    await update.message.reply_text("Звёзды возвращены.")
+
+
+@owner_only
 async def stats(update: Update, ctx):
     """Сводка без владельца: его пробные покупки исказили бы цифры."""
     db, now = ctx.bot_data["store"].db, int(time.time())
@@ -389,9 +471,11 @@ async def stats(update: Update, ctx):
         f"Подписка действует: {one(f'SELECT COUNT(DISTINCT user_id) {paid_by} AND until>?', OWNER, now)} чел.", "",
         f"Покупки за всё время: {money(0)}",
         f"Покупки за 30 дней: {money(now - 30 * codes.DAY)}",
+        "Поддержка проекта: {} шт. на {} ⭐".format(*db.execute(
+            "SELECT COUNT(*), COALESCE(SUM(amount), 0) FROM gifts WHERE refunded=0 AND user_id<>?", (OWNER,)).fetchone()),
         f"Возвраты: {one('SELECT COUNT(*) FROM orders WHERE charge IS NOT NULL AND refunded=1 AND user_id<>?', OWNER)}",
         f"Кодов выдано вручную: {one('SELECT COUNT(*) FROM orders WHERE charge IS NULL')}", "",
-        "Твои действия не считаются. Сколько людей открывают само приложение, бот не видит."]))
+        "Твои действия не считаются, криптовалюта тоже: смотри её в NOWPayments. Сколько людей открывают само приложение, бот не видит."]))
 
 
 @owner_only
@@ -438,9 +522,10 @@ def main():
     except OSError:
         log.exception("не удалось выложить список отключённых кодов")
     private = filters.ChatType.PRIVATE
-    for name, fn in dict(start=start, mycode=mycode, paysupport=support, terms=terms, email=email_cmd, code=give, refund=refund, stats=stats, reply=reply, pubkey=pubkey).items():
+    for name, fn in dict(start=start, donate=donate, refundgift=refund_gift, mycode=mycode, paysupport=support, terms=terms, email=email_cmd, code=give, refund=refund, stats=stats, reply=reply, pubkey=pubkey).items():
         app.add_handler(CommandHandler(name, fn, private))
     app.add_handler(CallbackQueryHandler(buy, r"^buy:"))
+    app.add_handler(CallbackQueryHandler(gift, r"^gift:"))
     app.add_handler(CallbackQueryHandler(sbp, r"^sbp:"))
     app.add_handler(CallbackQueryHandler(check, r"^chk:"))
     app.add_handler(PreCheckoutQueryHandler(precheckout))
