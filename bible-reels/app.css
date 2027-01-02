@@ -103,3 +103,5 @@ dialog .btn{margin-top:10px}
 #toast{position:fixed;left:50%;bottom:calc(var(--tabs) + 16px);transform:translateX(-50%);background:#12263a;color:#fff;padding:11px 18px;border-radius:14px;font-size:15px;width:max-content;max-width:88vw;opacity:0;pointer-events:none;transition:opacity .2s}
 #toast.on{opacity:1}
 @media(max-height:600px){.foot{height:auto;padding-top:10px}.verse{padding-top:66px}.rail{flex-direction:row;flex-wrap:wrap;max-width:110px}.hint{display:none}}
+
+.steps{margin:0 0 8px;padding-left:1.4em;line-height:1.5}.steps li{margin:0 0 8px;padding-left:4px}

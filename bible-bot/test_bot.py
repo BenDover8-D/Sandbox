@@ -269,7 +269,16 @@ class TributeTest(BotTest):
 
     def test_button_shows_total(self):
         self.assertEqual([bot.shop_price({"price": p, "currency": c}) for p, c in [(150.0, "RUB"), (1130.0, "RUB"), (150.0, "USD")]],
-                         ["197 ₽", "1479 ₽", "от 150 $"])
+                         ["200 ₽", "1500 ₽", "от 150 $"])
+
+    def test_install_help(self):
+        for q in (None, NS(answer=AsyncMock())):
+            u = NS(callback_query=q, effective_message=NS(reply_html=AsyncMock()))
+            asyncio.run(bot.install(u, self.ctx))
+            t = u.effective_message.reply_html.call_args.args[0]
+            for want in ("iPhone", "Android", bot.APP_URL):
+                self.assertIn(want, t)
+            self.assertLess(len(t), 4096)
 
     def test_http_signature(self):
         got = []

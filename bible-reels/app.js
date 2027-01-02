@@ -279,6 +279,17 @@ const pages = {
     $('#sh').onclick = () => share('Чем христианство отличается от иудаизма и ислама', 'Глас', '#/faiths');
   },
 
+  install() {
+    const url = location.href.split('#')[0];
+    page.innerHTML = `${bar('#/me')}<h1>На рабочий стол</h1><p class="sub">Иконка откроет приложение сразу на весь экран, и читать можно без интернета.</p>
+      <h2>iPhone</h2><ol class="steps"><li>Откройте приложение в Safari. Если вы зашли из Telegram, скопируйте ссылку кнопкой ниже и вставьте её в Safari.</li>
+      <li>Нажмите «Поделиться», это квадрат со стрелкой вверх. Если его не видно, нажмите «•••».</li><li>Прокрутите список и выберите «На экран „Домой“».</li><li>Нажмите «Добавить».</li></ol>
+      <h2>Android</h2><ol class="steps"><li>Откройте приложение в Chrome.</li><li>Нажмите ⋮ справа вверху.</li><li>Выберите «Добавить на главный экран» или «Установить приложение».</li><li>Подтвердите.</li></ol>
+      <button class="btn" id="cp">Скопировать ссылку</button>
+      <h2>Если есть код подписки</h2><p class="sub">Сначала добавьте иконку, откройте приложение с неё и вставьте код там. На iPhone подписка и закладки из Safari на иконку не переносятся.</p>`;
+    $('#cp').onclick = async () => { try { await navigator.clipboard.writeText(url); toast('Ссылка скопирована'); } catch { toast(url); } };
+  },
+
   set(i) {
     const s = feed.sets[i]; if (!s) return pages.psalms();
     if (!s.free && !pay.active()) return SHOP.store ? pages.psalms() : pages.pro();
@@ -296,6 +307,7 @@ const pages = {
       ${native ? `<h2>Стих дня</h2><p class="sub">${state.daily ? `Уведомление каждый день в ${state.daily}` : 'Один стих в день уведомлением'}</p>
       <form class="field" id="daily"><input type="time" id="at" value="${state.daily ?? '08:00'}" aria-label="Время уведомления" required><button class="btn" style="width:auto;min-height:48px">${state.daily ? 'Изменить' : 'Включить'}</button></form>
       ${state.daily ? '<button class="btn alt" id="nodaily">Выключить</button>' : ''}` : ''}
+      ${native || SHOP.store || matchMedia('(display-mode: standalone)').matches || navigator.standalone ? '' : '<ul class="rows"><li><a href="#/install"><span>Как добавить на рабочий стол<small>iPhone и Android</small></span></a></li></ul>'}
       <h2>Планы чтения</h2><ul class="rows">${Object.entries(PLANS).filter(([, p]) => p.free || !SHOP.store).map(([id, p]) => plan(id, p.t, p.d, p.steps.length, p.free)).join('')}</ul>
       ${native ? '' : `<h2>Без интернета</h2><p class="sub">Псалтирь и лента уже на устройстве. Открытые книги сохраняются сами.</p>
       <button class="btn alt" id="dl">${pro ? '' : icon('lock')}Скачать всю Библию</button>`}
@@ -411,7 +423,7 @@ async function route() {
   hush(); if (sheet.open) sheet.close();
   $('#toast').classList.remove('on');
   const isFeed = !name;
-  const tab = name === 'read' ? (+a[0] === PS ? 'psalms' : 'bible') : { set: 'psalms', plan: 'me', pro: 'me', code: 'me', faiths: 'bible' }[name] ?? name;
+  const tab = name === 'read' ? (+a[0] === PS ? 'psalms' : 'bible') : { set: 'psalms', plan: 'me', pro: 'me', code: 'me', install: 'me', faiths: 'bible' }[name] ?? name;
   $('#tabs').innerHTML = TABS.map(([h, t, i]) => `<a href="#/${h}" ${h === tab ? 'aria-current="page"' : ''}>${icon(i)}${t}</a>`).join('');
   const at = lastPos;
   $('#feed').hidden = !isFeed; page.hidden = isFeed; page.onclick = null;
@@ -428,6 +440,7 @@ async function route() {
     else if (name === 'set') pages.set(+a[0]);
     else if (name === 'plan') pages.plan(a[0]);
     else if (name === 'faiths') pages.faiths();
+    else if (name === 'install') pages.install();
     else if (name === 'code' && !SHOP.store) { pages.pro(); await redeem(a[0] || ''); }
     else (['psalms', 'me', 'pro'].includes(name) ? pages[name] : pages.bible)();
   } catch (e) {

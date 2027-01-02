@@ -33,8 +33,8 @@ LAVA_KEY = os.environ.get("LAVA_API_KEY", "")
 TRIBUTE_KEY = os.environ.get("TRIBUTE_API_KEY", "")
 TRIBUTE_PORT = int(os.environ.get("TRIBUTE_PORT") or 8081)
 TRIBUTE_DONATE = os.environ.get("TRIBUTE_DONATE", "https://t.me/tribute/app?startapp=dY2T")
-# Tribute добавляет сбор с покупателя, а в API итога нет. Здесь цена товара и итог, который видит покупатель
-TRIBUTE_TOTALS = dict(pair.split(":") for pair in (os.environ.get("TRIBUTE_TOTALS") or "150:197,1130:1479").split(","))
+# Tribute добавляет сбор с покупателя, а в API итога нет. Здесь цена товара и итог для кнопки, округлённый вверх
+TRIBUTE_TOTALS = dict(pair.split(":") for pair in (os.environ.get("TRIBUTE_TOTALS") or "150:200,1130:1500").split(","))
 SIGNS = {"XTR": "⭐", "RUB": "₽", "USD": "$", "EUR": "€"}
 # Цена месяца и года: по ней считаем срок за поддержку
 PRICES = {"XTR": (PLANS["month"]["stars"], PLANS["year"]["stars"]), "RUB": (PLANS["month"]["rub"], PLANS["year"]["rub"]),
@@ -195,6 +195,7 @@ async def start(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
             for k, p in PLANS.items()]
     rows.append([InlineKeyboardButton("Поддержать проект", callback_data="gift:menu")])
     rows.append([InlineKeyboardButton("Открыть приложение", url=APP_URL)])
+    rows.append([InlineKeyboardButton("Как добавить на рабочий стол", callback_data="install")])
     await update.effective_message.reply_text(
         "Это бот приложения «Глас»: Библия в ленте.\n\nВся Библия и псалмы бесплатны. Подписка добавляет подборки псалмов, "
         "озвучку псалмов целиком, план по кафизмам и скачивание всей Библии.\n\nОплата разовая, сама не продлевается."
@@ -481,6 +482,29 @@ async def mycode(update: Update, ctx):
     await update.message.reply_html(text, reply_markup=kb)
 
 
+async def install(update: Update, ctx):
+    """Кнопка в /start и команда /install."""
+    if update.callback_query:
+        await update.callback_query.answer()
+    await update.effective_message.reply_html(
+        "<b>Как добавить «Глас» на рабочий стол</b>\n"
+        "Иконка откроет приложение сразу на весь экран, и читать можно без интернета.\n\n"
+        f"Ссылка на приложение (нажмите, чтобы скопировать):\n<code>{APP_URL}</code>\n\n"
+        "<b>iPhone</b>\n"
+        "1. Откройте ссылку в Safari. Если она открылась внутри Telegram, скопируйте её и вставьте в Safari.\n"
+        "2. Нажмите «Поделиться», это квадрат со стрелкой вверх. Если его не видно, нажмите «•••».\n"
+        "3. Прокрутите список и выберите «На экран „Домой“».\n"
+        "4. Нажмите «Добавить».\n\n"
+        "<b>Android</b>\n"
+        "1. Откройте ссылку в Chrome.\n"
+        "2. Нажмите ⋮ справа вверху.\n"
+        "3. Выберите «Добавить на главный экран» или «Установить приложение».\n"
+        "4. Подтвердите.\n\n"
+        "<b>Есть код подписки?</b> Сначала добавьте иконку, откройте приложение с неё и вставьте код там: «Моё» → «Что даёт подписка». "
+        "На iPhone подписка и закладки из Safari на иконку не переносятся.",
+        disable_web_page_preview=True, reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("Открыть приложение", url=APP_URL)]]))
+
+
 async def support(update: Update, ctx):
     who = f"Напишите {escape(SUPPORT)}" if SUPPORT else "Опишите проблему следующим сообщением"
     if not SUPPORT:
@@ -598,9 +622,10 @@ def main():
     except OSError:
         log.exception("не удалось выложить список отключённых кодов")
     private = filters.ChatType.PRIVATE
-    for name, fn in dict(start=start, donate=donate, mycode=mycode, paysupport=support, terms=terms, email=email_cmd, refund=refund, stats=stats, reply=reply, pubkey=pubkey).items():
+    for name, fn in dict(start=start, donate=donate, mycode=mycode, install=install, paysupport=support, terms=terms, email=email_cmd, refund=refund, stats=stats, reply=reply, pubkey=pubkey).items():
         app.add_handler(CommandHandler(name, fn, private))
     app.add_handler(CallbackQueryHandler(buy, r"^buy:"))
+    app.add_handler(CallbackQueryHandler(install, r"^install$"))
     app.add_handler(CallbackQueryHandler(gift, r"^gift:"))
     app.add_handler(CallbackQueryHandler(sbp, r"^sbp:"))
     app.add_handler(CallbackQueryHandler(check, r"^chk:"))
