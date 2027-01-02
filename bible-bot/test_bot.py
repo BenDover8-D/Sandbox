@@ -249,7 +249,8 @@ class TributeTest(BotTest):
         self.assertIn("в платёжном кабинете", u.message.reply_text.call_args.args[0])
 
     def test_plan_names(self):
-        for name, want in [("Глас: месяц", "month"), ("ГЛАС 1 год", "year"), ("Глас: 12 месяцев", None), ("Месяц", None), ("Глас: месяц и год", None), (None, None)]:
+        for name, want in [("Глас: месяц", "month"), ("ГЛАС 1 год", "year"), ("Глас: 12 месяцев", None), ("Подписка на 30 дней в приложении «Глас»", "month"),
+                           ("Подписка на 365 дней в приложении «Глас»", "year"), ("Глас на 130 дней", None), ("Месяц", None), ("Глас: месяц и год", None), (None, None)]:
             self.assertEqual(tribute.plan_of(name), want, name)
 
     def test_products_become_buttons(self):

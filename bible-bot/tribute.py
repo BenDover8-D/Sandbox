@@ -18,8 +18,8 @@ def signed(key, body, signature):
 
 
 def plan_of(name):
-    """Срок узнаём по слову в названии товара: «Глас: месяц» или «Глас: год»."""
-    found = {plan for word, plan in (("месяц", "month"), ("год", "year")) if re.search(rf"\b{word}\b", (name or "").lower())}
+    """Срок узнаём по названию товара: «Глас: месяц», «Глас: год» или «Подписка на 30 (365) дней … «Глас»»."""
+    found = {plan for word, plan in (("месяц", "month"), (r"30\s+дней", "month"), ("год", "year"), (r"365\s+дней", "year")) if re.search(rf"\b{word}\b", (name or "").lower())}
     return found.pop() if "глас" in (name or "").lower() and len(found) == 1 else None
 
 
