@@ -197,7 +197,7 @@ async def start(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     rows.append([InlineKeyboardButton("Открыть приложение", url=APP_URL)])
     rows.append([InlineKeyboardButton("Как добавить на рабочий стол", callback_data="install")])
     await update.effective_message.reply_text(
-        "Это бот приложения «Глас»: Библия в ленте.\n\nВся Библия и псалмы бесплатны. Подписка добавляет подборки псалмов, "
+        "Это бот приложения «Глас»: Библия в ленте.\n\nВся Библия и псалмы бесплатны. Подписка добавляет Книгу Еноха, подборки псалмов, "
         "озвучку псалмов целиком, план по кафизмам и скачивание всей Библии.\n\nОплата разовая, сама не продлевается."
         + ("\n\nОплата деньгами идёт через Tribute, код бот пришлёт сюда сам." if shop else ""),
         reply_markup=InlineKeyboardMarkup(rows))

@@ -246,17 +246,23 @@ reel.addEventListener('click', e => {
 
 /* ---------- Страницы ---------- */
 const page = $('#page');
+/** Апокрифы открыты только по подписке. В магазинной версии подписки нет, поэтому там нет и их. */
+const closed = b => b.k === 2 && (SHOP.store || !pay.active());
+function sellBook(b) {
+  if (SHOP.store) return pages.bible();
+  pages.pro(); toast(`${b.t} открывается по подписке`, 4000);
+}
 const proTag = () => (pay.active() ? '' : `<span class="end">${icon('lock')}</span>`);
 
 const pages = {
   bible() {
     const last = state.last;
     const list = q => {
-      const row = b => `<li><a href="#/bible/${b.n}"><span>${esc(b.t)}</span><span class="end">${b.c}</span></a></li>`;
+      const row = b => `<li><a href="#/bible/${b.n}"><span>${esc(b.t)}</span>${closed(b) ? proTag() : `<span class="end">${b.c}</span>`}</a></li>`;
       const ok = b => (b.t + ' ' + b.a).toLowerCase().includes(q);
       const part = (t, bs) => (bs.length ? `<h2>${t}</h2><ul class="rows">${bs.map(row).join('')}</ul>` : '');
       const of = f => index.books.filter(b => f(b) && ok(b));
-      return part('Новый Завет', of(b => !b.k && b.n > 39)) + part('Ветхий Завет', of(b => b.n < 40)) + part('Неканонические книги', of(b => b.k === 1)) + part('Апокрифы', of(b => b.k === 2))
+      return part('Новый Завет', of(b => !b.k && b.n > 39)) + part('Ветхий Завет', of(b => b.n < 40)) + part('Неканонические книги', of(b => b.k === 1)) + part('Апокрифы', of(b => b.k === 2 && !SHOP.store))
         || '<p class="empty">Такой книги нет. Попробуйте «Ин 3:16» или «Псалом 50».</p>';
     };
     page.innerHTML = `<h1>Библия</h1><p class="sub">Синодальный перевод, 77 книг</p>
@@ -274,12 +280,14 @@ const pages = {
   book(n) {
     const b = info(n); if (!b) return pages.bible();
     if (n === PS) return pages.psalms();
+    if (closed(b)) return sellBook(b);
     page.innerHTML = `${bar('#/bible')}<h1>${esc(b.t)}</h1><p class="sub">${KIND[b.k] ?? 'Выберите главу'}</p><div class="grid">${Array.from({ length: b.c }, (_, i) =>
       `<a href="${readUrl(n, i + 1)}" class="${state.read[`${n}:${i + 1}`] ? 'done' : ''}" ${i >= (b.o ?? 999) ? `aria-label="${num(n, i + 1)}"` : ''}>${i >= (b.o ?? 999) ? `отд. ${i - 49}` : i + 1}</a>`).join('')}</div>`;
   },
 
   async read(b, c, hit) {
     const meta = info(b); if (!meta || !(c >= 1 && c <= meta.c)) return pages.bible();
+    if (closed(meta)) return sellBook(meta);
     const token = route.id, chapter = (await book(b))[c - 1];
     if (token !== route.id) return;
     const [from, to = from] = (hit || '').split('-').map(Number);
@@ -411,7 +419,7 @@ const pages = {
     const on = pay.active();
     page.innerHTML = `<div class="hero">${scene('sea', '0 372 400 246')}<button class="back" id="bk" aria-label="Назад">${icon('back')}</button><h1>${on ? 'Подписка активна' : 'Псалтирь всегда с вами'}</h1></div>
       <p>Вся Библия, лента и каждый псалом бесплатны и без рекламы. Подписка добавляет удобства и поддерживает проект.</p>
-      <ul class="rows">${[['Псалмы вслух', 'Пока голосом телефона, записи чтецов появятся позже'], ['Подборки псалмов', 'Когда тревожно, перед сном, в благодарность'], ['Псалтирь по кафизмам', 'План чтения на 20 дней'], ['Вся Библия без интернета', 'Скачать одной кнопкой']]
+      <ul class="rows">${[['Псалмы вслух', '70 псалмов голосом автора, остальные пока голосом телефона'], ['Книга Еноха', 'Древний апокриф, который цитирует апостол Иуда'], ['Подборки псалмов', 'Когда тревожно, перед сном, в благодарность'], ['Псалтирь по кафизмам', 'План чтения на 20 дней'], ['Вся Библия без интернета', 'Скачать одной кнопкой']]
         .map(([t, d]) => `<li><span class="go">${icon('check')}<span>${t}<small>${d}</small></span></span></li>`).join('')}</ul>
       ${on ? `<p>Действует до ${new Date(state.pro.until).toLocaleDateString('ru-RU')}.</p>` : ''}
       ${pay.TEST ? (on ? '<button class="btn alt" id="off">Отключить тестовую подписку</button>' : `<fieldset class="plans"><legend class="note">Выберите срок</legend>${pay.PLANS.map((p, i) =>

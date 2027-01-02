@@ -12,7 +12,7 @@ const run = expression => new Promise((ok, no) => {
 let bad = 0;
 const ok = (name, v) => { console.log(v ? 'ok  ' : 'FAIL', name); if (!v) bad++; };
 ok('лента', await run("return document.querySelectorAll('.card').length > 0"));
-ok('Енох без интернета', await run("location.hash='#/read/78/60'; await wait(800); return document.querySelector('#page').innerText.includes('отдел 10')"));
+ok('Еноха в магазинной версии нет', await run("location.hash='#/read/78/60'; await wait(800); return !document.querySelector('#page').innerText.includes('отдел 10') && !document.querySelector('#page').innerText.includes('Апокрифы')"));
 const me = await run("location.hash='#/me'; await wait(500); return document.querySelector('#page').innerText");
 ok('нет продажи в обход магазина', !/подписк|telegram|код/i.test(me));
 ok('есть стих дня', me.includes('Стих дня'));
