@@ -43,9 +43,9 @@ def make(key, serial: int, until: int) -> str:
     return b64(body + _sign(key, body))
 
 
-def sign_link(key, data: dict) -> str:
-    """Подпись ссылки на оплату: pay.html откроет только адрес, который выдал бот."""
-    body = b"pay:" + json.dumps(data, ensure_ascii=False, separators=(",", ":")).encode()
+def sign_link(key, data: dict, kind="pay") -> str:
+    """Подписанные данные: pay - ссылка на оплату для pay.html, rev - список отключённых кодов."""
+    body = kind.encode() + b":" + json.dumps(data, ensure_ascii=False, separators=(",", ":")).encode()
     return b64(_sign(key, body) + body)
 
 

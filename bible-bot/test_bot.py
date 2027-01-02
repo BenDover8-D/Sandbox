@@ -1,4 +1,5 @@
 import asyncio
+import base64
 import json
 import os
 import tempfile
@@ -73,6 +74,24 @@ class BotTest(unittest.TestCase):
         self.ctx.bot.refund_star_payment.assert_awaited_with(5, "c1")
         self.assertIsNone(self.store.latest(5))
 
+    def test_refund_disables_code(self):
+        bot.PUBLIC = self.dir.name
+        self.addCleanup(setattr, bot, "PUBLIC", "")
+        gift = self.store.add(None, "month", 0, "", None)
+        paid = self.store.add(5, "month", 150, "XTR", "c9")
+        keep = self.store.add(6, "month", 150, "XTR", "c10")
+        self.ctx.bot.refund_star_payment = AsyncMock()
+        for n in (gift[0], paid[0]):
+            self.ctx.args = [str(n)]
+            m = self.msg(uid=1)
+            asyncio.run(bot.refund(m, self.ctx))
+            self.assertIn("отключён", m.message.reply_text.call_args.args[0])
+        self.ctx.bot.refund_star_payment.assert_awaited_once_with(5, "c9")
+        raw = base64.urlsafe_b64decode((t := (Path(self.dir.name) / "revoked.txt").read_text()) + "=" * (-len(t) % 4))
+        self.assertEqual(raw[64:68], b"rev:")
+        self.assertEqual(json.loads(raw[68:])["ids"], [gift[0], paid[0]])
+        self.assertIsNone(self.store.latest(5))
+        self.assertEqual(self.store.latest(6)[0], keep[0])
 
 
 class SbpTest(BotTest):

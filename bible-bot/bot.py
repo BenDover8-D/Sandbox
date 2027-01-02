@@ -20,6 +20,7 @@ import lava
 DATA = Path(os.environ.get("DATA_DIR", Path(__file__).parent / "data"))
 APP_URL = os.environ.get("APP_URL", "https://bendover8-d.github.io/Sandbox/bible-reels/")
 SUPPORT = os.environ.get("SUPPORT", "")
+PUBLIC = os.environ.get("PUBLIC_DIR", "")  # папка, которую раздаёт веб-сервер
 OWNER = int(os.environ.get("OWNER_ID") or 0)
 PLANS = {
     "month": {"name": "Месяц", "days": 30, "stars": int(os.environ.get("STARS_MONTH") or 150),
@@ -87,6 +88,19 @@ class Store:
     def mark(self, inv_id, status="open"):
         with self.db:
             self.db.execute("UPDATE invoices SET status=?, checked=? WHERE id=?", (status, int(time.time()), inv_id))
+
+
+def publish(data):
+    """Выкладывает подписанный список отключённых кодов: приложение сверяется с ним при запуске."""
+    if not PUBLIC:
+        return False
+    now = int(time.time())
+    ids = [r[0] for r in data["store"].db.execute("SELECT id FROM orders WHERE refunded=1 AND until>? ORDER BY id", (now - codes.DAY,))]
+    tmp = Path(PUBLIC) / ".revoked.tmp"
+    tmp.write_text(codes.sign_link(data["key"], {"ids": ids, "t": now}, "rev"))
+    tmp.chmod(0o644)
+    tmp.replace(Path(PUBLIC) / "revoked.txt")
+    return True
 
 
 def date(ts):
@@ -308,24 +322,37 @@ async def give(update: Update, ctx):
     plan = ctx.args[0] if ctx.args else ""
     if plan not in PLANS:
         return await update.message.reply_text("Напишите /code month или /code year")
-    text, kb = code_message(ctx, ctx.bot_data["store"].add(None, plan, 0, "", None))
+    order = ctx.bot_data["store"].add(None, plan, 0, "", None)
+    text, kb = code_message(ctx, order)
     await update.message.reply_html(text, reply_markup=kb)
+    await update.message.reply_text(f"Это код №{order[0]}. Отключить его: /refund {order[0]}")
 
 
 @owner_only
 async def refund(update: Update, ctx):
-    """/refund 12 - вернуть звёзды за покупку №12. Рубли возвращаются в кабинете lava.top."""
+    """/refund 12 - вернуть звёзды за покупку №12 и отключить код. Код, выданный вручную, просто отключается."""
     db = ctx.bot_data["store"].db
     num = ctx.args[0] if ctx.args else ""
-    row = db.execute("SELECT user_id, charge, currency FROM orders WHERE id=? AND refunded=0 AND charge IS NOT NULL", (num,)).fetchone()
+    row = db.execute("SELECT user_id, charge, currency FROM orders WHERE id=? AND refunded=0", (num,)).fetchone()
     if not row:
-        return await update.message.reply_text("Такой оплаченной покупки нет. Пример: /refund 12")
+        return await update.message.reply_text("Такой покупки нет или она уже возвращена. Нужен номер, например: /refund 12")
     if row[2] == "XTR":
         await ctx.bot.refund_star_payment(*row[:2])
     with db:
         db.execute("UPDATE orders SET refunded=1 WHERE id=?", (num,))
-    await update.message.reply_text(("Звёзды возвращены." if row[2] == "XTR" else "Заказ отменён в боте. Рубли верни в кабинете lava.top.")
-                                    + " Уже выданный код доработает до конца своего срока.")
+    done = {"XTR": "Звёзды возвращены.", "RUB": "Заказ отменён в боте. Рубли верни в платёжном кабинете."}.get(row[2], "")
+    try:
+        off = publish(ctx.bot_data)
+    except OSError:
+        log.exception("не удалось обновить список отключённых кодов")
+        off = False
+    await update.message.reply_text(f"{done} " + (f"Код №{num} отключён: приложение закроет доступ, когда его откроют с интернетом." if off else
+                                                  f"Но код №{num} отключить не удалось: он доработает до конца срока."))
+    if row[0] and row[0] != OWNER:
+        try:
+            await ctx.bot.send_message(row[0], f"Покупка №{num} отменена, оплата возвращается. Код этой покупки больше не действует.")
+        except TelegramError:
+            log.warning("не удалось сообщить покупателю о возврате %s", num)
 
 
 @owner_only
@@ -376,6 +403,10 @@ def main():
 
     app = Application.builder().token(os.environ["BOT_TOKEN"]).post_init(started).post_stop(stopping).build()
     app.bot_data.update(key=codes.load_key(DATA / "key.pem"), store=Store(DATA / "orders.db"), lava=lava.Lava(LAVA_KEY), lock=asyncio.Lock())
+    try:
+        publish(app.bot_data)
+    except OSError:
+        log.exception("не удалось выложить список отключённых кодов")
     private = filters.ChatType.PRIVATE
     for name, fn in dict(start=start, mycode=mycode, paysupport=support, terms=terms, email=email_cmd, code=give, refund=refund, stats=stats, reply=reply, pubkey=pubkey).items():
         app.add_handler(CommandHandler(name, fn, private))

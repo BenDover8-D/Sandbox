@@ -4,7 +4,7 @@
 # Повторный запуск обновляет код, настройки и ключ не трогает.
 set -euo pipefail
 SRC=${SRC:-https://raw.githubusercontent.com/BenDover8-D/Sandbox/claude/confident-ptolemy-mp4z22/bible-bot}
-APP=/opt/glas-bot DATA=/var/lib/glas-bot ENV=/etc/glas-bot.env
+APP=/opt/glas-bot DATA=/var/lib/glas-bot PUB=/var/lib/glas-public ENV=/etc/glas-bot.env
 say() { printf '\n== %s\n' "$*"; }
 [ "$(id -u)" = 0 ] || { echo "Запусти от root"; exit 1; }
 
@@ -40,7 +40,7 @@ apt-get -o DPkg::Lock::Timeout=600 -qq -y install python3-venv ca-certificates c
 
 say "Скачиваю бота"
 id glas >/dev/null 2>&1 || useradd --system --home-dir "$DATA" --shell /usr/sbin/nologin glas
-install -d -m 755 "$APP"; install -d -m 700 -o glas -g glas "$DATA"
+install -d -m 755 "$APP"; install -d -m 700 -o glas -g glas "$DATA"; install -d -m 755 -o glas -g glas "$PUB"
 TMP=$(mktemp -d); trap 'rm -rf "$TMP"' EXIT
 for f in bot.py codes.py lava.py requirements.txt; do curl -fsSL --retry 3 "$SRC/$f" -o "$TMP/$f"; done
 install -m 644 "$TMP"/* "$APP/"
@@ -59,7 +59,7 @@ StartLimitIntervalSec=0
 User=glas
 WorkingDirectory=$APP
 EnvironmentFile=$ENV
-Environment=PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
+Environment=PUBLIC_DIR=$PUB PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
 ExecStart=$APP/venv/bin/python bot.py
 Restart=always
 RestartSec=10
@@ -67,7 +67,7 @@ NoNewPrivileges=yes
 ProtectSystem=strict
 ProtectHome=yes
 PrivateTmp=yes
-ReadWritePaths=$DATA
+ReadWritePaths=$DATA $PUB
 
 [Install]
 WantedBy=multi-user.target
@@ -77,6 +77,28 @@ systemctl enable -q glas-bot
 systemctl restart glas-bot
 sleep 8
 if systemctl is-active -q glas-bot && [ -s "$DATA/key.pem" ]; then
+  # Веб-сервер раздаёт только список отключённых кодов. Бот работает и без него.
+  IP=$(ip -4 route get 1.1.1.1 | sed -n 's/.* src \([0-9.]*\).*/\1/p')
+  SITE=${SITE:-${IP//./-}.sslip.io}
+  say "Настраиваю отключение кодов: $SITE"
+  if apt-get -o DPkg::Lock::Timeout=600 -qq -y install caddy >/dev/null; then
+    cat >/etc/caddy/Caddyfile <<CADDY
+$SITE {
+	root * $PUB
+	header Access-Control-Allow-Origin *
+	header Cache-Control no-store
+	handle /revoked.txt {
+		file_server
+	}
+	handle {
+		respond 404
+	}
+}
+CADDY
+    systemctl enable -q caddy; systemctl restart caddy || true
+    for _ in $(seq 15); do curl -fsS -m 5 "https://$SITE/revoked.txt" >/dev/null 2>&1 && OFF=1 && break; sleep 4; done
+  fi
+  [ "${OFF:-}" = 1 ] && echo "Отключение кодов работает." || echo "ВНИМАНИЕ: бот работает, но отключение кодов нет. Пришли скриншот."
   say "ГОТОВО: бот работает. Отправь ему в Telegram /start и /pubkey"
 else
   say "Бот не запустился. Пришли эти строки:"

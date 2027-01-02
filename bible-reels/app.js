@@ -340,7 +340,7 @@ async function redeem(code) {
     if (location.hash !== '#/pro') { history.replaceState(null, '', '#/pro'); }
     await route(); return toast('Подписка открыта');
   }
-  openSheet(`<h2>${res === 'old' ? 'Срок кода закончился' : 'Код не подошёл'}</h2><p>${res === 'old' ? 'Оформите подписку снова, придёт новый код.' : 'Скопируйте код из сообщения бота целиком и вставьте ещё раз.'}</p><button class="btn" data-close>Понятно</button>`);
+  openSheet(`<h2>${{ old: 'Срок кода закончился', off: 'Код отключён' }[res] ?? 'Код не подошёл'}</h2><p>${{ old: 'Оформите подписку снова, придёт новый код.', off: 'Оплата по нему возвращена. Если это ошибка, напишите боту: /paysupport' }[res] ?? 'Скопируйте код из сообщения бота целиком и вставьте ещё раз.'}</p><button class="btn" data-close>Понятно</button>`);
 }
 function findRef(q) {
   const m = q.trim().toLowerCase().replace(/ё/g, 'е').replace(/^(\d)-[яе]\s/, '$1 ').match(/^(\d?\s*[а-я][а-я .-]*?)\.?\s*(\d+)?(?:\s*[:.,]\s*(\d+)(?:\s*[-–]\s*(\d+))?)?$/);
@@ -390,7 +390,13 @@ async function route() {
 }
 addEventListener('hashchange', () => { visits++; route(); });
 addEventListener('resize', () => { if (!$('#feed').hidden) reel.scrollTop = lastPos * reel.clientHeight; });
-document.addEventListener('visibilitychange', () => { if (document.hidden) hush(); });
+document.addEventListener('visibilitychange', () => { if (document.hidden) hush(); else syncPro(); });
+let synced = 0;
+async function syncPro() {
+  if (Date.now() - synced < 6e4) return;
+  synced = Date.now();
+  if (await pay.sync()) { await route(); toast('Подписка отключена: оплата возвращена'); }
+}
 
 async function boot() {
   try { [index, feed] = await Promise.all([load('data/index.json'), load('data/feed.json')]); } catch (e) {
@@ -402,6 +408,7 @@ async function boot() {
   await pay.init();
   visits = 1;
   drawTopics(); resetFeed(); await route();
+  syncPro();
 }
 boot();
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(console.error);
