@@ -282,7 +282,7 @@ async def on_tribute(app, name, event_id, p):
     if not user:
         note += (f" Оплачено по почте {mail}. Отправь туда код:\n{codes.make(app.bot_data['key'], *order)}" if days
                  else " Код не отправлен: " + ("валюту или сумму не удалось перевести в дни." if mail else "перевод анонимный."))
-    await tell(app.bot, OWNER, note, reply_markup=refund_button(order[0]))
+    await tell(app.bot, OWNER, "Уведомление владельцу\n" + note)
 
 
 async def donate(update: Update, ctx):
@@ -480,7 +480,8 @@ async def paid(update: Update, ctx):
         await update.message.reply_html(text, reply_markup=kb)
     if OWNER:
         try:
-            await ctx.bot.send_message(OWNER, f"{'Поддержка' if is_gift else 'Покупка'} №{order[0]}: {days_text(days) if is_gift else pay.invoice_payload}, {pay.total_amount} ⭐", reply_markup=refund_button(order[0]))
+            await ctx.bot.send_message(OWNER, f"Уведомление владельцу\n{'Поддержка' if is_gift else 'Покупка'} №{order[0]}: {pay.total_amount} ⭐, "
+                                              + (PLAN_NAMES[pay.invoice_payload] if not is_gift else days_text(days) if days else "без кода"))
         except TelegramError:
             log.warning("не удалось сообщить владельцу о покупке %s", order[0])
 
@@ -546,17 +547,13 @@ def order_row(store, num):
     return row and dict(zip(("id", "user_id", "plan", "amount", "currency", "charge", "until", "created"), row))
 
 
-def refund_button(num):
-    return InlineKeyboardMarkup([[InlineKeyboardButton("Вернуть оплату", callback_data=f"refund:show:{num}")]])
-
-
 async def refund_card(ctx, o, asked, name="", reason=""):
     """Карточка для владельца: решение о возврате принимает только он."""
     who = f"{name} (ID {o['user_id']})".strip() if o["user_id"] else "без аккаунта"
     lines = [f"{'Запрос на возврат' if asked else 'Возврат'}: покупка №{o['id']}", f"Кто: {who}"]
     if o["charge"]:
         lines.append(f"Оплачено: {money_text(o['amount'], o['currency'])}, {PLAN_NAMES.get(o['plan'], o['plan'])}, {date(o['created'])}")
-    lines.append(f"Код действует до {date(o['until'])}")
+    lines.append(f"Код действует до {date(o['until'])}" if o["until"] > o["created"] else "Код не выдавался")
     if reason:
         lines.append(f"\nПричина:\n{reason}")
     yes = "Отключить код"
@@ -645,12 +642,12 @@ async def refund_press(update: Update, ctx):
                 log.warning("возврат %s не прошёл: %s", num, e)
                 return await q.answer(f"Звёзды не вернулись: {e}"[:190], show_alert=True)
     await q.answer()
-    off = cancel_order(ctx.bot_data, num)
+    off, coded = cancel_order(ctx.bot_data, num), o["until"] > o["created"]
     await q.edit_message_text(f"Покупка №{num}. " + ("Звёзды возвращены. " if stars else "") +
-                              (f"Код №{num} деактивирован." if off else
+                              ("" if not coded else f"Код №{num} деактивирован." if off else
                                f"Но код №{num} отключить не удалось: он доработает до конца срока."))
     if o["user_id"] and o["user_id"] != OWNER:
-        await tell(ctx.bot, o["user_id"], f"Покупка №{num} отменена" + (", оплата возвращена" if o["charge"] else "") + ". Ваш код деактивирован.")
+        await tell(ctx.bot, o["user_id"], f"Покупка №{num} отменена" + (", оплата возвращена" if o["charge"] else "") + "." + (" Ваш код деактивирован." if coded else ""))
 
 
 @owner_only

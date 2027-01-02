@@ -78,6 +78,19 @@ class BotTest(unittest.TestCase):
         self.assertIsNone(self.store.latest(5))
         self.assertIn("оплата возвращена. Ваш код деактивирован", self.told(5)[-1])
 
+    def test_owner_notice_has_no_refund_button(self):
+        u = NS(effective_user=NS(id=1), message=NS(reply_text=AsyncMock(), reply_html=AsyncMock(),
+               successful_payment=NS(invoice_payload="gift", total_amount=1, telegram_payment_charge_id="g")))
+        asyncio.run(bot.paid(u, self.ctx))
+        call = self.ctx.bot.send_message.call_args
+        self.assertNotIn("reply_markup", call.kwargs)
+        self.assertIn("без кода", call.args[1])
+        self.assertEqual(len(self.told(1)), 1)
+        self.assertIn("отправлен", self.ask(1, uid=1))  # владелец просит возврат так же, с причиной
+        self.assertIn("Причина", self.told(1)[-1])
+        self.ctx.bot.refund_star_payment.assert_not_called()
+        self.assertNotIn("деактивирован", self.decide("yes", 1).edit_message_text.call_args.args[0])
+
     def test_refund_declined(self):
         n, _ = self.store.add(5, "month", 150, "XTR", "c1")
         self.ask(n)
