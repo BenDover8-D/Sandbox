@@ -44,7 +44,7 @@ curl -H "X-Api-Key: КЛЮЧ" https://gate.lava.top/api/v2/products
 ## Команды
 
 Покупатель: `/start`, `/mycode`, `/email`, `/paysupport`, `/terms`.
-Владелец: `/code month` или `/code year` (код для оплаты рублями), `/refund 12`, `/reply ID текст`, `/stats`, `/pubkey`.
+Владелец: `/refund 12`, `/reply ID текст`, `/stats`, `/pubkey`.
 
 ## Ограничения
 
@@ -60,3 +60,13 @@ curl -H "X-Api-Key: КЛЮЧ" https://gate.lava.top/api/v2/products
 ## Поддержка проекта
 
 `/donate` (или `t.me/<бот>?start=donate`): любая сумма в звёздах, код подписки не выдаётся. Вернуть: `/refundgift <номер>`. Ссылка на криптовалюту задаётся `CRYPTO_URL`, пустое значение убирает кнопку. На странице `bible-reels/sponsor.html` ссылка записана отдельно.
+
+## Код вручную
+
+В боте такой команды нет. Если код нужен спонсору, на сервере от root (вместо `year` можно `month`):
+
+```bash
+cd /opt/glas-bot && DATA_DIR=/var/lib/glas-bot runuser -u glas -- venv/bin/python -c "import bot,codes; n,u=bot.Store(bot.DATA/'orders.db').add(None,'year',0,'',None); print('Код №',n); print(codes.make(codes.load_key(bot.DATA/'key.pem'),n,u))"
+```
+
+Отключить его: `/refund <номер>` в боте.

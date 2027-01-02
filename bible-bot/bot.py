@@ -399,18 +399,6 @@ def owner_only(fn):
 
 
 @owner_only
-async def give(update: Update, ctx):
-    """/code month - код для того, кто оплатил рублями вне бота."""
-    plan = ctx.args[0] if ctx.args else ""
-    if plan not in PLANS:
-        return await update.message.reply_text("Напишите /code month или /code year")
-    order = ctx.bot_data["store"].add(None, plan, 0, "", None)
-    text, kb = code_message(ctx, order)
-    await update.message.reply_html(text, reply_markup=kb)
-    await update.message.reply_text(f"Это код №{order[0]}. Отключить его: /refund {order[0]}")
-
-
-@owner_only
 async def refund(update: Update, ctx):
     """/refund 12 - вернуть звёзды за покупку №12 и отключить код. Код, выданный вручную, просто отключается."""
     db = ctx.bot_data["store"].db
@@ -522,7 +510,7 @@ def main():
     except OSError:
         log.exception("не удалось выложить список отключённых кодов")
     private = filters.ChatType.PRIVATE
-    for name, fn in dict(start=start, donate=donate, refundgift=refund_gift, mycode=mycode, paysupport=support, terms=terms, email=email_cmd, code=give, refund=refund, stats=stats, reply=reply, pubkey=pubkey).items():
+    for name, fn in dict(start=start, donate=donate, refundgift=refund_gift, mycode=mycode, paysupport=support, terms=terms, email=email_cmd, refund=refund, stats=stats, reply=reply, pubkey=pubkey).items():
         app.add_handler(CommandHandler(name, fn, private))
     app.add_handler(CallbackQueryHandler(buy, r"^buy:"))
     app.add_handler(CallbackQueryHandler(gift, r"^gift:"))

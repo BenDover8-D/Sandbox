@@ -59,13 +59,10 @@ class BotTest(unittest.TestCase):
         u.message.reply_html.assert_awaited()
 
     def test_owner_commands_closed_for_others(self):
-        self.ctx.args = ["year"]
-        u = self.msg(uid=5)
-        asyncio.run(bot.give(u, self.ctx))
-        u.message.reply_html.assert_not_called()
-        u = self.msg(uid=1)
-        asyncio.run(bot.give(u, self.ctx))
-        u.message.reply_html.assert_awaited()
+        for uid in (5, 1):
+            u = self.msg(uid=uid)
+            asyncio.run(bot.pubkey(u, self.ctx))
+            self.assertEqual(u.message.reply_html.await_count, int(uid == 1))
 
     def test_stats_counts_people_without_owner(self):
         old = int(time.time()) - 40 * 86400
