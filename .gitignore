@@ -1,2 +1,5 @@
 # Local secrets written by `elevenlabs onboard`
 /.env
+
+# Незаконченные записи озвучки
+*.part
