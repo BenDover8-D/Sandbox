@@ -29,7 +29,6 @@ PLANS = {
              "rub": int(os.environ.get("RUB_YEAR") or 1490), "offer": os.environ.get("LAVA_OFFER_YEAR", "")},
 }
 LAVA_KEY = os.environ.get("LAVA_API_KEY", "")
-CRYPTO_URL = os.environ.get("CRYPTO_URL", "https://nowpayments.io/donation/BenDover_kys")  # пусто - без кнопки
 GIFTS, GIFT_MAX = (50, 100, 250, 500), 10000
 EMAIL = re.compile(r"[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}")
 HOUR = 3600
@@ -174,14 +173,10 @@ async def donate(update: Update, ctx):
     """/donate - добровольная поддержка, сумма любая."""
     stars = [InlineKeyboardButton(f"{n} ⭐", callback_data=f"gift:{n}") for n in GIFTS]
     rows = [stars[:2], stars[2:], [InlineKeyboardButton("Своя сумма в звёздах", callback_data="gift:own")]]
-    crypto = ""
-    if CRYPTO_URL:
-        rows.append([InlineKeyboardButton("Криптовалютой", url=CRYPTO_URL)])
-        crypto = "\n\n<b>Криптовалютой.</b> Перевод приходит почти сразу, обычно после подтверждения сети, и сразу идёт на разработку."
     await update.effective_message.reply_html(
         "Спасибо, что хотите помочь «Гласу»! Все деньги идут на разработку приложения.\n\n"
-        "<b>Звёздами.</b> Сумма любая. Честно: вывести звёзды мы сможем примерно через 3 недели, таковы правила Telegram." + crypto +
-        "\n\nЭто добровольная помощь, код подписки за неё не приходит. Подписка оформляется отдельно: /start",
+        "Сумма любая. Честно: вывести звёзды мы сможем примерно через 3 недели, таковы правила Telegram.\n\n"
+        "Это добровольная помощь, код подписки за неё не приходит. Подписка оформляется отдельно: /start",
         reply_markup=InlineKeyboardMarkup(rows))
 
 
@@ -463,7 +458,7 @@ async def stats(update: Update, ctx):
             "SELECT COUNT(*), COALESCE(SUM(amount), 0) FROM gifts WHERE refunded=0 AND user_id<>?", (OWNER,)).fetchone()),
         f"Возвраты: {one('SELECT COUNT(*) FROM orders WHERE charge IS NOT NULL AND refunded=1 AND user_id<>?', OWNER)}",
         f"Кодов выдано вручную: {one('SELECT COUNT(*) FROM orders WHERE charge IS NULL')}", "",
-        "Твои действия не считаются, криптовалюта тоже: смотри её в NOWPayments. Сколько людей открывают само приложение, бот не видит."]))
+        "Твои действия не считаются. Сколько людей открывают само приложение, бот не видит."]))
 
 
 @owner_only

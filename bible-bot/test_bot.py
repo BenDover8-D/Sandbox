@@ -117,8 +117,6 @@ class BotTest(unittest.TestCase):
         self.ctx.args = ["donate"]
         asyncio.run(bot.start(u, self.ctx))
         self.assertIn("3 недели", u.effective_message.reply_html.call_args.args[0])
-        urls = [b.url for row in u.effective_message.reply_html.call_args.kwargs["reply_markup"].inline_keyboard for b in row if b.url]
-        self.assertEqual(urls, [bot.CRYPTO_URL])
 
     def test_old_buyers_become_visitors(self):
         self.store.add(9, "month", 150, "XTR", "z")
