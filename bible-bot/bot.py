@@ -6,7 +6,6 @@ import re
 import sqlite3
 import time
 from datetime import datetime, timezone
-from html import escape
 from pathlib import Path
 
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, LabeledPrice, Update
@@ -191,7 +190,8 @@ def code_message(ctx, order):
 
 async def start(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     ctx.bot_data["store"].visit(update.effective_user.id)
-    ctx.user_data.pop("refund", None)
+    for state in ("refund", "help", "answer"):
+        ctx.user_data.pop(state, None)
     if ctx.args == ["donate"]:
         return await donate(update, ctx)
     if ctx.args == ["sponsor"]:  # кнопка на странице для спонсора
@@ -206,6 +206,7 @@ async def start(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     rows.append([InlineKeyboardButton("Поддержать проект", callback_data="gift:menu")])
     rows.append([InlineKeyboardButton("Открыть приложение", url=APP_URL)])
     rows.append([InlineKeyboardButton("Как добавить на рабочий стол", callback_data="install")])
+    rows.append([InlineKeyboardButton("Запрос в поддержку", callback_data="help")])
     await update.effective_message.reply_text(
         "Это бот приложения «Глас»: Библия в ленте.\n\nСейчас это пробная версия: она ещё дорабатывается, и голосом автора озвучены не все псалмы.\n\nВся Библия и псалмы бесплатны. Подписка добавляет Книгу Еноха, подборки псалмов, "
         "озвучку псалмов целиком, план по кафизмам и скачивание всей Библии.\n\nОплата разовая, сама не продлевается."
@@ -344,14 +345,72 @@ async def sbp(update: Update, ctx):
     await ctx.bot.send_message(q.from_user.id, "Напишите вашу почту: платёжный сервис lava.top пришлёт на неё подтверждение оплаты.")
 
 
+async def ask_owner(update, ctx, text=""):
+    """Запрос в поддержку уходит владельцу. Скриншот или файл пересылаем следом за карточкой."""
+    user, msg = update.effective_user, update.message
+    text = text or (msg.caption or "").strip() or "Без текста, файл ниже."
+    ok = await tell(ctx.bot, OWNER, f"Запрос в поддержку\nОт: {user.full_name} (ID {user.id})\n\n{text[:3500]}",
+                    reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("Ответить", callback_data=f"answer:{user.id}")]]))
+    if ok and not msg.text:
+        ok = await copy_to(ctx.bot, OWNER, msg)
+    if not ok:
+        ctx.user_data["help"] = True
+        return await msg.reply_text("Не получилось отправить. Попробуйте ещё раз через минуту.")
+    await msg.reply_text("Запрос отправлен. Ответ придёт в этот чат.")
+
+
+async def send_answer(update, ctx, user_id, text=""):
+    """Ответ владельца покупателю."""
+    msg = update.message
+    text = text or (msg.caption or "").strip() or "Смотрите файл ниже."
+    ok = await tell(ctx.bot, user_id, f"Ответ поддержки:\n\n{text}",
+                    reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("Написать ещё", callback_data="help")]]))
+    if ok and not msg.text:
+        ok = await copy_to(ctx.bot, user_id, msg)
+    await msg.reply_text("Ответ отправлен." if ok else "Не отправлено: человек мог заблокировать бота.")
+
+
+async def copy_to(tg, chat, msg):
+    try:
+        await tg.copy_message(chat, msg.chat_id, msg.message_id, caption="")
+        return True
+    except TelegramError:
+        log.warning("не удалось переслать файл")
+        return False
+
+
+async def got_file(update: Update, ctx):
+    """Скриншот или файл: нужен только в переписке с поддержкой."""
+    data, album = ctx.user_data, update.message.media_group_id
+    if album and data.get("album", (None,))[0] == album:  # остальные снимки того же альбома
+        return await copy_to(ctx.bot, data["album"][1], update.message)
+    if data.pop("help", False):
+        data["album"] = (album, OWNER)
+        return await ask_owner(update, ctx)
+    if data.get("answer"):
+        data["album"] = (album, data["answer"])
+        return await send_answer(update, ctx, data.pop("answer"))
+    await update.message.reply_text("Чтобы отправить файл в поддержку, сначала нажмите /paysupport")
+
+
+async def answer_press(update: Update, ctx):
+    q = update.callback_query
+    if q.from_user.id != OWNER:
+        return await q.answer("Эта кнопка не для вас")
+    await q.answer()
+    ctx.user_data.clear()
+    ctx.user_data["answer"] = int(q.data.split(":")[1])
+    await ctx.bot.send_message(OWNER, f"Напишите ответ следующим сообщением, его получит пользователь с ID {ctx.user_data['answer']}.\n\nПередумали: /start")
+
+
 async def got_text(update: Update, ctx):
     plan, text = ctx.user_data.get("plan"), update.message.text.strip()
     if ctx.user_data.get("refund"):
         return await refund_reason(update, ctx, ctx.user_data["refund"], text)
     if ctx.user_data.pop("help", False):
-        user = update.effective_user
-        await ctx.bot.send_message(OWNER, f"Вопрос от {user.full_name} (ID {user.id}):\n\n{text[:3000]}\n\nОтветить: /reply {user.id} текст")
-        return await update.message.reply_text("Передали. Ответ придёт в этот чат.")
+        return await ask_owner(update, ctx, text)
+    if ctx.user_data.get("answer"):
+        return await send_answer(update, ctx, ctx.user_data.pop("answer"), text)
     if ctx.user_data.get("gift"):
         number = re.sub(r"[\s⭐️]", "", text)
         if not re.fullmatch(r"[0-9]{1,5}", number) or not 1 <= int(number) <= GIFT_MAX:
@@ -359,7 +418,7 @@ async def got_text(update: Update, ctx):
         del ctx.user_data["gift"]
         return await send_gift_invoice(ctx, update.effective_user.id, int(number))
     if not plan:
-        return await update.message.reply_text("Оформить подписку: /start\nПоддержать проект: /donate\nПовторить код: /mycode\nПомощь с оплатой: /paysupport")
+        return await update.message.reply_text("Оформить подписку: /start\nПоддержать проект: /donate\nПовторить код: /mycode\nЗапрос в поддержку: /paysupport")
     if len(text) > 200 or not EMAIL.fullmatch(text):
         return await update.message.reply_text("Не похоже на почту. Пример: ivan@mail.ru")
     del ctx.user_data["plan"]
@@ -524,12 +583,16 @@ async def install(update: Update, ctx):
 
 
 async def support(update: Update, ctx):
-    who = f"Напишите {escape(SUPPORT)}" if SUPPORT else "Опишите проблему следующим сообщением"
-    if not SUPPORT:
-        ctx.user_data.clear()
-        ctx.user_data["help"] = True
-    await update.message.reply_html(f"{who} и укажите дату оплаты. Если доступ не заработал, вернём деньги: /refund\n"
-                                    f"Ваш ID: <code>{update.effective_user.id}</code>")
+    """Кнопка «Запрос в поддержку» и /paysupport: следующее сообщение уйдёт владельцу."""
+    if update.callback_query:
+        await update.callback_query.answer()
+    ctx.user_data.clear()
+    ctx.user_data["help"] = True
+    await update.effective_message.reply_text(
+        "Напишите ваш запрос одним сообщением. Можно приложить скриншот.\n\n"
+        "Если вопрос об оплате, укажите дату и сумму.\n\n"
+        "Ответ придёт в этот чат. Вернуть деньги: /refund. Передумали: /start"
+        + (f"\n\nЕщё можно написать {SUPPORT}" if SUPPORT else ""))
 
 
 async def terms(update: Update, ctx):
@@ -713,7 +776,7 @@ def main():
     DATA.mkdir(parents=True, exist_ok=True)
     async def started(app):
         menu = [("start", "Оформить подписку"), ("mycode", "Повторить мой код"), ("install", "Добавить на рабочий стол"), ("donate", "Поддержать проект"),
-                ("refund", "Запросить возврат"), ("paysupport", "Помощь с оплатой"), ("terms", "Условия")]
+                ("refund", "Запросить возврат"), ("paysupport", "Запрос в поддержку"), ("terms", "Условия")]
         try:
             await app.bot.set_my_commands(menu + [("email", "Сменить почту для оплаты")] if LAVA_KEY else menu)
         except TelegramError:
@@ -742,12 +805,15 @@ def main():
     app.add_handler(CallbackQueryHandler(buy, r"^buy:"))
     app.add_handler(CallbackQueryHandler(install, r"^install$"))
     app.add_handler(CallbackQueryHandler(gift, r"^gift:"))
+    app.add_handler(CallbackQueryHandler(support, r"^help$"))
+    app.add_handler(CallbackQueryHandler(answer_press, r"^answer:[0-9]+$"))
     app.add_handler(CallbackQueryHandler(refund_press, r"^refund:(ask|show|yes|no):[0-9]+$"))
     app.add_handler(CallbackQueryHandler(sbp, r"^sbp:"))
     app.add_handler(CallbackQueryHandler(check, r"^chk:"))
     app.add_handler(PreCheckoutQueryHandler(precheckout))
     app.add_handler(MessageHandler(filters.SUCCESSFUL_PAYMENT, paid))
     app.add_handler(MessageHandler(private & filters.TEXT & ~filters.COMMAND, got_text))
+    app.add_handler(MessageHandler(private & (filters.PHOTO | filters.VIDEO | filters.VOICE | filters.Document.ALL), got_file))
     app.add_error_handler(on_error)
     app.run_polling(allowed_updates=["message", "callback_query", "pre_checkout_query"])
 

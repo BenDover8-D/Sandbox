@@ -91,6 +91,47 @@ class BotTest(unittest.TestCase):
         self.ctx.bot.refund_star_payment.assert_not_called()
         self.assertNotIn("деактивирован", self.decide("yes", 1).edit_message_text.call_args.args[0])
 
+    def talk(self, uid, text=None, **kw):
+        m = NS(text=text, caption=None, chat_id=uid, message_id=77, media_group_id=None, reply_text=AsyncMock())
+        m.__dict__.update(kw)
+        asyncio.run((bot.got_text if text else bot.got_file)(NS(effective_user=NS(id=uid, full_name="Иван"), message=m), self.ctx))
+        return m.reply_text.call_args and m.reply_text.call_args.args[0]
+
+    def test_support_button_and_answer(self):
+        menu = NS(effective_user=NS(id=5), effective_message=NS(reply_text=AsyncMock()))
+        asyncio.run(bot.start(menu, self.ctx))
+        self.assertIn("help", [b.callback_data for r in menu.effective_message.reply_text.call_args.kwargs["reply_markup"].inline_keyboard for b in r])
+        press = NS(callback_query=NS(answer=AsyncMock()), effective_message=NS(reply_text=AsyncMock()))
+        asyncio.run(bot.support(press, self.ctx))
+        self.ctx.bot.send_message.side_effect = bot.TelegramError("x")
+        self.assertIn("Не получилось", self.talk(5, "Не слышно псалом"))
+        self.ctx.bot.send_message.side_effect = None
+        self.assertIn("отправлен", self.talk(5, "Не слышно псалом"))
+        call = self.ctx.bot.send_message.call_args
+        self.assertEqual(call.args[0], 1)
+        self.assertIn("Не слышно псалом", call.args[1])
+        self.assertEqual(call.kwargs["reply_markup"].inline_keyboard[0][0].callback_data, "answer:5")
+        before = len(self.told(1))
+        self.talk(5, "просто текст")
+        self.assertEqual(len(self.told(1)), before)  # только одно сообщение после кнопки
+        for uid in (5, 1):
+            self.ctx.user_data = {}
+            q = NS(data="answer:5", from_user=NS(id=uid), answer=AsyncMock())
+            asyncio.run(bot.answer_press(NS(callback_query=q), self.ctx))
+            self.assertEqual(self.ctx.user_data, {"answer": 5} if uid == 1 else {})
+        self.assertIn("отправлен", self.talk(1, "Обновите приложение"))
+        self.assertIn("Обновите приложение", self.told(5)[-1])
+
+    def test_support_screenshots(self):
+        self.assertIn("/paysupport", self.talk(5))
+        self.ctx.bot.copy_message.assert_not_called()
+        self.ctx.user_data = {"help": True}
+        self.talk(5, caption="Вот ошибка", media_group_id="a")
+        self.assertIsNone(self.talk(5, media_group_id="a", message_id=78))
+        self.assertEqual(len(self.told(1)), 1)
+        self.assertIn("Вот ошибка", self.told(1)[0])
+        self.assertEqual([c.args for c in self.ctx.bot.copy_message.call_args_list], [(1, 5, 77), (1, 5, 78)])
+
     def test_refund_declined(self):
         n, _ = self.store.add(5, "month", 150, "XTR", "c1")
         self.ask(n)
@@ -506,7 +547,7 @@ class SbpTest(BotTest):
 
     def test_support_reaches_owner_and_back(self):
         async def go():
-            await bot.support(self.msg(), self.ctx)
+            await bot.support(NS(callback_query=None, effective_message=NS(reply_text=AsyncMock())), self.ctx)
             u = self.msg()
             u.message.text, u.effective_user.full_name = "Код не пришёл", "Иван"
             await bot.got_text(u, self.ctx)
