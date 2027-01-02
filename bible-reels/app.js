@@ -1,6 +1,7 @@
 import { scene, ink } from './scenes.js';
 import { state, save, isSaved, toggleSaved } from './store.js';
 import * as pay from './pay.js';
+import { SHOP } from './shop.js';
 
 const $ = s => document.querySelector(s);
 const esc = t => String(t).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
@@ -309,12 +310,18 @@ const pages = {
       <p>Вся Библия, лента и каждый псалом бесплатны и без рекламы. Подписка добавляет удобства и поддерживает проект.</p>
       <ul class="rows">${[['Псалмы вслух', 'Пока голосом телефона, записи чтецов появятся позже'], ['Подборки псалмов', 'Когда тревожно, перед сном, в благодарность'], ['Псалтирь по кафизмам', 'План чтения на 20 дней'], ['Вся Библия без интернета', 'Скачать одной кнопкой']]
         .map(([t, d]) => `<li><span class="go">${icon('check')}<span>${t}<small>${d}</small></span></span></li>`).join('')}</ul>
-      ${on ? '<button class="btn alt" id="off" style="margin-top:18px">Отключить тестовую подписку</button>' : `<fieldset class="plans"><legend class="note">Выберите срок</legend>${pay.PLANS.map((p, i) =>
+      ${on ? `<p>Действует до ${new Date(state.pro.until).toLocaleDateString('ru-RU')}.</p>` : ''}
+      ${pay.TEST ? (on ? '<button class="btn alt" id="off">Отключить тестовую подписку</button>' : `<fieldset class="plans"><legend class="note">Выберите срок</legend>${pay.PLANS.map((p, i) =>
         `<label><input type="radio" name="plan" value="${p.id}" ${i ? '' : 'checked'}>${p.name}<b>${p.price.toLocaleString('ru-RU')} ₽</b><small>${p.hint}</small></label>`).join('')}</fieldset>
-        <button class="btn" id="buy">Включить тестовый доступ</button><p class="note"><span class="tag">Тестовый режим.</span> Деньги не списываются. Оплата через СБП появится после подключения банка.</p>`}`;
+        <button class="btn" id="buy">Включить тестовый доступ</button><p class="note"><span class="tag">Тестовый режим.</span> Деньги не списываются.</p>`)
+        : `<h2>${on ? 'Продлить' : 'Оформить'}</h2><p class="sub">На месяц или на год. Сама не продлевается.</p>
+        ${SHOP.card ? `<a class="btn" style="margin-bottom:10px" target="_blank" rel="noopener" href="${esc(SHOP.card)}">Оплатить картой или СБП</a>` : ''}
+        ${SHOP.bot ? `<a class="btn ${SHOP.card ? 'alt' : ''}" target="_blank" rel="noopener" href="${esc(SHOP.bot)}">Купить за звёзды в Telegram</a>` : ''}
+        <h2>У меня есть код</h2><form class="field" id="redeem"><input id="code" placeholder="Вставьте код" aria-label="Код доступа" autocomplete="off" autocapitalize="off" spellcheck="false" required><button class="btn" style="width:auto;min-height:48px">Открыть</button></form>`}`;
     $('#bk').onclick = goBack;
-    if ($('#buy')) $('#buy').onclick = async () => { await pay.start(page.querySelector('[name=plan]:checked').value); toast('Тестовый доступ включён'); route(); };
-    if ($('#off')) $('#off').onclick = async () => { await pay.cancel(); route(); };
+    if ($('#buy')) $('#buy').onclick = async () => { pay.startTest(page.querySelector('[name=plan]:checked').value); toast('Тестовый доступ включён'); route(); };
+    if ($('#off')) $('#off').onclick = async () => { pay.cancel(); route(); };
+    if ($('#redeem')) $('#redeem').onsubmit = e => { e.preventDefault(); redeem($('#code').value); };
   },
 };
 
@@ -326,6 +333,14 @@ const psalmRows = list => list.map(p => `<li><a href="${readUrl(PS, p)}"><span c
 const bar = (up, extra = '') => `<div class="bar"><a href="${up}" aria-label="Назад">${icon('back')}</a><span class="grow"></span>${extra}</div>`;
 function needPro(what) {
   openSheet(`<h2>${what}</h2><p>Это часть подписки. Сам текст всегда открыт бесплатно.</p><a class="btn" href="#/pro">Посмотреть подписку</a><button class="btn alt" data-close>Не сейчас</button>`);
+}
+async function redeem(code) {
+  const res = await pay.redeem(code);
+  if (res === 'ok') {
+    if (location.hash !== '#/pro') { history.replaceState(null, '', '#/pro'); }
+    await route(); return toast('Подписка открыта');
+  }
+  openSheet(`<h2>${res === 'old' ? 'Срок кода закончился' : 'Код не подошёл'}</h2><p>${res === 'old' ? 'Оформите подписку снова, придёт новый код.' : 'Скопируйте код из сообщения бота целиком и вставьте ещё раз.'}</p><button class="btn" data-close>Понятно</button>`);
 }
 function findRef(q) {
   const m = q.trim().toLowerCase().replace(/ё/g, 'е').replace(/^(\d)-[яе]\s/, '$1 ').match(/^(\d?\s*[а-я][а-я .-]*?)\.?\s*(\d+)?(?:\s*[:.,]\s*(\d+)(?:\s*[-–]\s*(\d+))?)?$/);
@@ -348,7 +363,7 @@ async function route() {
   hush(); if (sheet.open) sheet.close();
   $('#toast').classList.remove('on');
   const isFeed = !name;
-  const tab = name === 'read' ? (+a[0] === PS ? 'psalms' : 'bible') : { set: 'psalms', plan: 'me', pro: 'me' }[name] ?? name;
+  const tab = name === 'read' ? (+a[0] === PS ? 'psalms' : 'bible') : { set: 'psalms', plan: 'me', pro: 'me', code: 'me' }[name] ?? name;
   $('#tabs').innerHTML = TABS.map(([h, t, i]) => `<a href="#/${h}" ${h === tab ? 'aria-current="page"' : ''}>${icon(i)}${t}</a>`).join('');
   const at = lastPos;
   $('#feed').hidden = !isFeed; page.hidden = isFeed; page.onclick = null;
@@ -364,6 +379,7 @@ async function route() {
     else if (name === 'bible' && a[0]) pages.book(+a[0]);
     else if (name === 'set') pages.set(+a[0]);
     else if (name === 'plan') pages.plan(a[0]);
+    else if (name === 'code') { pages.pro(); await redeem(a[0] || ''); }
     else (['psalms', 'me', 'pro'].includes(name) ? pages[name] : pages.bible)();
   } catch (e) {
     if (id !== route.id) return;
@@ -383,6 +399,7 @@ async function boot() {
     page.innerHTML = '<h1>Нет связи</h1><p>Для первого запуска нужен интернет.</p><button class="btn" id="again">Повторить</button>';
     $('#again').onclick = boot; return;
   }
+  await pay.init();
   visits = 1;
   drawTopics(); resetFeed(); await route();
 }
