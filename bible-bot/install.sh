@@ -121,6 +121,10 @@ CADDY
     systemctl enable -q caddy; systemctl restart caddy || true
     for _ in $(seq 15); do curl -fsS -m 5 "https://$SITE/revoked.txt" >/dev/null 2>&1 && curl -fsS -m 5 "https://$SITE/app.js" >/dev/null 2>&1 && OFF=1 && break; sleep 4; done
   fi
+  # Ссылки бота ведут на свой сайт, только если он открылся. Заданный вручную APP_URL не меняем.
+  if [ "${OFF:-}" = 1 ] && ! grep -q '^APP_URL=' "$ENV"; then
+    echo "APP_URL=https://$SITE/" >>"$ENV"; systemctl restart glas-bot
+  fi
   [ "${OFF:-}" = 1 ] && echo "Сайт открыт: https://$SITE/  Отключение кодов работает." || echo "ВНИМАНИЕ: бот работает, а сайт и отключение кодов нет. Пришли скриншот."
   say "ГОТОВО: бот работает. Отправь ему в Telegram /start и /pubkey"
 else

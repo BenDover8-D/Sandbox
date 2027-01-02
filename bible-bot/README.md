@@ -52,3 +52,7 @@ curl -H "X-Api-Key: КЛЮЧ" https://gate.lava.top/api/v2/products
 - `/refund` отключает код, но приложение узнаёт об этом, только когда выйдет в интернет. Список раздаёт Caddy с `<IP через дефисы>.sslip.io` (бесплатный адрес с HTTPS). Сменится сервер - поменяй `revoked` в `shop.js`.
 
 Тесты: `python -m unittest`
+
+## Сайт на своём сервере
+
+`install.sh` ставит рядом с ботом Caddy и раздаёт приложение из `/srv/glas/bible-reels` по адресу `https://<IP через дефис>.sslip.io/`. Код обновляется из репозитория раз в 10 минут (`glas-site.timer`). Свой домен: `SITE=example.com bash install.sh` и поправить `APP_URL` в `/etc/glas-bot.env`. Копия на GitHub Pages остаётся запасной.
