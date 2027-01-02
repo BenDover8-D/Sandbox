@@ -106,7 +106,16 @@ function quietHint() {
   toast(/iPhone|iPad|Macintosh/.test(navigator.userAgent) ? 'Не слышно? Выключите беззвучный режим и прибавьте громкость' : 'Не слышно? Прибавьте громкость мультимедиа', 6000);
 }
 let voiced = {}; // псалом -> начало каждого стиха в записи
-if (!native) fetch('audio/marks.json').then(r => r.json()).then(m => { voiced = m.p; }).catch(() => {});
+const voicedReady = native ? null : fetch('audio/marks.json').then(r => r.json()).then(m => { voiced = m.p; }).catch(() => {});
+/** Сколько псалмов уже записано: для предупреждений, чтобы число не расходилось с файлами. */
+const voicedText = () => { const n = Object.keys(voiced).length; return n ? `Голосом автора озвучены ${n} из 151 псалма, остальные пока читает голос телефона.` : 'Голосом автора озвучены пока не все псалмы, остальные читает голос телефона.'; };
+async function trialNotice() {
+  await voicedReady;
+  if (state.trial || SHOP.store || sheet.open || location.hash.startsWith('#/code')) return;
+  openSheet(`<h2>Это пробная версия</h2><p>Приложение ещё дорабатывается, возможны ошибки. ${voicedText()} Новые записи будут появляться постепенно.</p>
+    <button class="btn" data-close>Понятно</button>`);
+  sheet.addEventListener('close', () => { state.trial = true; save(); }, { once: true });
+}
 /** Готовая запись: слышна и в беззвучном режиме, голос в телефоне не нужен. Не загрузилась - читает телефон. */
 function playFile(btn, file, parts, onPart, byScroll) {
   speaking = btn; btn.setAttribute('aria-pressed', 'true'); btn.querySelector('svg').innerHTML = ICONS.stop;
@@ -327,6 +336,7 @@ const pages = {
 
   psalms() {
     page.innerHTML = `<h1>Псалтирь</h1><p class="sub">150 псалмов в православной нумерации и 151-й, вне числа</p>
+      ${SHOP.store ? '' : `<p class="note"><span class="tag">Пробная версия.</span> ${voicedText()} Озвученные отмечены значком динамика.</p>`}
       <h2>Подборки</h2><ul class="rows">${feed.sets.map((s, i) => SHOP.store && !s.free ? '' : `<li><a href="#/set/${i}"><span>${esc(s.t)}<small>${esc(s.d)}</small></span>${s.free ? '' : proTag()}</a></li>`).join('')}</ul>
       ${KATHISMAS.map(([a, z], i) => `<h2>Кафизма ${i + 1}</h2><ul class="rows">${psalmRows(Array.from({ length: z - a + 1 }, (_, j) => a + j))}</ul>`).join('')}
       <h2>Вне числа</h2><ul class="rows">${psalmRows([151])}</ul>`;
@@ -419,7 +429,8 @@ const pages = {
     const on = pay.active();
     page.innerHTML = `<div class="hero">${scene('sea', '0 372 400 246')}<button class="back" id="bk" aria-label="Назад">${icon('back')}</button><h1>${on ? 'Подписка активна' : 'Псалтирь всегда с вами'}</h1></div>
       <p>Вся Библия, лента и каждый псалом бесплатны и без рекламы. Подписка добавляет удобства и поддерживает проект.</p>
-      <ul class="rows">${[['Псалмы вслух', '70 псалмов голосом автора, остальные пока голосом телефона'], ['Книга Еноха', 'Древний апокриф, который цитирует апостол Иуда'], ['Подборки псалмов', 'Когда тревожно, перед сном, в благодарность'], ['Псалтирь по кафизмам', 'План чтения на 20 дней'], ['Вся Библия без интернета', 'Скачать одной кнопкой']]
+      <p class="note"><span class="tag">Пробная версия.</span> Приложение ещё дорабатывается, озвучены пока не все псалмы.</p>
+      <ul class="rows">${[['Псалмы вслух', voicedText()], ['Книга Еноха', 'Древний апокриф, который цитирует апостол Иуда'], ['Подборки псалмов', 'Когда тревожно, перед сном, в благодарность'], ['Псалтирь по кафизмам', 'План чтения на 20 дней'], ['Вся Библия без интернета', 'Скачать одной кнопкой']]
         .map(([t, d]) => `<li><span class="go">${icon('check')}<span>${t}<small>${d}</small></span></span></li>`).join('')}</ul>
       ${on ? `<p>Действует до ${new Date(state.pro.until).toLocaleDateString('ru-RU')}.</p>` : ''}
       ${pay.TEST ? (on ? '<button class="btn alt" id="off">Отключить тестовую подписку</button>' : `<fieldset class="plans"><legend class="note">Выберите срок</legend>${pay.PLANS.map((p, i) =>
@@ -448,7 +459,7 @@ const PLANS = {
   gospel: { t: 'Четыре Евангелия', d: 'По главе в день, 89 дней', free: true, steps: [40, 41, 42, 43].flatMap((b, i) => Array.from({ length: [28, 16, 24, 21][i] }, (_, c) => [[b, c + 1]])) },
   psalter: { t: 'Псалтирь по кафизмам', d: 'По кафизме в день, 20 дней', steps: KATHISMAS.map(([a, z]) => Array.from({ length: z - a + 1 }, (_, j) => [PS, a + j])) },
 };
-const psalmRows = list => list.map(p => `<li><a href="${readUrl(PS, p)}"><span class="num">${p}</span><span>${esc(index.psalms[p - 1])}</span></a></li>`).join('');
+const psalmRows = list => list.map(p => `<li><a href="${readUrl(PS, p)}"><span class="num">${p}</span><span>${esc(index.psalms[p - 1])}</span>${voiced[p] ? `<span class="end" role="img" aria-label="Озвучен">${icon('play')}</span>` : ''}</a></li>`).join('');
 const bar = (up, extra = '') => `<div class="bar"><a href="${up}" aria-label="Назад">${icon('back')}</a><span class="grow"></span>${extra}</div>`;
 function needPro(what) {
   openSheet(`<h2>${what}</h2><p>Это часть подписки. Сам текст всегда открыт бесплатно.</p><a class="btn" href="#/pro">Посмотреть подписку</a><button class="btn alt" data-close>Не сейчас</button>`);
@@ -534,6 +545,7 @@ async function boot() {
     native.ready({ open: h => { location.hash = h; }, back: () => (sheet.open ? (sheet.close(), true) : false) });
     if (state.daily) native.daily(state.daily, dailyVerses()).catch(console.error);
   } else syncPro();
+  trialNotice();
 }
 boot();
 if (!native && 'serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(console.error);
