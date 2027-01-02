@@ -33,6 +33,64 @@ class BotTest(unittest.TestCase):
     def msg(self, uid=5, **kw):
         return NS(effective_user=NS(id=uid), message=NS(reply_html=AsyncMock(), reply_text=AsyncMock(), **kw))
 
+    def decide(self, act, num, uid=1):
+        q = NS(data=f"refund:{act}:{num}", from_user=NS(id=uid, full_name="Иван"), answer=AsyncMock(), edit_message_text=AsyncMock(), edit_message_reply_markup=AsyncMock())
+        asyncio.run(bot.refund_press(NS(callback_query=q), self.ctx))
+        return q
+
+    def told(self, user):
+        return [c.args[1] for c in self.ctx.bot.send_message.call_args_list if c.args[0] == user]
+
+    def test_refund_request_flow(self):
+        n, _ = self.store.add(5, "month", 150, "XTR", "c1")
+        self.store.add(6, "month", 150, "XTR", "c2")
+        u = self.msg()
+        asyncio.run(bot.refund(u, self.ctx))
+        kb = u.message.reply_text.call_args.kwargs["reply_markup"].inline_keyboard
+        self.assertEqual([r[0].callback_data for r in kb], [f"refund:ask:{n}"])
+        for act in ("yes", "no", "show"):  # покупатель не может одобрить сам себе
+            self.decide(act, n, uid=5)
+        self.decide("ask", n, uid=6)  # чужая покупка
+        self.ctx.bot.refund_star_payment.assert_not_called()
+        self.assertEqual(self.told(1), [])
+        self.decide("ask", n, uid=5)
+        self.decide("ask", n, uid=5)
+        self.assertEqual(len(self.told(1)), 1)
+        self.assertIn("Запрос на возврат", self.told(1)[0])
+        asyncio.run(bot.refund(self.msg(uid=1), self.ctx))  # владелец видит открытые запросы
+        self.assertEqual(len(self.told(1)), 2)
+        self.decide("yes", n)
+        self.decide("yes", n)
+        self.ctx.bot.refund_star_payment.assert_awaited_once_with(5, "c1")
+        self.assertIsNone(self.store.latest(5))
+        self.assertIn("оплата возвращена", self.told(5)[-1])
+
+    def test_refund_declined(self):
+        n, _ = self.store.add(5, "month", 150, "XTR", "c1")
+        self.decide("ask", n, uid=5)
+        self.decide("no", n)
+        self.assertIn("отказано", self.told(5)[-1])
+        self.assertIsNotNone(self.store.latest(5))
+        self.decide("ask", n, uid=5)
+        self.assertEqual(len(self.told(1)), 1)
+        self.ctx.bot.refund_star_payment.assert_not_called()
+
+    def test_failed_star_refund_keeps_code(self):
+        n, _ = self.store.add(5, "month", 150, "XTR", "c1")
+        self.ctx.bot.refund_star_payment.side_effect = bot.TelegramError("timeout")
+        self.decide("yes", n)
+        self.assertIsNotNone(self.store.latest(5))
+        self.ctx.bot.refund_star_payment.side_effect = bot.TelegramError("Charge_already_refunded")
+        self.decide("yes", n)
+        self.assertIsNone(self.store.latest(5))
+
+    def test_request_not_lost_if_owner_unreachable(self):
+        n, _ = self.store.add(5, "month", 150, "XTR", "c1")
+        self.ctx.bot.send_message.side_effect = bot.TelegramError("x")
+        self.decide("ask", n, uid=5)
+        self.ctx.bot.send_message.side_effect = None
+        self.assertIn("отправлен", self.decide("ask", n, uid=5).edit_message_text.call_args.args[0])
+
     def test_key_is_kept_and_private(self):
         p = Path(self.dir.name) / "key.pem"
         self.assertEqual(codes.public(codes.load_key(p)), codes.public(self.key))
@@ -127,7 +185,7 @@ class BotTest(unittest.TestCase):
         for want in ["Поддержка проекта: 3 шт. на 223 ⭐", "Купили: 0", "действует: 1"]:
             self.assertIn(want, t)
         self.ctx.args = [str(n)]
-        asyncio.run(bot.refund(self.msg(uid=1), self.ctx))
+        self.decide("yes", self.ctx.args[0])
         self.ctx.bot.refund_star_payment.assert_awaited_once_with(5, "g1")
 
     def test_old_gifts_move_to_orders(self):
@@ -163,7 +221,7 @@ class BotTest(unittest.TestCase):
     def test_refund_cancels_order(self):
         n, _ = self.store.add(5, "month", 150, "XTR", "c1")
         self.ctx.args = [str(n)]
-        asyncio.run(bot.refund(self.msg(uid=1), self.ctx))
+        self.decide("yes", self.ctx.args[0])
         self.ctx.bot.refund_star_payment.assert_awaited_with(5, "c1")
         self.assertIsNone(self.store.latest(5))
 
@@ -176,9 +234,7 @@ class BotTest(unittest.TestCase):
         self.ctx.bot.refund_star_payment = AsyncMock()
         for n in (gift[0], paid[0]):
             self.ctx.args = [str(n)]
-            m = self.msg(uid=1)
-            asyncio.run(bot.refund(m, self.ctx))
-            self.assertIn("отключён", m.message.reply_text.call_args.args[0])
+            self.assertIn("отключён", self.decide("yes", n).edit_message_text.call_args.args[0])
         self.ctx.bot.refund_star_payment.assert_awaited_once_with(5, "c9")
         raw = base64.urlsafe_b64decode((t := (Path(self.dir.name) / "revoked.txt").read_text()) + "=" * (-len(t) % 4))
         self.assertEqual(raw[64:68], b"rev:")
@@ -243,10 +299,11 @@ class TributeTest(BotTest):
     def test_manual_refund_does_not_touch_stars(self):
         self.buy()
         self.ctx.args = ["1"]
-        u = self.msg(uid=1)
-        asyncio.run(bot.refund(u, self.ctx))
+        asyncio.run(bot.refund(self.msg(uid=1), self.ctx))
+        self.assertIn("верни их в Tribute", self.sent(1)[-1])
+        self.decide("yes", 1)
         self.ctx.bot.refund_star_payment.assert_not_called()
-        self.assertIn("в платёжном кабинете", u.message.reply_text.call_args.args[0])
+        self.assertIsNone(self.store.latest(5))
 
     def test_plan_names(self):
         for name, want in [("Глас: месяц", "month"), ("ГЛАС 1 год", "year"), ("Глас: 12 месяцев", None), ("Подписка на 30 дней в приложении «Глас»", "month"),
