@@ -67,6 +67,38 @@ class BotTest(unittest.TestCase):
         asyncio.run(bot.give(u, self.ctx))
         u.message.reply_html.assert_awaited()
 
+    def test_stats_counts_people_without_owner(self):
+        old = int(time.time()) - 40 * 86400
+        for uid, when in [(1, None), (5, None), (5, None), (6, old), (7, old), (8, None)]:
+            self.store.visit(uid, when)
+        self.store.add(1, "month", 150, "XTR", "own")
+        self.store.add(5, "month", 150, "XTR", "a")
+        self.store.add(6, "year", 1000, "XTR", "b", old)
+        n, _ = self.store.add(7, "month", 150, "XTR", "c")
+        self.store.db.execute("UPDATE orders SET refunded=1 WHERE id=?", (n,))
+        self.store.add(None, "month", 0, "", None)
+        u = self.msg(uid=1)
+        asyncio.run(bot.stats(u, self.ctx))
+        t = u.message.reply_text.call_args.args[0]
+        for want in ["«Старт»: 4", "за 7 дней: 2", "Купили: 2 чел. (50%)", "действует: 2", "всё время: 2 шт. на 1150 ⭐",
+                     "30 дней: 1 шт. на 150 ⭐", "Возвраты: 1", "вручную: 1"]:
+            self.assertIn(want, t)
+
+    def test_old_buyers_become_visitors(self):
+        self.store.add(9, "month", 150, "XTR", "z")
+        again = bot.Store(Path(self.dir.name) / "o.db")
+        self.addCleanup(again.db.close)
+        self.assertEqual(again.db.execute("SELECT user_id FROM visitors").fetchall(), [(9,)])
+
+    def test_empty_stats_and_sponsor(self):
+        u = self.msg(uid=1)
+        asyncio.run(bot.stats(u, self.ctx))
+        self.assertIn("«Старт»: 0", u.message.reply_text.call_args.args[0])
+        self.ctx.args, self.ctx.user_data = ["sponsor"], {}
+        u = NS(effective_user=NS(id=5), effective_message=NS(reply_text=AsyncMock()))
+        asyncio.run(bot.start(u, self.ctx))
+        self.assertTrue(self.ctx.user_data["help"])
+
     def test_refund_cancels_order(self):
         n, _ = self.store.add(5, "month", 150, "XTR", "c1")
         self.ctx.args = [str(n)]
