@@ -4,7 +4,8 @@
 # Повторный запуск обновляет код, настройки и ключ не трогает.
 set -euo pipefail
 SRC=${SRC:-https://raw.githubusercontent.com/BenDover8-D/Sandbox/claude/confident-ptolemy-mp4z22/bible-bot}
-APP=/opt/glas-bot DATA=/var/lib/glas-bot PUB=/var/lib/glas-public ENV=/etc/glas-bot.env
+APP=/opt/glas-bot DATA=/var/lib/glas-bot PUB=/var/lib/glas-public WWW=/srv/glas ENV=/etc/glas-bot.env
+REPO=${REPO:-https://github.com/BenDover8-D/Sandbox.git} BRANCH=${BRANCH:-claude/confident-ptolemy-mp4z22}
 say() { printf '\n== %s\n' "$*"; }
 [ "$(id -u)" = 0 ] || { echo "Запусти от root"; exit 1; }
 
@@ -36,7 +37,7 @@ fi
 say "Ставлю Python (пара минут)"
 export DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a
 apt-get -o DPkg::Lock::Timeout=600 -qq update
-apt-get -o DPkg::Lock::Timeout=600 -qq -y install python3-venv ca-certificates curl >/dev/null
+apt-get -o DPkg::Lock::Timeout=600 -qq -y install python3-venv ca-certificates curl git >/dev/null
 
 say "Скачиваю бота"
 id glas >/dev/null 2>&1 || useradd --system --home-dir "$DATA" --shell /usr/sbin/nologin glas
@@ -77,28 +78,50 @@ systemctl enable -q glas-bot
 systemctl restart glas-bot
 sleep 8
 if systemctl is-active -q glas-bot && [ -s "$DATA/key.pem" ]; then
-  # Веб-сервер раздаёт только список отключённых кодов. Бот работает и без него.
+  # Веб-сервер раздаёт приложение и список отключённых кодов. Бот работает и без него.
   IP=$(ip -4 route get 1.1.1.1 | sed -n 's/.* src \([0-9.]*\).*/\1/p')
   SITE=${SITE:-${IP//./-}.sslip.io}
-  say "Настраиваю отключение кодов: $SITE"
+  say "Настраиваю сайт: https://$SITE/"
   if apt-get -o DPkg::Lock::Timeout=600 -qq -y install caddy >/dev/null; then
+    # Приложение берётся из репозитория и само обновляется раз в 10 минут
+    install -d -m 755 -o glas -g glas "$WWW"
+    cat >/usr/local/bin/glas-site-update <<UPDATE
+#!/bin/bash
+set -euo pipefail
+cd $WWW
+[ -d .git ] || { git init -q; git remote add origin $REPO; git sparse-checkout set bible-reels; }
+git fetch -q --depth 1 origin $BRANCH
+git reset -q --hard FETCH_HEAD
+UPDATE
+    chmod 755 /usr/local/bin/glas-site-update
+    printf '[Unit]\nDescription=Glas site update\n[Service]\nType=oneshot\nUser=glas\nExecStart=/usr/local/bin/glas-site-update\n' >/etc/systemd/system/glas-site.service
+    printf '[Unit]\nDescription=Glas site update timer\n[Timer]\nOnBootSec=2min\nOnUnitActiveSec=10min\n[Install]\nWantedBy=timers.target\n' >/etc/systemd/system/glas-site.timer
+    runuser -u glas -- /usr/local/bin/glas-site-update || echo "Не удалось скачать приложение, таймер попробует снова."
     cat >/etc/caddy/Caddyfile <<CADDY
 $SITE {
-	root * $PUB
-	header Access-Control-Allow-Origin *
-	header Cache-Control no-store
+	encode gzip
 	handle /revoked.txt {
+		root * $PUB
+		header Access-Control-Allow-Origin *
+		header Cache-Control no-store
 		file_server
 	}
-	handle {
+	handle /tools/* {
 		respond 404
+	}
+	handle {
+		root * $WWW/bible-reels
+		header Cache-Control no-cache
+		file_server
 	}
 }
 CADDY
+    systemctl daemon-reload
+    systemctl enable -q --now glas-site.timer
     systemctl enable -q caddy; systemctl restart caddy || true
-    for _ in $(seq 15); do curl -fsS -m 5 "https://$SITE/revoked.txt" >/dev/null 2>&1 && OFF=1 && break; sleep 4; done
+    for _ in $(seq 15); do curl -fsS -m 5 "https://$SITE/revoked.txt" >/dev/null 2>&1 && curl -fsS -m 5 "https://$SITE/app.js" >/dev/null 2>&1 && OFF=1 && break; sleep 4; done
   fi
-  [ "${OFF:-}" = 1 ] && echo "Отключение кодов работает." || echo "ВНИМАНИЕ: бот работает, но отключение кодов нет. Пришли скриншот."
+  [ "${OFF:-}" = 1 ] && echo "Сайт открыт: https://$SITE/  Отключение кодов работает." || echo "ВНИМАНИЕ: бот работает, а сайт и отключение кодов нет. Пришли скриншот."
   say "ГОТОВО: бот работает. Отправь ему в Telegram /start и /pubkey"
 else
   say "Бот не запустился. Пришли эти строки:"

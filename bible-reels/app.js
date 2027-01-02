@@ -2,6 +2,7 @@ import { scene, ink } from './scenes.js';
 import { state, save, isSaved, toggleSaved } from './store.js';
 import * as pay from './pay.js';
 import { SHOP } from './shop.js';
+import { faithsHtml } from './faiths.js';
 
 const $ = s => document.querySelector(s);
 const esc = t => String(t).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
@@ -33,10 +34,11 @@ const load = path => cache[path] ??= fetch(path).then(r => {
 const book = n => load(`data/b/${n}.json`);
 let index, feed;
 const info = n => index.books.find(b => b.n === n);
+const num = (b, c) => (c > (info(b).o ?? 999) ? `отдел ${c - 50}` : `${c}`); // у Еноха после 59-й главы счёт по отделам
 const plain = t => t.replace(/[[\]]/g, '');
 const range = (v, e) => (e > v ? `${v}–${e}` : `${v}`);
-const title = (b, c) => (b === PS ? `Псалом ${c}` : `${info(b).t}, ${c}`);
-const refName = (b, c, v, e = v) => (b === PS ? `Псалом ${c}:${range(v, e)}` : `${info(b).t} ${c}:${range(v, e)}`);
+const title = (b, c) => (b === PS ? `Псалом ${c}` : `${info(b).t}, ${num(b, c)}`);
+const refName = (b, c, v, e = v) => (b === PS ? `Псалом ${c}:${range(v, e)}` : `${info(b).t} ${num(b, c)}:${range(v, e)}`);
 const key = (b, c, v, e = v) => `${b}:${c}:${v}${e > v ? '-' + e : ''}`;
 const parseKey = k => { const [b, c, v] = k.split(':'); const [a, e = a] = v.split('-'); return [+b, +c, +a, +e]; };
 const readUrl = (b, c, v, e = v) => `#/read/${b}/${c}${v ? '/' + v + (e > v ? '-' + e : '') : ''}`;
@@ -188,12 +190,14 @@ const pages = {
       const row = b => `<li><a href="#/bible/${b.n}"><span>${esc(b.t)}</span><span class="end">${b.c}</span></a></li>`;
       const ok = b => (b.t + ' ' + b.a).toLowerCase().includes(q);
       const part = (t, bs) => (bs.length ? `<h2>${t}</h2><ul class="rows">${bs.map(row).join('')}</ul>` : '');
-      return part('Новый Завет', index.books.filter(b => b.n > 39 && ok(b))) + part('Ветхий Завет', index.books.filter(b => b.n < 40 && ok(b)))
+      const of = f => index.books.filter(b => f(b) && ok(b));
+      return part('Новый Завет', of(b => !b.k && b.n > 39)) + part('Ветхий Завет', of(b => b.n < 40)) + part('Неканонические книги', of(b => b.k === 1)) + part('Апокрифы', of(b => b.k === 2))
         || '<p class="empty">Такой книги нет. Попробуйте «Ин 3:16» или «Псалом 50».</p>';
     };
-    page.innerHTML = `<h1>Библия</h1><p class="sub">Синодальный перевод, 66 канонических книг</p>
+    page.innerHTML = `<h1>Библия</h1><p class="sub">Синодальный перевод, 77 книг</p>
       <form class="field"><input id="q" type="search" placeholder="Книга или стих: Ин 3:16" aria-label="Книга или стих" autocomplete="off" enterkeyhint="go"></form>
-      ${last ? `<a class="btn alt" href="${readUrl(last[0], last[1])}">Продолжить: ${esc(title(...last))}</a>` : ''}<div id="list">${list('')}</div>`;
+      ${last ? `<a class="btn alt" href="${readUrl(last[0], last[1])}">Продолжить: ${esc(title(...last))}</a>` : ''}
+      <ul class="rows"><li><a href="#/faiths"><span>Чем христианство отличается от иудаизма и ислама<small>Коротко, со ссылками на первоисточники</small></span></a></li></ul><div id="list">${list('')}</div>`;
     $('#q').oninput = e => { $('#list').innerHTML = list(e.target.value.trim().toLowerCase().replace(/\s*\d+([:., -].*)?$/, '')); };
     page.querySelector('form').onsubmit = e => {
       e.preventDefault();
@@ -205,8 +209,8 @@ const pages = {
   book(n) {
     const b = info(n); if (!b) return pages.bible();
     if (n === PS) return pages.psalms();
-    page.innerHTML = `${bar('#/bible')}<h1>${esc(b.t)}</h1><p class="sub">Выберите главу</p><div class="grid">${Array.from({ length: b.c }, (_, i) =>
-      `<a href="${readUrl(n, i + 1)}" class="${state.read[`${n}:${i + 1}`] ? 'done' : ''}">${i + 1}</a>`).join('')}</div>`;
+    page.innerHTML = `${bar('#/bible')}<h1>${esc(b.t)}</h1><p class="sub">${KIND[b.k] ?? 'Выберите главу'}</p><div class="grid">${Array.from({ length: b.c }, (_, i) =>
+      `<a href="${readUrl(n, i + 1)}" class="${state.read[`${n}:${i + 1}`] ? 'done' : ''}" ${i >= (b.o ?? 999) ? `aria-label="${num(n, i + 1)}"` : ''}>${i >= (b.o ?? 999) ? `отд. ${i - 49}` : i + 1}</a>`).join('')}</div>`;
   },
 
   async read(b, c, hit) {
@@ -225,7 +229,7 @@ const pages = {
       }).join('')}</div>
       <button class="btn ${done() ? 'alt' : ''}" id="done"></button>
       <div class="pair" style="margin-top:10px">${c > 1 ? `<a class="btn alt" href="${readUrl(b, c - 1)}">Назад</a>` : ''}${c < meta.c ? `<a class="btn alt" href="${readUrl(b, c + 1)}">Дальше</a>` : ''}</div>
-      <p class="note">В квадратных скобках слова, которых нет в еврейском тексте или которые добавлены переводчиками для ясности.</p>`;
+      <p class="note">${KIND[meta.k] ?? (b === PS && c === 151 ? 'Псалом вне числа: его нет в еврейской Библии, он переведён с греческого.' : 'В квадратных скобках слова, которых нет в еврейском тексте или которые добавлены переводчиками для ясности.')}</p>`;
     const doneBtn = $('#done');
     const paint = () => { doneBtn.textContent = done() ? 'Прочитано' : 'Отметить прочитанным'; doneBtn.classList.toggle('alt', done()); };
     paint();
@@ -249,9 +253,15 @@ const pages = {
   },
 
   psalms() {
-    page.innerHTML = `<h1>Псалтирь</h1><p class="sub">150 псалмов в православной нумерации</p>
+    page.innerHTML = `<h1>Псалтирь</h1><p class="sub">150 псалмов в православной нумерации и 151-й, вне числа</p>
       <h2>Подборки</h2><ul class="rows">${feed.sets.map((s, i) => `<li><a href="#/set/${i}"><span>${esc(s.t)}<small>${esc(s.d)}</small></span>${s.free ? '' : proTag()}</a></li>`).join('')}</ul>
-      ${KATHISMAS.map(([a, z], i) => `<h2>Кафизма ${i + 1}</h2><ul class="rows">${psalmRows(Array.from({ length: z - a + 1 }, (_, j) => a + j))}</ul>`).join('')}`;
+      ${KATHISMAS.map(([a, z], i) => `<h2>Кафизма ${i + 1}</h2><ul class="rows">${psalmRows(Array.from({ length: z - a + 1 }, (_, j) => a + j))}</ul>`).join('')}
+      <h2>Вне числа</h2><ul class="rows">${psalmRows([151])}</ul>`;
+  },
+
+  faiths() {
+    page.innerHTML = `${bar('#/bible')}${faithsHtml(readUrl)}<button class="btn alt" id="sh">Поделиться</button>`;
+    $('#sh').onclick = () => share('Чем христианство отличается от иудаизма и ислама', 'Глас', '#/faiths');
   },
 
   set(i) {
@@ -325,6 +335,10 @@ const pages = {
   },
 };
 
+const KIND = {
+  1: 'Неканоническая книга. Она входит в православную Библию и полезна для чтения, но в канон Писания не включена.',
+  2: 'Апокриф. Этой книги нет в православной Библии, её признаёт только Эфиопская церковь (и отделившаяся от неё Эритрейская). Перевод Александра Смирнова, 1888 год.',
+};
 const PLANS = {
   gospel: { t: 'Четыре Евангелия', d: 'По главе в день, 89 дней', free: true, steps: [40, 41, 42, 43].flatMap((b, i) => Array.from({ length: [28, 16, 24, 21][i] }, (_, c) => [[b, c + 1]])) },
   psalter: { t: 'Псалтирь по кафизмам', d: 'По кафизме в день, 20 дней', steps: KATHISMAS.map(([a, z]) => Array.from({ length: z - a + 1 }, (_, j) => [PS, a + j])) },
@@ -363,7 +377,7 @@ async function route() {
   hush(); if (sheet.open) sheet.close();
   $('#toast').classList.remove('on');
   const isFeed = !name;
-  const tab = name === 'read' ? (+a[0] === PS ? 'psalms' : 'bible') : { set: 'psalms', plan: 'me', pro: 'me', code: 'me' }[name] ?? name;
+  const tab = name === 'read' ? (+a[0] === PS ? 'psalms' : 'bible') : { set: 'psalms', plan: 'me', pro: 'me', code: 'me', faiths: 'bible' }[name] ?? name;
   $('#tabs').innerHTML = TABS.map(([h, t, i]) => `<a href="#/${h}" ${h === tab ? 'aria-current="page"' : ''}>${icon(i)}${t}</a>`).join('');
   const at = lastPos;
   $('#feed').hidden = !isFeed; page.hidden = isFeed; page.onclick = null;
@@ -379,6 +393,7 @@ async function route() {
     else if (name === 'bible' && a[0]) pages.book(+a[0]);
     else if (name === 'set') pages.set(+a[0]);
     else if (name === 'plan') pages.plan(a[0]);
+    else if (name === 'faiths') pages.faiths();
     else if (name === 'code') { pages.pro(); await redeem(a[0] || ''); }
     else (['psalms', 'me', 'pro'].includes(name) ? pages[name] : pages.bible)();
   } catch (e) {
