@@ -31,7 +31,8 @@ async def products(key, http=None):
     found = {}
     for p in r.json().get("rows") or []:
         plan, url = plan_of(p.get("name")), p.get("link") or ""
-        if plan and p.get("status") == "approved" and url.startswith("https://"):
+        # Только что созданный товар приходит со статусом new, хотя в документации его нет
+        if plan and p.get("status") not in ("pending", "rejected") and url.startswith("https://"):
             found[plan] = {"price": p["amount"] / 100, "currency": p["currency"].upper(), "url": url}
     return found
 

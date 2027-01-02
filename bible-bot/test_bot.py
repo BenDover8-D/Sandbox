@@ -253,7 +253,7 @@ class TributeTest(BotTest):
             self.assertEqual(tribute.plan_of(name), want, name)
 
     def test_products_become_buttons(self):
-        rows = [dict(name="Глас: месяц", status="approved", amount=19900, currency="rub", link="https://t.me/tribute/app?startapp=p1"),
+        rows = [dict(name="Глас: месяц", status="new", amount=19900, currency="rub", link="https://t.me/tribute/app?startapp=p1"),
                 dict(name="Глас: год", status="pending", amount=1, currency="rub", link="https://t.me/x")]
         def server(req):
             self.assertEqual(req.headers["Api-Key"], "tk")
