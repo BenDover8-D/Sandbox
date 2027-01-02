@@ -1,0 +1,369 @@
+import { scene, ink } from './scenes.js';
+import { state, save, isSaved, toggleSaved } from './store.js';
+import * as pay from './pay.js';
+
+const $ = s => document.querySelector(s);
+const esc = t => String(t).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
+const PS = 19;
+const KATHISMAS = [[1, 8], [9, 16], [17, 23], [24, 31], [32, 36], [37, 45], [46, 54], [55, 63], [64, 69], [70, 76], [77, 84], [85, 90], [91, 100], [101, 104], [105, 108], [109, 117], [118, 118], [119, 133], [134, 142], [143, 150]];
+
+const ICONS = {
+  feed: '<rect x="6" y="3" width="12" height="18" rx="3"/><path d="M10 9l4 3-4 3z"/>',
+  book: '<path d="M12 6q-4-3-9-2v14q5-1 9 2 4-3 9-2V4q-5-1-9 2zv14"/>',
+  psalm: '<path d="M6 20Q3 9 9 4h1q0 5 2 7 2-2 2-7h1q6 5 3 16zM10 12v8M14 12v8"/>',
+  me: '<path d="M6 3h12v18l-6-5-6 5z"/>',
+  heart: '<path d="M12 20S3 14.500 3 8.500A4.500 4.500 0 0 1 12 7a4.500 4.500 0 0 1 9 1.500C21 14.500 12 20 12 20z"/>',
+  save: '<path d="M6 3h12v18l-6-5-6 5z"/>',
+  play: '<path d="M4 9v6h4l5 4V5L8 9zM16.500 9q2 3 0 6M19 6.500q4 5.500 0 11"/>',
+  stop: '<rect x="6" y="6" width="12" height="12" rx="2"/>',
+  share: '<path d="M12 15V3M8 7l4-4 4 4M5 12v8h14v-8"/>',
+  back: '<path d="M15 5l-7 7 7 7"/>', next: '<path d="M9 5l7 7-7 7"/>', x: '<path d="M6 6l12 12M18 6L6 18"/>',
+  lock: '<rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>',
+  check: '<path d="M5 12l5 5 9-10"/>',
+};
+const icon = (n, fillable = '') => `<svg class="i ${fillable}" viewBox="0 0 24 24" aria-hidden="true">${ICONS[n]}</svg>`;
+
+/* ---------- Данные ---------- */
+const cache = {};
+const load = path => cache[path] ??= fetch(path).then(r => {
+  if (!r.ok) throw new Error(r.status);
+  return r.json();
+}).catch(e => { delete cache[path]; throw e; });
+const book = n => load(`data/b/${n}.json`);
+let index, feed;
+const info = n => index.books.find(b => b.n === n);
+const plain = t => t.replace(/[[\]]/g, '');
+const range = (v, e) => (e > v ? `${v}–${e}` : `${v}`);
+const title = (b, c) => (b === PS ? `Псалом ${c}` : `${info(b).t}, ${c}`);
+const refName = (b, c, v, e = v) => (b === PS ? `Псалом ${c}:${range(v, e)}` : `${info(b).t} ${c}:${range(v, e)}`);
+const key = (b, c, v, e = v) => `${b}:${c}:${v}${e > v ? '-' + e : ''}`;
+const parseKey = k => { const [b, c, v] = k.split(':'); const [a, e = a] = v.split('-'); return [+b, +c, +a, +e]; };
+const readUrl = (b, c, v, e = v) => `#/read/${b}/${c}${v ? '/' + v + (e > v ? '-' + e : '') : ''}`;
+
+/* ---------- Мелочи интерфейса ---------- */
+let toastTimer;
+function toast(t) {
+  const el = $('#toast');
+  el.textContent = t; el.classList.add('on');
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => el.classList.remove('on'), 2200);
+}
+const sheet = $('#sheet');
+function openSheet(html) { sheet.innerHTML = html; sheet.scrollTop = 0; if (!sheet.open) sheet.showModal(); }
+sheet.addEventListener('click', e => { if (e.target === sheet || e.target.closest('a,[data-close]')) sheet.close(); });
+
+async function share(text, name, hash) {
+  const url = location.href.split('#')[0] + hash, body = `${text}\n${name}`;
+  try {
+    if (navigator.share) await navigator.share({ text: body, url });
+    else { await navigator.clipboard.writeText(`${body}\n${url}`); toast('Скопировано'); }
+  } catch (e) { if (e.name !== 'AbortError') toast('Не получилось поделиться'); }
+}
+
+/* ---------- Озвучка голосом устройства ---------- */
+const speech = window.speechSynthesis;
+let run = 0, speaking = null;
+function hush() { run++; speech?.cancel(); if (speaking) { speaking.setAttribute('aria-pressed', 'false'); speaking.querySelector('svg').innerHTML = ICONS.play; speaking = null; } }
+function say(btn, parts, onPart) {
+  const same = speaking === btn;
+  hush();
+  if (same) return;
+  if (!speech) return toast('Этот браузер не умеет читать вслух');
+  const voices = speech.getVoices(), voice = voices.find(v => v.lang.startsWith('ru'));
+  if (voices.length && !voice) return toast('На устройстве нет русского голоса');
+  speaking = btn; btn.setAttribute('aria-pressed', 'true'); btn.querySelector('svg').innerHTML = ICONS.stop;
+  const my = run;
+  // Короткими кусками: длинные тексты браузеры обрывают.
+  (function next(i) {
+    if (my !== run) return;
+    if (i >= parts.length) return hush();
+    onPart?.(i);
+    const u = new SpeechSynthesisUtterance(plain(parts[i]));
+    u.lang = 'ru-RU'; u.rate = 0.9; if (voice) u.voice = voice;
+    u.onend = () => next(i + 1);
+    u.onerror = () => { if (my === run) { hush(); toast('Не удалось включить озвучку'); } };
+    speech.speak(u);
+  })(0);
+}
+
+/* ---------- Лента ---------- */
+const reel = $('#reel');
+let topic = null, queue = [], shown = [];
+function refill() {
+  const pool = feed.cards.filter(c => topic === null || c.topic === topic);
+  // Темы, которые человек отмечает сердцем, чаще попадают наверх.
+  const weight = c => Math.random() ** (1 / (1 + Math.min(4, likesOf(c.topic)) * 0.5));
+  queue = pool.map(c => [weight(c), c]).sort((a, b) => b[0] - a[0]).map(x => x[1]);
+  if (queue.length > 1 && queue[0] === shown.at(-1)) queue.push(queue.shift());
+}
+const cardKey = c => key(c.b, c.c, c.v, c.e);
+const likesOf = t => feed.cards.reduce((n, c) => n + (c.topic === t && state.likes[cardKey(c)] ? 1 : 0), 0);
+const fontSize = n => (n < 90 ? 37 : n < 150 ? 32 : n < 215 ? 27.5 : n < 285 ? 24 : 21.5);
+
+function cardHtml(c, i) {
+  const k = cardKey(c), n = c.text.length;
+  const act = (a, label, ic, on, fill) => `<button data-a="${a}" ${on === undefined ? '' : `aria-pressed="${!!on}"`}>${icon(ic, fill)}${label}</button>`;
+  return `<article class="card" data-i="${i}" style="--c:${ink(c.scene)};--fs:min(${fontSize(n)}px,${(fontSize(n) / 6.7).toFixed(2)}dvh)">${scene(c.scene)}
+    <blockquote class="verse"><p>${esc(c.text)}</p>${i === 0 && !state.swiped && n < 285 ? '<div class="hint" aria-hidden="true">Листайте дальше ↑</div>' : ''}</blockquote>
+    <div class="foot"><div class="ref"><b>${esc(refName(c.b, c.c, c.v, c.e))}</b><span>${esc(feed.topics[c.topic])}</span>
+      <a href="${readUrl(c.b, c.c, c.v, c.e)}">${c.b === PS ? 'Весь псалом' : 'Вся глава'}</a><button data-a="note">О стихе</button></div>
+      <div class="rail">${act('like', 'Нравится', 'heart', state.likes[k], 'fillable')}${act('save', 'Сохранить', 'save', isSaved(k), 'fillable')}${act('say', 'Слушать', 'play', false)}${act('share', 'Отправить', 'share')}</div></div>
+  </article>`;
+}
+function more(n = 5) {
+  let html = '';
+  while (n--) { if (!queue.length) refill(); const c = queue.shift(); html += cardHtml(c, shown.length); shown.push(c); }
+  reel.insertAdjacentHTML('beforeend', html);
+}
+function resetFeed() { hush(); shown = []; refill(); reel.innerHTML = ''; more(); reel.scrollTop = 0; }
+function drawTopics() {
+  $('#topics').innerHTML = [['Все', null], ...feed.topics.map((t, i) => [t, i])]
+    .map(([t, i]) => `<button data-t="${i}" aria-pressed="${topic === i}">${esc(t)}</button>`).join('');
+}
+$('#topics').addEventListener('click', e => {
+  const b = e.target.closest('button'); if (!b) return;
+  topic = b.dataset.t === 'null' ? null : +b.dataset.t;
+  for (const x of b.parentNode.children) x.setAttribute('aria-pressed', x === b);
+  b.scrollIntoView({ inline: 'center', block: 'nearest' });
+  resetFeed();
+});
+let lastPos = 0;
+reel.addEventListener('scroll', () => {
+  const h = reel.clientHeight; if (!h) return;
+  if (reel.scrollTop + h * 3 > reel.scrollHeight) more();
+  const pos = Math.round(reel.scrollTop / h);
+  if (pos !== lastPos) { lastPos = pos; hush(); if (!state.swiped) { state.swiped = true; save(); } }
+}, { passive: true });
+reel.addEventListener('keydown', e => {
+  const d = { ArrowDown: 1, PageDown: 1, ArrowUp: -1, PageUp: -1 }[e.key];
+  if (d) { e.preventDefault(); reel.scrollTo({ top: (Math.round(reel.scrollTop / reel.clientHeight) + d) * reel.clientHeight, behavior: 'smooth' }); }
+});
+reel.addEventListener('click', e => {
+  const btn = e.target.closest('[data-a]'); if (!btn) return;
+  const c = shown[btn.closest('.card').dataset.i], k = cardKey(c), name = refName(c.b, c.c, c.v, c.e);
+  const press = on => btn.setAttribute('aria-pressed', on);
+  switch (btn.dataset.a) {
+    case 'like':
+      if (state.likes[k]) delete state.likes[k]; else { state.likes[k] = 1; toast(`Больше карточек на тему «${feed.topics[c.topic]}»`); }
+      save(); press(!!state.likes[k]); break;
+    case 'save': { const on = toggleSaved(k, c.text); press(on); toast(on ? 'Сохранено' : 'Убрано из сохранённого'); break; }
+    case 'say': say(btn, [c.text, name.replace(/[:–]/g, ' ')]); break;
+    case 'share': share(c.text, name, readUrl(c.b, c.c, c.v, c.e)); break;
+    case 'note':
+      openSheet(`<h2>${esc(name)}</h2><p>${esc(c.note)}</p>
+        ${c.more ? `<a class="btn alt" href="${readUrl(...c.more)}">Связанное место: ${esc(refName(...c.more))}</a>` : ''}
+        <p class="note">Это короткая справка редакции, а не церковное толкование.</p><button class="btn" data-close>Понятно</button>`);
+  }
+});
+
+/* ---------- Страницы ---------- */
+const page = $('#page');
+const proTag = () => (pay.active() ? '' : `<span class="end">${icon('lock')}</span>`);
+
+const pages = {
+  bible() {
+    const last = state.last;
+    const list = q => {
+      const row = b => `<li><a href="#/bible/${b.n}"><span>${esc(b.t)}</span><span class="end">${b.c}</span></a></li>`;
+      const ok = b => (b.t + ' ' + b.a).toLowerCase().includes(q);
+      const part = (t, bs) => (bs.length ? `<h2>${t}</h2><ul class="rows">${bs.map(row).join('')}</ul>` : '');
+      return part('Новый Завет', index.books.filter(b => b.n > 39 && ok(b))) + part('Ветхий Завет', index.books.filter(b => b.n < 40 && ok(b)))
+        || '<p class="empty">Такой книги нет. Попробуйте «Ин 3:16» или «Псалом 50».</p>';
+    };
+    page.innerHTML = `<h1>Библия</h1><p class="sub">Синодальный перевод, 66 канонических книг</p>
+      <form class="field"><input id="q" type="search" placeholder="Книга или стих: Ин 3:16" aria-label="Книга или стих" autocomplete="off" enterkeyhint="go"></form>
+      ${last ? `<a class="btn alt" href="${readUrl(last[0], last[1])}">Продолжить: ${esc(title(...last))}</a>` : ''}<div id="list">${list('')}</div>`;
+    $('#q').oninput = e => { $('#list').innerHTML = list(e.target.value.trim().toLowerCase().replace(/\s*\d+([:., -].*)?$/, '')); };
+    page.querySelector('form').onsubmit = e => {
+      e.preventDefault();
+      const to = findRef($('#q').value);
+      if (to) location.hash = to; else toast('Не нашёл такое место');
+    };
+  },
+
+  book(n) {
+    const b = info(n); if (!b) return pages.bible();
+    if (n === PS) return pages.psalms();
+    page.innerHTML = `${bar('#/bible')}<h1>${esc(b.t)}</h1><p class="sub">Выберите главу</p><div class="grid">${Array.from({ length: b.c }, (_, i) =>
+      `<a href="${readUrl(n, i + 1)}" class="${state.read[`${n}:${i + 1}`] ? 'done' : ''}">${i + 1}</a>`).join('')}</div>`;
+  },
+
+  async read(b, c, hit) {
+    const meta = info(b); if (!meta || !(c >= 1 && c <= meta.c)) return pages.bible();
+    const token = route.id, chapter = (await book(b))[c - 1];
+    if (token !== route.id) return;
+    const [from, to = from] = (hit || '').split('-').map(Number);
+    state.last = [b, c]; save();
+    const done = () => !!state.read[`${b}:${c}`];
+    page.style.setProperty('--zoom', state.zoom);
+    page.innerHTML = `${bar(b === PS ? '#/psalms' : `#/bible/${b}`, `<button data-z="-1" aria-label="Мельче">А−</button><button data-z="1" aria-label="Крупнее">А+</button>
+        ${b === PS ? `<button id="say" aria-label="Слушать" aria-pressed="false">${icon('play')}</button>` : ''}`)}
+      <h1>${esc(title(b, c))}</h1><div class="text">${chapter.map((t, i) => {
+        const v = i + 1;
+        return `<button data-v="${v}" class="${isSaved(key(b, c, v)) ? 'saved' : ''} ${v >= from && v <= to ? 'hit' : ''}"><sup>${v}</sup>${esc(t)}</button>`;
+      }).join('')}</div>
+      <button class="btn ${done() ? 'alt' : ''}" id="done"></button>
+      <div class="pair" style="margin-top:10px">${c > 1 ? `<a class="btn alt" href="${readUrl(b, c - 1)}">Назад</a>` : ''}${c < meta.c ? `<a class="btn alt" href="${readUrl(b, c + 1)}">Дальше</a>` : ''}</div>
+      <p class="note">В квадратных скобках слова, которых нет в еврейском тексте или которые добавлены переводчиками для ясности.</p>`;
+    const doneBtn = $('#done');
+    const paint = () => { doneBtn.textContent = done() ? 'Прочитано' : 'Отметить прочитанным'; doneBtn.classList.toggle('alt', done()); };
+    paint();
+    doneBtn.onclick = () => { const k = `${b}:${c}`; if (done()) delete state.read[k]; else state.read[k] = 1; save(); paint(); };
+    page.querySelectorAll('[data-z]').forEach(z => z.onclick = () => {
+      state.zoom = Math.min(1.6, Math.max(.8, +(state.zoom + z.dataset.z * .1).toFixed(1))); save(); page.style.setProperty('--zoom', state.zoom);
+    });
+    const verses = [...page.querySelectorAll('[data-v]')];
+    if ($('#say')) $('#say').onclick = e => {
+      if (!pay.active()) return needPro('Озвучка псалмов целиком');
+      say(e.currentTarget, chapter, i => { verses.forEach((x, j) => x.classList.toggle('hit', i === j)); verses[i].scrollIntoView({ block: 'center', behavior: 'smooth' }); });
+    };
+    page.querySelector('.text').onclick = e => {
+      const el = e.target.closest('[data-v]'); if (!el || String(getSelection())) return;
+      const v = +el.dataset.v, k = key(b, c, v), text = plain(chapter[v - 1]), name = refName(b, c, v);
+      openSheet(`<h2>${esc(name)}</h2><p>${esc(text)}</p><button class="btn" id="sv">${isSaved(k) ? 'Убрать из сохранённого' : 'Сохранить'}</button><button class="btn alt" id="sh">Поделиться</button>`);
+      $('#sv').onclick = () => { el.classList.toggle('saved', toggleSaved(k, text)); sheet.close(); };
+      $('#sh').onclick = () => { sheet.close(); share(text, name, readUrl(b, c, v)); };
+    };
+    if (from) page.querySelector(`[data-v="${from}"]`)?.scrollIntoView({ block: 'center' });
+  },
+
+  psalms() {
+    page.innerHTML = `<h1>Псалтирь</h1><p class="sub">150 псалмов в православной нумерации</p>
+      <h2>Подборки</h2><ul class="rows">${feed.sets.map((s, i) => `<li><a href="#/set/${i}"><span>${esc(s.t)}<small>${esc(s.d)}</small></span>${s.free ? '' : proTag()}</a></li>`).join('')}</ul>
+      ${KATHISMAS.map(([a, z], i) => `<h2>Кафизма ${i + 1}</h2><ul class="rows">${psalmRows(Array.from({ length: z - a + 1 }, (_, j) => a + j))}</ul>`).join('')}`;
+  },
+
+  set(i) {
+    const s = feed.sets[i]; if (!s) return pages.psalms();
+    if (!s.free && !pay.active()) return pages.pro();
+    page.innerHTML = `${bar('#/psalms')}<h1>${esc(s.t)}</h1><p class="sub">${esc(s.d)}</p><ul class="rows">${psalmRows(s.p)}</ul>`;
+  },
+
+  me() {
+    const pro = pay.active();
+    const plan = (id, t, d, n, free) => {
+      const day = state.plans[id]?.done ?? 0;
+      return `<li><a href="#/plan/${id}"><span>${t}<small>${day ? `Пройдено ${day} из ${n}` : d}</small></span>${free ? '' : proTag()}</a></li>`;
+    };
+    page.innerHTML = `<h1>Моё</h1><p class="sub">Хранится только на этом устройстве</p>
+      <a class="btn ${pro ? 'alt' : ''}" href="#/pro">${pro ? `Подписка до ${new Date(state.pro.until).toLocaleDateString('ru-RU')}` : 'Что даёт подписка'}</a>
+      <h2>Планы чтения</h2><ul class="rows">${Object.entries(PLANS).map(([id, p]) => plan(id, p.t, p.d, p.steps.length, p.free)).join('')}</ul>
+      <h2>Без интернета</h2><p class="sub">Псалтирь и лента уже на устройстве. Открытые книги сохраняются сами.</p>
+      <button class="btn alt" id="dl">${pro ? '' : icon('lock')}Скачать всю Библию</button>
+      <h2>Сохранённое</h2>${state.saved.length ? `<ul class="rows">${state.saved.map(x => {
+        const r = parseKey(x.k);
+        return `<li><a href="${readUrl(...r)}"><span>${esc(x.text.length > 120 ? x.text.slice(0, 120) + '…' : x.text)}<small>${esc(refName(...r))}</small></span></a><button class="x" data-del="${esc(x.k)}" aria-label="Убрать">${icon('x')}</button></li>`;
+      }).join('')}</ul>` : '<p class="empty">Здесь появятся стихи, которые вы сохраните в ленте или при чтении.</p>'}`;
+    page.onclick = e => { const d = e.target.closest('[data-del]'); if (d) { toggleSaved(d.dataset.del); pages.me(); } };
+    $('#dl').onclick = async e => {
+      if (!pro) return needPro('Вся Библия без интернета');
+      const btn = e.currentTarget; btn.disabled = true;
+      try {
+        let n = 0;
+        for (const b of index.books) {
+          // Не держим 6 МБ в памяти: сервис-воркер сам кладёт ответ в кэш.
+          const r = await fetch(`data/b/${b.n}.json`); if (!r.ok) throw 0; await r.arrayBuffer();
+          btn.textContent = `Скачано ${++n} из ${index.books.length}`;
+        }
+        btn.textContent = navigator.serviceWorker?.controller ? 'Вся Библия на устройстве' : 'Перезапустите приложение и скачайте ещё раз';
+      } catch { btn.disabled = false; btn.textContent = 'Связь прервалась. Повторить'; }
+    };
+  },
+
+  plan(id) {
+    const p = PLANS[id]; if (!p) return pages.me();
+    if (!p.free && !pay.active()) return pages.pro();
+    const at = state.plans[id]?.done ?? 0, step = p.steps[at];
+    page.innerHTML = `${bar('#/me')}<h1>${p.t}</h1><p class="sub">${p.d}</p><progress max="${p.steps.length}" value="${at}" aria-label="Пройдено"></progress>
+      ${step ? `<h2>День ${at + 1}</h2><ul class="rows">${step.map(([b, c]) => `<li><a href="${readUrl(b, c)}"><span>${esc(title(b, c))}</span><span class="end">${state.read[`${b}:${c}`] ? icon('check') : ''}</span></a></li>`).join('')}</ul>
+        <button class="btn" id="ok" style="margin-top:18px">День прочитан</button>` : '<h2>План пройден</h2>'}
+      ${at ? '<button class="btn alt" id="undo" style="margin-top:10px">Вернуться на день назад</button>' : ''}`;
+    const go = d => { state.plans[id] = { done: at + d }; save(); pages.plan(id); };
+    if ($('#ok')) $('#ok').onclick = () => go(1);
+    if ($('#undo')) $('#undo').onclick = () => go(-1);
+  },
+
+  pro() {
+    const on = pay.active();
+    page.innerHTML = `<div class="hero">${scene('sea', '0 372 400 246')}<button class="back" id="bk" aria-label="Назад">${icon('back')}</button><h1>${on ? 'Подписка активна' : 'Псалтирь всегда с вами'}</h1></div>
+      <p>Вся Библия, лента и каждый псалом бесплатны и без рекламы. Подписка добавляет удобства и поддерживает проект.</p>
+      <ul class="rows">${[['Псалмы вслух', 'Пока голосом телефона, записи чтецов появятся позже'], ['Подборки псалмов', 'Когда тревожно, перед сном, в благодарность'], ['Псалтирь по кафизмам', 'План чтения на 20 дней'], ['Вся Библия без интернета', 'Скачать одной кнопкой']]
+        .map(([t, d]) => `<li><span class="go">${icon('check')}<span>${t}<small>${d}</small></span></span></li>`).join('')}</ul>
+      ${on ? '<button class="btn alt" id="off" style="margin-top:18px">Отключить тестовую подписку</button>' : `<fieldset class="plans"><legend class="note">Выберите срок</legend>${pay.PLANS.map((p, i) =>
+        `<label><input type="radio" name="plan" value="${p.id}" ${i ? '' : 'checked'}>${p.name}<b>${p.price.toLocaleString('ru-RU')} ₽</b><small>${p.hint}</small></label>`).join('')}</fieldset>
+        <button class="btn" id="buy">Включить тестовый доступ</button><p class="note"><span class="tag">Тестовый режим.</span> Деньги не списываются. Оплата через СБП появится после подключения банка.</p>`}`;
+    $('#bk').onclick = goBack;
+    if ($('#buy')) $('#buy').onclick = async () => { await pay.start(page.querySelector('[name=plan]:checked').value); toast('Тестовый доступ включён'); route(); };
+    if ($('#off')) $('#off').onclick = async () => { await pay.cancel(); route(); };
+  },
+};
+
+const PLANS = {
+  gospel: { t: 'Четыре Евангелия', d: 'По главе в день, 89 дней', free: true, steps: [40, 41, 42, 43].flatMap((b, i) => Array.from({ length: [28, 16, 24, 21][i] }, (_, c) => [[b, c + 1]])) },
+  psalter: { t: 'Псалтирь по кафизмам', d: 'По кафизме в день, 20 дней', steps: KATHISMAS.map(([a, z]) => Array.from({ length: z - a + 1 }, (_, j) => [PS, a + j])) },
+};
+const psalmRows = list => list.map(p => `<li><a href="${readUrl(PS, p)}"><span class="num">${p}</span><span>${esc(index.psalms[p - 1])}</span></a></li>`).join('');
+const bar = (up, extra = '') => `<div class="bar"><a href="${up}" aria-label="Назад">${icon('back')}</a><span class="grow"></span>${extra}</div>`;
+function needPro(what) {
+  openSheet(`<h2>${what}</h2><p>Это часть подписки. Сам текст всегда открыт бесплатно.</p><a class="btn" href="#/pro">Посмотреть подписку</a><button class="btn alt" data-close>Не сейчас</button>`);
+}
+function findRef(q) {
+  const m = q.trim().toLowerCase().replace(/ё/g, 'е').replace(/^(\d)-[яе]\s/, '$1 ').match(/^(\d?\s*[а-я][а-я .-]*?)\.?\s*(\d+)?(?:\s*[:.,]\s*(\d+)(?:\s*[-–]\s*(\d+))?)?$/);
+  if (!m) return null;
+  const norm = t => t.toLowerCase().replace(/ё/g, 'е').replace(/-[яе](?=\s)/, '').replace(/[\s.-]/g, '');
+  const n = norm(m[1]), also = { псалом: 19, псалмы: 19, пс: 19, матфея: 40, марка: 41, луки: 42, иоанна: 43, мат: 40, иоан: 43, иоанн: 43 };
+  const b = info(also[n]) ?? index.books.find(x => norm(x.a) === n || norm(x.t) === n) ?? (n.length > 2 ? index.books.find(x => norm(x.t).startsWith(n)) : null);
+  if (!b) return null;
+  if (!m[2]) return `#/bible/${b.n}`;
+  return +m[2] >= 1 && +m[2] <= b.c ? readUrl(b.n, +m[2], +m[3] || 0, +m[4] || +m[3] || 0) : null;
+}
+
+/* ---------- Навигация ---------- */
+const TABS = [['', 'Лента', 'feed'], ['bible', 'Библия', 'book'], ['psalms', 'Псалмы', 'psalm'], ['me', 'Моё', 'me']];
+let visits = 0;
+const goBack = () => { if (visits > 1) history.back(); else location.hash = '#/me'; };
+async function route() {
+  route.id = (route.id || 0) + 1;
+  const id = route.id, [name = '', ...a] = location.hash.replace(/^#\/?/, '').split('/');
+  hush(); if (sheet.open) sheet.close();
+  $('#toast').classList.remove('on');
+  const isFeed = !name;
+  const tab = name === 'read' ? (+a[0] === PS ? 'psalms' : 'bible') : { set: 'psalms', plan: 'me', pro: 'me' }[name] ?? name;
+  $('#tabs').innerHTML = TABS.map(([h, t, i]) => `<a href="#/${h}" ${h === tab ? 'aria-current="page"' : ''}>${icon(i)}${t}</a>`).join('');
+  const at = lastPos;
+  $('#feed').hidden = !isFeed; page.hidden = isFeed; page.onclick = null;
+  if (isFeed) {
+    reel.scrollTop = at * reel.clientHeight;
+    // Закладку могли снять в другом разделе.
+    reel.querySelectorAll('.card').forEach(el => el.querySelector('[data-a=save]').setAttribute('aria-pressed', isSaved(cardKey(shown[el.dataset.i]))));
+    return;
+  }
+  page.scrollTop = 0;
+  try {
+    if (name === 'read') await pages.read(+a[0], +a[1], a[2]);
+    else if (name === 'bible' && a[0]) pages.book(+a[0]);
+    else if (name === 'set') pages.set(+a[0]);
+    else if (name === 'plan') pages.plan(a[0]);
+    else (['psalms', 'me', 'pro'].includes(name) ? pages[name] : pages.bible)();
+  } catch (e) {
+    if (id !== route.id) return;
+    console.error(e);
+    page.innerHTML = `${bar('#/bible')}<h1>Не удалось открыть</h1><p>Этой книги ещё нет на устройстве. Подключитесь к интернету и попробуйте снова.</p><button class="btn" id="again">Повторить</button>`;
+    $('#again').onclick = route;
+  }
+}
+addEventListener('hashchange', () => { visits++; route(); });
+addEventListener('resize', () => { if (!$('#feed').hidden) reel.scrollTop = lastPos * reel.clientHeight; });
+document.addEventListener('visibilitychange', () => { if (document.hidden) hush(); });
+
+async function boot() {
+  try { [index, feed] = await Promise.all([load('data/index.json'), load('data/feed.json')]); } catch (e) {
+    console.error(e);
+    page.hidden = false; $('#feed').hidden = true;
+    page.innerHTML = '<h1>Нет связи</h1><p>Для первого запуска нужен интернет.</p><button class="btn" id="again">Повторить</button>';
+    $('#again').onclick = boot; return;
+  }
+  visits = 1;
+  drawTopics(); resetFeed(); await route();
+}
+boot();
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(console.error);
