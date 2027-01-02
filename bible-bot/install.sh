@@ -128,7 +128,7 @@ $SITE {
 		header Cache-Control no-store
 		file_server
 	}
-	handle /tribute {
+	handle /tribute* {
 		reverse_proxy 127.0.0.1:8081
 	}
 	handle /tools/* {

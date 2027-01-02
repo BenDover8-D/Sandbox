@@ -58,6 +58,6 @@ class Hook(RequestHandler):
 
 
 def serve(key, handle, port):
-    server = HTTPServer(Application([(r"/tribute", Hook, {"key": key, "handle": handle})], log_function=lambda h: None), max_buffer_size=1 << 20)
+    server = HTTPServer(Application([(r"(?s)/tribute.*", Hook, {"key": key, "handle": handle})], log_function=lambda h: None), max_buffer_size=1 << 20)
     server.listen(port, "127.0.0.1")
     return server
