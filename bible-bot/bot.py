@@ -35,6 +35,17 @@ HOUR = 3600
 log = logging.getLogger("glas")
 
 
+def gift_days(stars):
+    """Сколько дней подписки даёт поддержка: по цене месяца, а от суммы за год - по цене года."""
+    p = PLANS["year" if stars >= PLANS["year"]["stars"] else "month"]
+    return stars * p["days"] // p["stars"]
+
+
+def days_text(n):
+    word = "дней" if n % 100 in range(11, 15) else {1: "день", 2: "дня", 3: "дня", 4: "дня"}.get(n % 10, "дней")
+    return f"{n} {word}"
+
+
 def sbp_on(plan):
     return bool(LAVA_KEY and PLANS[plan]["offer"])
 
@@ -51,10 +62,11 @@ class Store:
         self.db.execute("""CREATE TABLE IF NOT EXISTS invoices(
             id TEXT PRIMARY KEY, user_id INTEGER NOT NULL, plan TEXT NOT NULL, price REAL NOT NULL, url TEXT NOT NULL,
             created INTEGER NOT NULL, checked INTEGER NOT NULL DEFAULT 0, status TEXT NOT NULL DEFAULT 'open')""")
-        # Добровольная поддержка: кодов не даёт, поэтому отдельно от заказов
-        self.db.execute("""CREATE TABLE IF NOT EXISTS gifts(
-            id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL, amount INTEGER NOT NULL,
-            charge TEXT UNIQUE NOT NULL, created INTEGER NOT NULL, refunded INTEGER NOT NULL DEFAULT 0)""")
+        # Раньше пожертвования лежали отдельно, теперь это обычные заказы с планом gift
+        if self.db.execute("SELECT 1 FROM sqlite_master WHERE name='gifts'").fetchone():
+            with self.db:
+                self.db.execute("""INSERT OR IGNORE INTO orders(user_id, plan, amount, currency, charge, until, created, refunded)
+                    SELECT user_id, 'gift', amount, 'XTR', charge, created, created, refunded FROM gifts""")
         # Кто и когда впервые нажал «Старт», только для /stats. Прежних покупателей добавляем по дате первой покупки.
         with self.db:
             self.db.execute("CREATE TABLE IF NOT EXISTS visitors(user_id INTEGER PRIMARY KEY, first INTEGER NOT NULL)")
@@ -65,7 +77,7 @@ class Store:
         with self.db:
             self.db.execute("INSERT OR IGNORE INTO visitors VALUES(?,?)", (user_id, int(now or time.time())))
 
-    def add(self, user_id, plan, amount, currency, charge, now=None):
+    def add(self, user_id, plan, amount, currency, charge, now=None, days=None):
         """Записывает покупку. Повтор того же платежа вернёт прежний заказ."""
         now = int(now or time.time())
         with self.db:
@@ -74,17 +86,11 @@ class Store:
                 return old
             # Продление прибавляется к ещё не закончившемуся сроку.
             start = max(now, (self.latest(user_id) or (0, 0))[1]) if user_id else now
-            until = start + PLANS[plan]["days"] * codes.DAY
+            days = PLANS[plan]["days"] if days is None else days
+            until = start + days * codes.DAY if days else now  # подарок меньше чем на день срока не даёт
             cur = self.db.execute("INSERT INTO orders(user_id, plan, amount, currency, charge, until, created) VALUES(?,?,?,?,?,?,?)",
                                   (user_id, plan, amount, currency, charge, until, now))
             return cur.lastrowid, until
-
-    def add_gift(self, user_id, amount, charge, now=None):
-        """Номер подарка и True, если он новый."""
-        with self.db:
-            new = self.db.execute("INSERT OR IGNORE INTO gifts(user_id, amount, charge, created) VALUES(?,?,?,?)",
-                                  (user_id, amount, charge, int(now or time.time()))).rowcount == 1
-        return self.db.execute("SELECT id FROM gifts WHERE charge=?", (charge,)).fetchone()[0], new
 
     def latest(self, user_id):
         return self.db.execute("SELECT id, until FROM orders WHERE user_id=? AND refunded=0 ORDER BY until DESC LIMIT 1",
@@ -171,18 +177,21 @@ async def buy(update: Update, ctx):
 
 async def donate(update: Update, ctx):
     """/donate - добровольная поддержка, сумма любая."""
-    stars = [InlineKeyboardButton(f"{n} ⭐", callback_data=f"gift:{n}") for n in GIFTS]
+    stars = [InlineKeyboardButton(f"{n} ⭐ · {days_text(gift_days(n))}", callback_data=f"gift:{n}") for n in GIFTS]
     rows = [stars[:2], stars[2:], [InlineKeyboardButton("Своя сумма в звёздах", callback_data="gift:own")]]
     await update.effective_message.reply_html(
         "Спасибо, что хотите помочь «Гласу»! Все деньги идут на разработку приложения.\n\n"
         "Сумма любая. Честно: вывести звёзды мы сможем примерно через 3 недели, таковы правила Telegram.\n\n"
-        "Это добровольная помощь, код подписки за неё не приходит. Подписка оформляется отдельно: /start",
+        f"В ответ откроем подписку на срок по сумме: {PLANS['month']['stars']} ⭐ дают {days_text(PLANS['month']['days'])}, "
+        f"{PLANS['year']['stars']} ⭐ дают {days_text(PLANS['year']['days'])}, остальное пропорционально.",
         reply_markup=InlineKeyboardMarkup(rows))
 
 
 async def send_gift_invoice(ctx, user_id, amount):
     await ctx.bot.send_invoice(user_id, title="Поддержать «Глас»",
-                               description="Добровольная помощь на разработку. Вывести звёзды мы сможем примерно через 3 недели.",
+                               description=(f"Помощь на разработку. В ответ подписка на {days_text(gift_days(amount))}, код придёт сразу." if gift_days(amount)
+                                            else "Помощь на разработку. Для подписки этой суммы мало, код не придёт.")
+                               + " Вывести звёзды мы сможем примерно через 3 недели.",
                                payload="gift", currency="XTR", prices=[LabeledPrice("Поддержка", amount)], provider_token="")
 
 
@@ -345,21 +354,17 @@ async def precheckout(update: Update, ctx):
 
 async def paid(update: Update, ctx):
     pay, user = update.message.successful_payment, update.effective_user
-    if pay.invoice_payload == "gift":
-        num, new = ctx.bot_data["store"].add_gift(user.id, pay.total_amount, pay.telegram_payment_charge_id)
-        if new:
-            await update.message.reply_text(f"Спасибо! Вы поддержали «Глас» на {pay.total_amount} ⭐. Они пойдут на разработку, когда Telegram разрешит вывод, примерно через 3 недели.")
-            try:
-                await ctx.bot.send_message(OWNER, f"Поддержка №{num}: {pay.total_amount} ⭐\nВернуть: /refundgift {num}")
-            except TelegramError:
-                log.warning("не удалось сообщить владельцу о поддержке %s", num)
-        return
-    order = ctx.bot_data["store"].add(user.id, pay.invoice_payload, pay.total_amount, "XTR", pay.telegram_payment_charge_id)
-    text, kb = code_message(ctx, order)
-    await update.message.reply_html(text, reply_markup=kb)
+    is_gift = pay.invoice_payload == "gift"
+    days = gift_days(pay.total_amount) if is_gift else None
+    order = ctx.bot_data["store"].add(user.id, pay.invoice_payload, pay.total_amount, "XTR", pay.telegram_payment_charge_id, days=days)
+    if days == 0:
+        await update.message.reply_text(f"Спасибо! Вы поддержали «Глас» на {pay.total_amount} ⭐.")
+    else:
+        text, kb = code_message(ctx, order)
+        await update.message.reply_html(text, reply_markup=kb)
     if OWNER:
         try:
-            await ctx.bot.send_message(OWNER, f"Покупка №{order[0]}: {pay.invoice_payload}, {pay.total_amount} ⭐")
+            await ctx.bot.send_message(OWNER, f"{'Поддержка' if is_gift else 'Покупка'} №{order[0]}: {days_text(days) if is_gift else pay.invoice_payload}, {pay.total_amount} ⭐\nВернуть: /refund {order[0]}")
         except TelegramError:
             log.warning("не удалось сообщить владельцу о покупке %s", order[0])
 
@@ -421,29 +426,16 @@ async def refund(update: Update, ctx):
 
 
 @owner_only
-async def refund_gift(update: Update, ctx):
-    """/refundgift 3 - вернуть звёзды, подаренные на разработку."""
-    db = ctx.bot_data["store"].db
-    num = ctx.args[0] if ctx.args else ""
-    row = db.execute("SELECT user_id, charge FROM gifts WHERE id=? AND refunded=0", (num,)).fetchone()
-    if not row:
-        return await update.message.reply_text("Нет такой поддержки или она уже возвращена. Пример: /refundgift 3")
-    await ctx.bot.refund_star_payment(*row)
-    with db:
-        db.execute("UPDATE gifts SET refunded=1 WHERE id=?", (num,))
-    await update.message.reply_text("Звёзды возвращены.")
-
-
-@owner_only
 async def stats(update: Update, ctx):
     """Сводка без владельца: его пробные покупки исказили бы цифры."""
     db, now = ctx.bot_data["store"].db, int(time.time())
     one = lambda sql, *args: db.execute(sql, args).fetchone()[0]
     paid_by = "FROM orders WHERE charge IS NOT NULL AND refunded=0 AND user_id<>?"
-    people, buyers = one("SELECT COUNT(*) FROM visitors WHERE user_id<>?", OWNER), one(f"SELECT COUNT(DISTINCT user_id) {paid_by}", OWNER)
+    bought = paid_by + " AND plan<>'gift'"
+    people, buyers = one("SELECT COUNT(*) FROM visitors WHERE user_id<>?", OWNER), one(f"SELECT COUNT(DISTINCT user_id) {bought}", OWNER)
 
     def money(since):
-        rows = db.execute(f"SELECT currency, COUNT(*), SUM(amount) {paid_by} AND created>? GROUP BY currency ORDER BY currency DESC", (OWNER, since))
+        rows = db.execute(f"SELECT currency, COUNT(*), SUM(amount) {bought} AND created>? GROUP BY currency ORDER BY currency DESC", (OWNER, since))
         return ", ".join(f"{n} шт. на {total} {'⭐' if cur == 'XTR' else '₽'}" for cur, n, total in rows) or "нет"
 
     await update.message.reply_text("\n".join([
@@ -455,7 +447,7 @@ async def stats(update: Update, ctx):
         f"Покупки за всё время: {money(0)}",
         f"Покупки за 30 дней: {money(now - 30 * codes.DAY)}",
         "Поддержка проекта: {} шт. на {} ⭐".format(*db.execute(
-            "SELECT COUNT(*), COALESCE(SUM(amount), 0) FROM gifts WHERE refunded=0 AND user_id<>?", (OWNER,)).fetchone()),
+            f"SELECT COUNT(*), COALESCE(SUM(amount), 0) {paid_by} AND plan='gift'", (OWNER,)).fetchone()),
         f"Возвраты: {one('SELECT COUNT(*) FROM orders WHERE charge IS NOT NULL AND refunded=1 AND user_id<>?', OWNER)}",
         f"Кодов выдано вручную: {one('SELECT COUNT(*) FROM orders WHERE charge IS NULL')}", "",
         "Твои действия не считаются. Сколько людей открывают само приложение, бот не видит."]))
@@ -505,7 +497,7 @@ def main():
     except OSError:
         log.exception("не удалось выложить список отключённых кодов")
     private = filters.ChatType.PRIVATE
-    for name, fn in dict(start=start, donate=donate, refundgift=refund_gift, mycode=mycode, paysupport=support, terms=terms, email=email_cmd, refund=refund, stats=stats, reply=reply, pubkey=pubkey).items():
+    for name, fn in dict(start=start, donate=donate, mycode=mycode, paysupport=support, terms=terms, email=email_cmd, refund=refund, stats=stats, reply=reply, pubkey=pubkey).items():
         app.add_handler(CommandHandler(name, fn, private))
     app.add_handler(CallbackQueryHandler(buy, r"^buy:"))
     app.add_handler(CallbackQueryHandler(gift, r"^gift:"))

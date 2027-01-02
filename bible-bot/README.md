@@ -59,14 +59,14 @@ curl -H "X-Api-Key: КЛЮЧ" https://gate.lava.top/api/v2/products
 
 ## Поддержка проекта
 
-`/donate` (или `t.me/<бот>?start=donate`): любая сумма в звёздах, код подписки не выдаётся. Вернуть: `/refundgift <номер>`.
+`/donate` (или `t.me/<бот>?start=donate`): любая сумма в звёздах, в ответ код подписки на срок по сумме (по цене месяца, от суммы за год по цене года). Вернуть и отключить код: `/refund <номер>`.
 
 ## Код вручную
 
-В боте такой команды нет. Если код нужен спонсору, на сервере от root (вместо `year` можно `month`):
+В боте такой команды нет. Если код нужен спонсору, на сервере от root (365 замени на нужное число дней):
 
 ```bash
-cd /opt/glas-bot && DATA_DIR=/var/lib/glas-bot runuser -u glas -- venv/bin/python -c "import bot,codes; n,u=bot.Store(bot.DATA/'orders.db').add(None,'year',0,'',None); print('Код №',n); print(codes.make(codes.load_key(bot.DATA/'key.pem'),n,u))"
+cd /opt/glas-bot && DATA_DIR=/var/lib/glas-bot runuser -u glas -- venv/bin/python -c "import bot,codes; n,u=bot.Store(bot.DATA/'orders.db').add(None,'gift',0,'',None,days=365); print('Код №',n); print(codes.make(codes.load_key(bot.DATA/'key.pem'),n,u))"
 ```
 
 Отключить его: `/refund <номер>` в боте.

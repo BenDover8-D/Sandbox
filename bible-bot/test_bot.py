@@ -93,24 +93,48 @@ class BotTest(unittest.TestCase):
         self.assertEqual(self.ctx.bot.send_invoice.call_args.kwargs["prices"][0].amount, 70)
         self.assertEqual(self.ctx.user_data, {})
 
-    def test_gift_payment_gives_no_code_and_refunds(self):
+    def pay_gift(self, amount, charge):
+        u = self.msg(successful_payment=NS(invoice_payload="gift", total_amount=amount, telegram_payment_charge_id=charge))
+        asyncio.run(bot.paid(u, self.ctx))
+        return u.message
+
+    def test_gift_days(self):
+        self.assertEqual([bot.gift_days(n) for n in (1, 4, 5, 70, 150, 300, 1000, 2000)], [0, 0, 1, 14, 30, 60, 365, 730])
+        self.assertEqual([bot.days_text(n) for n in (1, 2, 11, 21, 30)], ["1 день", "2 дня", "11 дней", "21 день", "30 дней"])
+
+    def test_gift_precheckout(self):
         for amount, want in [(70, True), (0, False), (10001, False)]:
             q = NS(invoice_payload="gift", currency="XTR", total_amount=amount, answer=AsyncMock())
             asyncio.run(bot.precheckout(NS(pre_checkout_query=q), self.ctx))
             self.assertIs(q.answer.call_args.kwargs["ok"], want)
+
+    def test_gift_opens_proportional_access(self):
+        now = int(time.time())
         for _ in range(2):  # Telegram может прислать оплату повторно
-            u = self.msg(successful_payment=NS(invoice_payload="gift", total_amount=70, telegram_payment_charge_id="g1"))
-            asyncio.run(bot.paid(u, self.ctx))
-            u.message.reply_html.assert_not_called()
-        self.assertIsNone(self.store.latest(5))
+            self.assertIn("<code>", self.pay_gift(70, "g1").reply_html.call_args.args[0])
+        n, until = self.store.latest(5)
+        self.assertAlmostEqual(until - now, 14 * 86400, delta=5)
+        self.pay_gift(3, "g2").reply_html.assert_not_called()
+        self.assertEqual(self.store.latest(5), (n, until))  # мелкий подарок срок не меняет
+        self.pay_gift(150, "g3")
+        self.assertEqual(self.store.latest(5)[1] - until, 30 * 86400)
         u = self.msg(uid=1)
         asyncio.run(bot.stats(u, self.ctx))
-        self.assertIn("Поддержка проекта: 1 шт. на 70 ⭐", u.message.reply_text.call_args.args[0])
-        self.ctx.args = ["1"]
-        asyncio.run(bot.refund_gift(self.msg(uid=5), self.ctx))
-        self.ctx.bot.refund_star_payment.assert_not_called()
-        asyncio.run(bot.refund_gift(self.msg(uid=1), self.ctx))
+        t = u.message.reply_text.call_args.args[0]
+        for want in ["Поддержка проекта: 3 шт. на 223 ⭐", "Купили: 0", "действует: 1"]:
+            self.assertIn(want, t)
+        self.ctx.args = [str(n)]
+        asyncio.run(bot.refund(self.msg(uid=1), self.ctx))
         self.ctx.bot.refund_star_payment.assert_awaited_once_with(5, "g1")
+
+    def test_old_gifts_move_to_orders(self):
+        self.store.db.execute("CREATE TABLE gifts(id INTEGER PRIMARY KEY, user_id, amount, charge, created, refunded)")
+        self.store.db.execute("INSERT INTO gifts VALUES(1, 5, 1, 'old', 100, 0)")
+        self.store.db.commit()
+        for _ in range(2):
+            again = bot.Store(Path(self.dir.name) / "o.db")
+            self.addCleanup(again.db.close)
+        self.assertEqual(again.db.execute("SELECT plan, amount, charge FROM orders").fetchall(), [("gift", 1, "old")])
 
     def test_donate_menu(self):
         u = NS(effective_user=NS(id=5), effective_message=NS(reply_html=AsyncMock()))
