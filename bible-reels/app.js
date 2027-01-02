@@ -61,28 +61,49 @@ async function share(text, name, hash) {
 
 /* ---------- Озвучка голосом устройства ---------- */
 const speech = window.speechSynthesis;
-let run = 0, speaking = null;
-function hush() { run++; speech?.cancel(); if (speaking) { speaking.setAttribute('aria-pressed', 'false'); speaking.querySelector('svg').innerHTML = ICONS.play; speaking = null; } }
+speech?.getVoices(); // список голосов грузится не сразу, просим заранее
+let run = 0, speaking = null, utter = null, watch;
+function hush() {
+  run++; clearTimeout(watch); utter = null;
+  // cancel() вхолостую глушит следующий speak() на части телефонов.
+  if (speech && (speech.speaking || speech.pending)) speech.cancel();
+  if (speaking) { speaking.setAttribute('aria-pressed', 'false'); speaking.querySelector('svg').innerHTML = ICONS.play; speaking = null; }
+}
+function noSound(why) {
+  hush();
+  const ios = /iPhone|iPad|Macintosh/.test(navigator.userAgent);
+  openSheet(`<h2>Голос не включился</h2><p>${ios
+    ? 'Снимите беззвучный режим и прибавьте громкость. Русский голос можно загрузить в Настройках: Универсальный доступ → Устный контент → Голоса → Русский.'
+    : 'Прибавьте громкость мультимедиа. Затем найдите в настройках телефона «Синтез речи», выберите Google или другой движок и загрузите русский язык.'}</p>
+    <p>Если приложение открыто внутри Telegram или другой программы, откройте ссылку в ${ios ? 'Safari' : 'Chrome'}.</p><p class="note">Код причины: ${esc(why)}</p><button class="btn" data-close>Понятно</button>`);
+}
 function say(btn, parts, onPart) {
-  const same = speaking === btn;
+  const same = speaking === btn, busy = !!speech && (speech.speaking || speech.pending);
   hush();
   if (same) return;
-  if (!speech) return toast('Этот браузер не умеет читать вслух');
-  const voices = speech.getVoices(), voice = voices.find(v => v.lang.startsWith('ru'));
-  if (voices.length && !voice) return toast('На устройстве нет русского голоса');
+  if (!speech || !window.SpeechSynthesisUtterance) return noSound('нет поддержки в браузере');
+  const voices = speech.getVoices(), voice = voices.find(v => /^ru/i.test(v.lang));
+  if (voices.length && !voice) return noSound('нет русского голоса');
+  // iPhone: играть, даже если включён беззвучный режим (где браузер это умеет).
+  try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch { /* не критично */ }
   speaking = btn; btn.setAttribute('aria-pressed', 'true'); btn.querySelector('svg').innerHTML = ICONS.stop;
   const my = run;
   // Короткими кусками: длинные тексты браузеры обрывают.
-  (function next(i) {
+  const next = i => {
     if (my !== run) return;
     if (i >= parts.length) return hush();
     onPart?.(i);
-    const u = new SpeechSynthesisUtterance(plain(parts[i]));
-    u.lang = 'ru-RU'; u.rate = 0.9; if (voice) u.voice = voice;
+    const u = utter = new SpeechSynthesisUtterance(plain(parts[i])); // ссылка в utter: иначе её съест сборщик мусора
+    u.lang = voice?.lang.replace('_', '-') || 'ru-RU'; u.rate = 0.9; if (voice) u.voice = voice;
+    u.onstart = () => { if (my === run) clearTimeout(watch); };
     u.onend = () => next(i + 1);
-    u.onerror = () => { if (my === run) { hush(); toast('Не удалось включить озвучку'); } };
+    u.onerror = e => { if (my === run) noSound(e.error || 'ошибка голоса'); };
+    clearTimeout(watch); watch = setTimeout(() => { if (my === run) noSound('телефон не ответил'); }, 5000);
     speech.speak(u);
-  })(0);
+    if (speech.paused) speech.resume();
+  };
+  // Первый запуск строго внутри нажатия (требование iPhone); после остановки даём паузу.
+  if (busy) setTimeout(next, 150, 0); else next(0);
 }
 
 /* ---------- Лента ---------- */

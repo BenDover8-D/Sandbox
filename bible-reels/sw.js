@@ -1,12 +1,12 @@
 // Оболочка: из кэша сразу, обновление в фоне (видно при следующем запуске).
 // Тексты Библии: из кэша, если уже открывались или скачаны.
-const SHELL = 'glas-shell-1', DATA = 'glas-data-1';
+const SHELL = 'glas-shell-2', DATA = 'glas-data-1';
 const FILES = ['./', 'app.css', 'app.js', 'scenes.js', 'store.js', 'pay.js', 'manifest.webmanifest', 'icons/icon.svg', 'icons/icon-192.png',
   'fonts/alegreya-cyrillic-wght-normal.woff2', 'fonts/alegreya-latin-wght-normal.woff2', 'fonts/golos-text-cyrillic-wght-normal.woff2', 'fonts/golos-text-latin-wght-normal.woff2'];
 const TEXTS = ['data/index.json', 'data/feed.json', 'data/b/19.json'];
 
 self.addEventListener('install', e => e.waitUntil((async () => {
-  await (await caches.open(SHELL)).addAll(FILES);
+  await (await caches.open(SHELL)).addAll(FILES.map(f => new Request(f, { cache: 'reload' })));
   await (await caches.open(DATA)).addAll(TEXTS);
   await self.skipWaiting();
 })()));
