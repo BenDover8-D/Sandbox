@@ -53,6 +53,11 @@ def gift_days(amount, currency="XTR"):
     return int(amount * PLANS["year"]["days"] // year if amount >= year else amount * PLANS["month"]["days"] // month)
 
 
+def gift_min():
+    """Наименьшее число звёзд, которое открывает доступ хотя бы на день."""
+    return -(-PLANS["month"]["stars"] // PLANS["month"]["days"])
+
+
 def money_text(amount, currency):
     return f"{amount:g} {SIGNS.get(currency, currency)}" if amount % 1 == 0 and amount < 1e6 else f"{amount:.2f} {SIGNS.get(currency, currency)}"
 
@@ -80,6 +85,8 @@ class Store:
             created INTEGER NOT NULL, checked INTEGER NOT NULL DEFAULT 0, status TEXT NOT NULL DEFAULT 'open')""")
         # Запросы на возврат: open - ждёт владельца, no - отказано
         self.db.execute("CREATE TABLE IF NOT EXISTS refunds(order_id INTEGER PRIMARY KEY, status TEXT NOT NULL)")
+        if "reason" not in [c[1] for c in self.db.execute("PRAGMA table_info(refunds)")]:
+            self.db.execute("ALTER TABLE refunds ADD COLUMN reason TEXT NOT NULL DEFAULT ''")
         # Раньше пожертвования лежали отдельно, теперь это обычные заказы с планом gift
         if self.db.execute("SELECT 1 FROM sqlite_master WHERE name='gifts'").fetchone():
             with self.db:
@@ -184,6 +191,7 @@ def code_message(ctx, order):
 
 async def start(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     ctx.bot_data["store"].visit(update.effective_user.id)
+    ctx.user_data.pop("refund", None)
     if ctx.args == ["donate"]:
         return await donate(update, ctx)
     if ctx.args == ["sponsor"]:  # кнопка на странице для спонсора
@@ -244,7 +252,7 @@ async def on_tribute(app, name, event_id, p):
             off = cancel_order(app.bot_data, row[0])
             await tell(app.bot, OWNER, f"Возврат в Tribute: покупка №{row[0]}. " + ("Код отключён." if off else "Код отключить не удалось."))
             if row[1]:
-                await tell(app.bot, row[1], f"Покупка №{row[0]} отменена, деньги возвращает Tribute. Код этой покупки больше не действует.")
+                await tell(app.bot, row[1], f"Покупка №{row[0]} отменена, деньги возвращает Tribute. Ваш код деактивирован.")
         return
     if name not in ("new_digital_product", "new_donation", "recurrent_donation"):
         return
@@ -288,16 +296,17 @@ async def donate(update: Update, ctx):
                 "Не включайте «анонимно», иначе бот не узнает, кому отправить код.")
     await update.effective_message.reply_html(
         "Спасибо, что хотите помочь «Гласу»! Все деньги идут на разработку приложения.\n\n"
-        "Сумма любая. Честно: вывести звёзды мы сможем примерно через 3 недели, таковы правила Telegram.\n\n"
-        f"В ответ откроем подписку на срок по сумме: {PLANS['month']['stars']} ⭐ дают {days_text(PLANS['month']['days'])}, "
-        f"{PLANS['year']['stars']} ⭐ дают {days_text(PLANS['year']['days'])}, остальное пропорционально." + card,
+        f"<b>От {gift_min()} ⭐ открывается доступ к полной версии приложения.</b> Чем больше сумма, тем дольше он действует: "
+        f"{gift_min()} ⭐ – {days_text(gift_days(gift_min()))}, {PLANS['month']['stars']} ⭐ – {days_text(PLANS['month']['days'])}, "
+        f"{PLANS['year']['stars']} ⭐ – {days_text(PLANS['year']['days'])}.\n\n"
+        "Честно: вывести звёзды мы сможем примерно через 3 недели, таковы правила Telegram." + card,
         reply_markup=InlineKeyboardMarkup(rows))
 
 
 async def send_gift_invoice(ctx, user_id, amount):
     await ctx.bot.send_invoice(user_id, title="Поддержать «Глас»",
-                               description=(f"Помощь на разработку. В ответ подписка на {days_text(gift_days(amount))}, код придёт сразу." if gift_days(amount)
-                                            else "Помощь на разработку. Для подписки этой суммы мало, код не придёт.")
+                               description=(f"Помощь на разработку. Откроется полная версия приложения на {days_text(gift_days(amount))}, код придёт сразу." if gift_days(amount)
+                                            else f"Помощь на разработку. Полная версия открывается от {gift_min()} ⭐, за эту сумму код не придёт.")
                                + " Вывести звёзды мы сможем примерно через 3 недели.",
                                payload="gift", currency="XTR", prices=[LabeledPrice("Поддержка", amount)], provider_token="")
 
@@ -311,7 +320,7 @@ async def gift(update: Update, ctx):
     if what == "own":
         ctx.user_data.clear()
         ctx.user_data["gift"] = True
-        return await ctx.bot.send_message(q.from_user.id, f"Напишите число звёзд, от 1 до {GIFT_MAX}.")
+        return await ctx.bot.send_message(q.from_user.id, f"Напишите число звёзд, от 1 до {GIFT_MAX}. От {gift_min()} ⭐ открывается доступ к полной версии приложения.")
     if what.isdigit() and int(what) in GIFTS:
         await send_gift_invoice(ctx, q.from_user.id, int(what))
 
@@ -333,6 +342,8 @@ async def sbp(update: Update, ctx):
 
 async def got_text(update: Update, ctx):
     plan, text = ctx.user_data.get("plan"), update.message.text.strip()
+    if ctx.user_data.get("refund"):
+        return await refund_reason(update, ctx, ctx.user_data["refund"], text)
     if ctx.user_data.pop("help", False):
         user = update.effective_user
         await ctx.bot.send_message(OWNER, f"Вопрос от {user.full_name} (ID {user.id}):\n\n{text[:3000]}\n\nОтветить: /reply {user.id} текст")
@@ -541,13 +552,15 @@ def refund_button(num):
     return InlineKeyboardMarkup([[InlineKeyboardButton("Вернуть оплату", callback_data=f"refund:show:{num}")]])
 
 
-async def refund_card(ctx, o, asked, name=""):
+async def refund_card(ctx, o, asked, name="", reason=""):
     """Карточка для владельца: решение о возврате принимает только он."""
     who = f"{name} (ID {o['user_id']})".strip() if o["user_id"] else "без аккаунта"
     lines = [f"{'Запрос на возврат' if asked else 'Возврат'}: покупка №{o['id']}", f"Кто: {who}"]
     if o["charge"]:
         lines.append(f"Оплачено: {money_text(o['amount'], o['currency'])}, {PLAN_NAMES.get(o['plan'], o['plan'])}, {date(o['created'])}")
     lines.append(f"Код действует до {date(o['until'])}")
+    if reason:
+        lines.append(f"\nПричина:\n{reason}")
     yes = "Отключить код"
     if o["charge"] and o["currency"] == "XTR":
         yes = f"Вернуть {o['amount']} ⭐"
@@ -566,16 +579,33 @@ async def refund(update: Update, ctx):
         if ctx.args:
             o = order_row(store, ctx.args[0])
             return await refund_card(ctx, o, False) if o else await update.message.reply_text("Такой покупки нет или она уже возвращена.")
-        for num, in store.db.execute("SELECT order_id FROM refunds JOIN orders ON id=order_id WHERE status='open' AND refunded=0").fetchall():
-            await refund_card(ctx, order_row(store, num), True)
+        for num, why in store.db.execute("SELECT order_id, reason FROM refunds JOIN orders ON id=order_id WHERE status='open' AND refunded=0").fetchall():
+            await refund_card(ctx, order_row(store, num), True, reason=why)
     rows = store.db.execute("""SELECT id, plan, amount, currency, created FROM orders WHERE user_id=? AND refunded=0 AND charge IS NOT NULL
         AND (until>? OR created>?) ORDER BY id DESC LIMIT 8""", (user, now, now - 30 * codes.DAY)).fetchall()
     if not rows:
         return await update.message.reply_text("Покупок для возврата не нашли. Если вы платили с другого аккаунта или по почте, напишите нам: /paysupport")
     await update.message.reply_text(
-        "За какую покупку вернуть оплату? Запрос рассмотрит разработчик. После возврата код этой покупки перестанет работать.",
+        "За какую покупку вернуть оплату? Дальше попросим описать причину, и разработчик примет решение. После возврата код этой покупки перестанет работать.",
         reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton(f"№{n}: {PLAN_NAMES.get(plan, plan)}, {money_text(amount, cur)}, {date(at)}", callback_data=f"refund:ask:{n}")]
                                            for n, plan, amount, cur, at in rows]))
+
+
+async def refund_reason(update: Update, ctx, num, reason):
+    """Покупатель описал причину: сохраняем запрос и передаём владельцу."""
+    store, user = ctx.bot_data["store"], update.effective_user
+    if len(reason) < 10:
+        return await update.message.reply_text("Напишите чуть подробнее, хотя бы одно предложение. Передумали: /start")
+    del ctx.user_data["refund"]
+    o = order_row(store, num)
+    if not o or o["user_id"] != user.id or store.db.execute("SELECT 1 FROM refunds WHERE order_id=?", (num,)).fetchone():
+        return await update.message.reply_text("По этой покупке запрос уже есть или она возвращена. Вопросы: /paysupport")
+    reason = reason[:2000]
+    if not await refund_card(ctx, o, True, user.full_name, reason):
+        return await update.message.reply_text("Не получилось отправить запрос. Попробуйте ещё раз: /refund")
+    with store.db as db:
+        db.execute("INSERT OR IGNORE INTO refunds(order_id, status, reason) VALUES(?, 'open', ?)", (num, reason))
+    await update.message.reply_text(f"Запрос на возврат покупки №{num} отправлен разработчику. Ответ придёт в этот чат.")
 
 
 async def refund_press(update: Update, ctx):
@@ -588,20 +618,19 @@ async def refund_press(update: Update, ctx):
     if not o:
         await q.answer("Эта покупка уже возвращена", show_alert=True)
         return await q.edit_message_reply_markup(None)
-    status = (store.db.execute("SELECT status FROM refunds WHERE order_id=?", (num,)).fetchone() or [None])[0]
+    status, why = store.db.execute("SELECT status, reason FROM refunds WHERE order_id=?", (num,)).fetchone() or (None, "")
     if act == "show":
         await q.answer()
-        return await refund_card(ctx, o, status == "open")
+        return await refund_card(ctx, o, status == "open", reason=why)
     if act == "ask":
         if not mine or status:
             return await q.answer("Запрос уже отправлен, ждите ответа в этом чате." if status == "open" else
                                   "По этой покупке уже ответили. Если не согласны, напишите: /paysupport", show_alert=True)
         await q.answer()
-        if not await refund_card(ctx, o, True, q.from_user.full_name):
-            return await q.edit_message_text("Не получилось отправить запрос. Попробуйте ещё раз: /refund")
-        with store.db as db:
-            db.execute("INSERT OR IGNORE INTO refunds VALUES(?, 'open')", (num,))
-        return await q.edit_message_text(f"Запрос на возврат покупки №{num} отправлен. Ответ придёт в этот чат.")
+        ctx.user_data.clear()
+        ctx.user_data["refund"] = num
+        return await q.edit_message_text(f"Возврат покупки №{num}.\n\nОпишите причину одним сообщением: что случилось или что не подошло. "
+                                         "Мы прочитаем и ответим в этом чате.\n\nПередумали: /start")
     if act == "no":
         await q.answer()
         if status == "open":
@@ -620,10 +649,10 @@ async def refund_press(update: Update, ctx):
     await q.answer()
     off = cancel_order(ctx.bot_data, num)
     await q.edit_message_text(f"Покупка №{num}. " + ("Звёзды возвращены. " if stars else "") +
-                              (f"Код №{num} отключён: приложение закроет доступ, когда его откроют с интернетом." if off else
+                              (f"Код №{num} деактивирован." if off else
                                f"Но код №{num} отключить не удалось: он доработает до конца срока."))
     if o["user_id"] and o["user_id"] != OWNER:
-        await tell(ctx.bot, o["user_id"], f"Покупка №{num} отменена" + (", оплата возвращена" if o["charge"] else "") + ". Код этой покупки больше не действует.")
+        await tell(ctx.bot, o["user_id"], f"Покупка №{num} отменена" + (", оплата возвращена" if o["charge"] else "") + ". Ваш код деактивирован.")
 
 
 @owner_only
