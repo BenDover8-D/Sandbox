@@ -265,7 +265,11 @@ class TributeTest(BotTest):
         u = NS(effective_user=NS(id=5), effective_message=NS(reply_text=AsyncMock()))
         asyncio.run(bot.start(u, self.ctx))
         b = [b for row in u.effective_message.reply_text.call_args.kwargs["reply_markup"].inline_keyboard for b in row if b.url]
-        self.assertEqual((b[0].text, b[0].url), ("Месяц: 199 ₽ + сбор Tribute", rows[0]["link"]))
+        self.assertEqual((b[0].text, b[0].url), ("Месяц: от 199 ₽", rows[0]["link"]))
+
+    def test_button_shows_total(self):
+        self.assertEqual([bot.shop_price({"price": p, "currency": c}) for p, c in [(150.0, "RUB"), (1200.0, "RUB"), (150.0, "USD")]],
+                         ["197 ₽", "1479 ₽", "от 150 $"])
 
     def test_http_signature(self):
         got = []

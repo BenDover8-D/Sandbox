@@ -33,6 +33,8 @@ LAVA_KEY = os.environ.get("LAVA_API_KEY", "")
 TRIBUTE_KEY = os.environ.get("TRIBUTE_API_KEY", "")
 TRIBUTE_PORT = int(os.environ.get("TRIBUTE_PORT") or 8081)
 TRIBUTE_DONATE = os.environ.get("TRIBUTE_DONATE", "https://t.me/tribute/app?startapp=dY2T")
+# Tribute добавляет сбор с покупателя, а в API итога нет. Здесь цена товара и итог, который видит покупатель
+TRIBUTE_TOTALS = dict(pair.split(":") for pair in (os.environ.get("TRIBUTE_TOTALS") or "150:197,1200:1479").split(","))
 SIGNS = {"XTR": "⭐", "RUB": "₽", "USD": "$", "EUR": "€"}
 # Цена месяца и года: по ней считаем срок за поддержку
 PRICES = {"XTR": (PLANS["month"]["stars"], PLANS["year"]["stars"]), "RUB": (PLANS["month"]["rub"], PLANS["year"]["rub"]),
@@ -188,16 +190,15 @@ async def start(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         return await update.effective_message.reply_text("Здравствуйте! Напишите следующим сообщением, чем хотите помочь или что хотите узнать. Разработчик ответит в этом чате.")
     shop = await tribute_shop(ctx.bot_data)
     rows = [[InlineKeyboardButton(f"{p['name']}: {p['stars']} ⭐", callback_data=f"buy:{k}")]
+            + ([InlineKeyboardButton(f"{p['name']}: {shop_price(shop[k])}", url=shop[k]["url"])] if k in shop else [])
             + ([InlineKeyboardButton(f"{p['name']}: {p['rub']} ₽, СБП", callback_data=f"sbp:{k}")] if sbp_on(k) else [])
             for k, p in PLANS.items()]
-    rows += [[InlineKeyboardButton(f"{p['name']}: {money_text(shop[k]['price'], shop[k]['currency'])} + сбор Tribute", url=shop[k]["url"])]
-             for k, p in PLANS.items() if k in shop]
     rows.append([InlineKeyboardButton("Поддержать проект", callback_data="gift:menu")])
     rows.append([InlineKeyboardButton("Открыть приложение", url=APP_URL)])
     await update.effective_message.reply_text(
         "Это бот приложения «Глас»: Библия в ленте.\n\nВся Библия и псалмы бесплатны. Подписка добавляет подборки псалмов, "
         "озвучку псалмов целиком, план по кафизмам и скачивание всей Библии.\n\nОплата разовая, сама не продлевается."
-        + ("\n\nПо СБП или картой можно заплатить через Tribute. Он добавит к цене свой сбор, итог вы увидите до оплаты. Код бот пришлёт сюда сам." if shop else ""),
+        + ("\n\nОплата деньгами идёт через Tribute, код бот пришлёт сюда сам." if shop else ""),
         reply_markup=InlineKeyboardMarkup(rows))
 
 
@@ -211,6 +212,12 @@ async def buy(update: Update, ctx):
     await ctx.bot.send_invoice(q.from_user.id, title=f"Подписка «Глас»: {p['name'].lower()}",
                                description=f"Доступ на {p['days']} дней. Код придёт сразу после оплаты.",
                                payload=plan, currency="XTR", prices=[LabeledPrice(p["name"], p["stars"])], provider_token="")
+
+
+def shop_price(item):
+    """Итог для покупателя. Если для этой цены он неизвестен, честно пишем «от»."""
+    total = TRIBUTE_TOTALS.get(f"{item['price']:g}") if item["currency"] == "RUB" else None
+    return money_text(float(total), "RUB") if total else "от " + money_text(item["price"], item["currency"])
 
 
 async def tribute_shop(data):
