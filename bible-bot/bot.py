@@ -292,13 +292,19 @@ async def donate(update: Update, ctx):
     card = ""
     if TRIBUTE_KEY and TRIBUTE_DONATE:
         rows.append([InlineKeyboardButton("Деньгами через Tribute", url=TRIBUTE_DONATE)])
-        card = (f"\n\nДеньгами: {PRICES['RUB'][0]} ₽ дают {days_text(PLANS['month']['days'])}, {PRICES['RUB'][1]} ₽ дают {days_text(PLANS['year']['days'])}. "
-                "Не включайте «анонимно», иначе бот не узнает, кому отправить код.")
+        card = ("\n\n<b>Рублями:</b>\n"
+                f"• {PRICES['RUB'][0]} ₽ – {days_text(PLANS['month']['days'])}\n"
+                f"• {PRICES['RUB'][1]} ₽ – {days_text(PLANS['year']['days'])}\n\n"
+                "Платите рублями? Не включайте «анонимно», иначе бот не узнает, кому отправить код.")
     await update.effective_message.reply_html(
-        "Спасибо, что хотите помочь «Гласу»! Все деньги идут на разработку приложения.\n\n"
-        f"<b>От {gift_min()} ⭐ открывается доступ к полной версии приложения.</b> Чем больше сумма, тем дольше он действует: "
-        f"{gift_min()} ⭐ – {days_text(gift_days(gift_min()))}, {PLANS['month']['stars']} ⭐ – {days_text(PLANS['month']['days'])}, "
-        f"{PLANS['year']['stars']} ⭐ – {days_text(PLANS['year']['days'])}." + card,
+        "Спасибо, что хотите помочь «Гласу»!\n\n"
+        "Все деньги идут на разработку приложения.\n\n"
+        f"<b>От {gift_min()} ⭐ открывается доступ к полной версии приложения.</b>\n\n"
+        "Чем больше сумма, тем дольше он действует.\n\n"
+        "<b>Звёздами:</b>\n"
+        f"• {gift_min()} ⭐ – {days_text(gift_days(gift_min()))}\n"
+        f"• {PLANS['month']['stars']} ⭐ – {days_text(PLANS['month']['days'])}\n"
+        f"• {PLANS['year']['stars']} ⭐ – {days_text(PLANS['year']['days'])}" + card,
         reply_markup=InlineKeyboardMarkup(rows))
 
 
