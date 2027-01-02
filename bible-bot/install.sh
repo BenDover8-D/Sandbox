@@ -13,8 +13,12 @@ if [ ! -s "$ENV" ]; then
   while :; do
     printf 'Вставь НОВЫЙ токен бота и нажми Enter (на экране он не появится): '
     IFS= read -rs TOKEN </dev/tty; echo
-    TOKEN=$(printf %s "$TOKEN" | tr -cd 'A-Za-z0-9_:-')
-    [[ "$TOKEN" =~ ^[0-9]+:[A-Za-z0-9_-]{30,}$ ]] || { echo "Это не похоже на токен, попробуй ещё раз."; continue; }
+    # Убираем служебные метки, которые терминал добавляет вокруг вставки
+    TOKEN=$(printf %s "$TOKEN" | sed 's/\x1b\[20[01]~//g' | tr -cd 'A-Za-z0-9_:-')
+    if ! [[ "$TOKEN" =~ ^[0-9]{8,}:[A-Za-z0-9_-]{35}$ ]]; then
+      echo "Токен не целиком: получено символов ${#TOKEN}, нужно около 46. Сначала идут 8-10 цифр, потом двоеточие."
+      continue
+    fi
     # Адрес с токеном передаём через stdin, чтобы его не было в списке процессов
     if printf 'url = "https://api.telegram.org/bot%s/getMe"\n' "$TOKEN" | curl -fsS -m 20 -K - >/dev/null 2>&1; then break; fi
     echo "Telegram не принял токен. Проверь, что это новый токен, и вставь ещё раз."
