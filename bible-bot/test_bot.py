@@ -268,7 +268,7 @@ class TributeTest(BotTest):
         self.assertEqual((b[0].text, b[0].url), ("Месяц: от 199 ₽", rows[0]["link"]))
 
     def test_button_shows_total(self):
-        self.assertEqual([bot.shop_price({"price": p, "currency": c}) for p, c in [(150.0, "RUB"), (1200.0, "RUB"), (150.0, "USD")]],
+        self.assertEqual([bot.shop_price({"price": p, "currency": c}) for p, c in [(150.0, "RUB"), (1130.0, "RUB"), (150.0, "USD")]],
                          ["197 ₽", "1479 ₽", "от 150 $"])
 
     def test_http_signature(self):

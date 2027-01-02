@@ -34,7 +34,7 @@ TRIBUTE_KEY = os.environ.get("TRIBUTE_API_KEY", "")
 TRIBUTE_PORT = int(os.environ.get("TRIBUTE_PORT") or 8081)
 TRIBUTE_DONATE = os.environ.get("TRIBUTE_DONATE", "https://t.me/tribute/app?startapp=dY2T")
 # Tribute добавляет сбор с покупателя, а в API итога нет. Здесь цена товара и итог, который видит покупатель
-TRIBUTE_TOTALS = dict(pair.split(":") for pair in (os.environ.get("TRIBUTE_TOTALS") or "150:197,1200:1479").split(","))
+TRIBUTE_TOTALS = dict(pair.split(":") for pair in (os.environ.get("TRIBUTE_TOTALS") or "150:197,1130:1479").split(","))
 SIGNS = {"XTR": "⭐", "RUB": "₽", "USD": "$", "EUR": "€"}
 # Цена месяца и года: по ней считаем срок за поддержку
 PRICES = {"XTR": (PLANS["month"]["stars"], PLANS["year"]["stars"]), "RUB": (PLANS["month"]["rub"], PLANS["year"]["rub"]),
