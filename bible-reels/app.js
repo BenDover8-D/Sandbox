@@ -48,10 +48,10 @@ const readUrl = (b, c, v, e = v) => `#/read/${b}/${c}${v ? '/' + v + (e > v ? '-
 
 /* ---------- Мелочи интерфейса ---------- */
 let toastTimer;
-function toast(t) {
+function toast(t, ms = 2200) {
   const el = $('#toast');
   el.textContent = t; el.classList.add('on');
-  clearTimeout(toastTimer); toastTimer = setTimeout(() => el.classList.remove('on'), 2200);
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => el.classList.remove('on'), ms);
 }
 const sheet = $('#sheet');
 function openSheet(html) { sheet.innerHTML = html; sheet.scrollTop = 0; if (!sheet.open) sheet.showModal(); }
@@ -69,9 +69,12 @@ async function share(text, name, hash) {
 /* ---------- Озвучка голосом устройства ---------- */
 const speech = window.speechSynthesis;
 speech?.getVoices(); // список голосов грузится не сразу, просим заранее
+const player = new Audio(); // один на всё приложение: iPhone разрешает звук элементу, который включили нажатием
+player.preload = 'none';
 let run = 0, speaking = null, utter = null, watch;
 function hush() {
   run++; clearTimeout(watch); utter = null;
+  player.pause(); player.onended = player.onerror = player.ontimeupdate = null;
   if (native && speaking) native.hush();
   // cancel() вхолостую глушит следующий speak() на части телефонов.
   if (speech && (speech.speaking || speech.pending)) speech.cancel();
@@ -94,11 +97,41 @@ async function sayNative(btn, parts, onPart) {
     if (my === run) hush();
   } catch (e) { if (my === run) noSound(e.message || 'ошибка голоса'); }
 }
-function say(btn, parts, onPart) {
+/** Узнать о беззвучном режиме сайт не может: iPhone этого не сообщает. Поэтому напоминаем при первом прослушивании. */
+let hinted = false;
+function quietHint() {
+  if (hinted) return;
+  hinted = true;
+  toast(/iPhone|iPad|Macintosh/.test(navigator.userAgent) ? 'Не слышно? Выключите беззвучный режим и прибавьте громкость' : 'Не слышно? Прибавьте громкость мультимедиа', 6000);
+}
+let voiced = {}; // псалом -> начало каждого стиха в записи
+if (!native) fetch('audio/marks.json').then(r => r.json()).then(m => { voiced = m.p; }).catch(() => {});
+/** Готовая запись: слышна и в беззвучном режиме, голос в телефоне не нужен. Не загрузилась - читает телефон. */
+function playFile(btn, file, parts, onPart) {
+  speaking = btn; btn.setAttribute('aria-pressed', 'true'); btn.querySelector('svg').innerHTML = ICONS.stop;
+  const my = run;
+  let part = -1;
+  const marks = onPart && voiced[file.slice(2)];
+  const failed = () => { if (my === run) { hush(); say(btn, parts, onPart); } };
+  player.onended = () => { if (my === run) hush(); };
+  player.onerror = failed;
+  player.ontimeupdate = () => {
+    clearTimeout(watch);
+    if (my !== run || !marks) return;
+    const now = marks.findLastIndex(t => t <= player.currentTime + 0.05);
+    if (now >= 0 && now !== part) { part = now; onPart(now); }
+  };
+  watch = setTimeout(failed, 15000);
+  quietHint();
+  player.src = `audio/${file}.mp3`;
+  player.play().catch(e => { if (e.name !== 'AbortError') failed(); });
+}
+function say(btn, parts, onPart, file) {
   const same = speaking === btn, busy = !!speech && (speech.speaking || speech.pending);
   hush();
   if (same) return;
   if (native) return sayNative(btn, parts, onPart);
+  if (file) return playFile(btn, file, parts, onPart);
   if (!speech || !window.SpeechSynthesisUtterance) return noSound('нет поддержки в браузере');
   const voices = speech.getVoices(), voice = voices.find(v => /^ru/i.test(v.lang));
   if (voices.length && !voice) return noSound('нет русского голоса');
@@ -185,7 +218,7 @@ reel.addEventListener('click', e => {
       if (state.likes[k]) delete state.likes[k]; else { state.likes[k] = 1; toast(`Больше карточек на тему «${feed.topics[c.topic]}»`); }
       save(); press(!!state.likes[k]); break;
     case 'save': { const on = toggleSaved(k, c.text); press(on); toast(on ? 'Сохранено' : 'Убрано из сохранённого'); break; }
-    case 'say': say(btn, [c.text, name.replace(/[:–]/g, ' ')]); break;
+    case 'say': say(btn, [c.text, name.replace(/[:–]/g, ' ')], null, `c/${c.b}-${c.c}-${c.v}`); break;
     case 'share': share(c.text, name, readUrl(c.b, c.c, c.v, c.e)); break;
     case 'note':
       openSheet(`<h2>${esc(name)}</h2><p>${esc(c.note)}</p>
@@ -255,7 +288,7 @@ const pages = {
     const verses = [...page.querySelectorAll('[data-v]')];
     if ($('#say')) $('#say').onclick = e => {
       if (!pay.active()) return needPro('Озвучка псалмов целиком');
-      say(e.currentTarget, chapter, i => { verses.forEach((x, j) => x.classList.toggle('hit', i === j)); verses[i].scrollIntoView({ block: 'center', behavior: 'smooth' }); });
+      say(e.currentTarget, chapter, i => { verses.forEach((x, j) => x.classList.toggle('hit', i === j)); verses[i].scrollIntoView({ block: 'center', behavior: 'smooth' }); }, voiced[c] && `p/${c}`);
     };
     page.querySelector('.text').onclick = e => {
       const el = e.target.closest('[data-v]'); if (!el || String(getSelection())) return;
@@ -315,6 +348,7 @@ const pages = {
         const r = parseKey(x.k);
         return `<li><a href="${readUrl(...r)}"><span>${esc(x.text.length > 120 ? x.text.slice(0, 120) + '…' : x.text)}<small>${esc(refName(...r))}</small></span></a><button class="x" data-del="${esc(x.k)}" aria-label="Убрать">${icon('x')}</button></li>`;
       }).join('')}</ul>` : '<p class="empty">Здесь появятся стихи, которые вы сохраните в ленте или при чтении.</p>'}
+      ${native ? '' : '<p class="note">Озвучка: синтезированный голос Supertonic 3</p>'}
       <p class="note"><a href="privacy.html">Политика конфиденциальности</a></p>`;
     page.onclick = e => { const d = e.target.closest('[data-del]'); if (d) { toggleSaved(d.dataset.del); pages.me(); } };
     if (native) {
