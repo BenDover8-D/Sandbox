@@ -20,3 +20,4 @@ node test-webview.mjs
 adb exec-out screencap -p > screens/android-daily.png
 adb shell dumpsys alarm | grep -c 'com.glasbible.app' | sed 's/^/будильников в системе, строк: /'
 adb emu kill || true
+for f in screens/*.png; do echo "SHOT $f $(base64 -w0 "$f")"; done

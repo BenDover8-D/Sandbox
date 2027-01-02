@@ -55,4 +55,4 @@ curl -H "X-Api-Key: КЛЮЧ" https://gate.lava.top/api/v2/products
 
 ## Сайт на своём сервере
 
-`install.sh` ставит рядом с ботом Caddy и раздаёт приложение из `/srv/glas/bible-reels` по адресу `https://<IP через дефис>.sslip.io/`. Код обновляется из репозитория раз в 10 минут (`glas-site.timer`). Свой домен: `SITE=example.com bash install.sh` и поправить `APP_URL` в `/etc/glas-bot.env`. Копия на GitHub Pages остаётся запасной.
+`install.sh` ставит рядом с ботом Caddy и раздаёт приложение из `/srv/glas/bible-reels` по адресу `https://<IP через дефис>.sslip.io/`. Код обновляется из репозитория раз в 10 минут (`glas-site.timer`). Свой домен: `SITE=example.com bash install.sh` и добавить `APP_URL=https://example.com/` в `/etc/glas-bot.env`. Ссылки бота по умолчанию ведут на GitHub Pages: из РФ сайт на DigitalOcean не загружается (проверено 2 января 2027 года).

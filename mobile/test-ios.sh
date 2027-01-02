@@ -12,3 +12,5 @@ xcrun simctl launch "$ID" com.glasbible.app
 sleep 20
 xcrun simctl io "$ID" screenshot screens/ios.png
 xcrun simctl spawn "$ID" launchctl list | grep -q com.glasbible.app && echo 'ok   приложение живо'
+sips -Z 1100 -s format jpeg screens/ios.png --out screens/ios.jpg >/dev/null
+echo "SHOT screens/ios.jpg $(base64 -i screens/ios.jpg | tr -d '\n')"

@@ -27,6 +27,18 @@
 <dialog id="sheet"></dialog>
 <div id="toast" role="status"></div>
 <noscript>Для работы приложения нужен JavaScript.</noscript>
+<script>
+// Часть сетей обрывает загрузку с зарубежных серверов: вместо пустого экрана даём запасной адрес.
+setTimeout(function () {
+  if (document.querySelector('#tabs a') || document.querySelector('#again')) return;
+  var main = 'https://bendover8-d.github.io/Sandbox/bible-reels/', same = location.href.indexOf(main) === 0, box = document.createElement('div');
+  box.id = 'slow';
+  box.style.cssText = 'position:fixed;inset:0;display:grid;place-content:center;gap:16px;padding:24px;text-align:center;font:18px/1.5 system-ui;background:#1d4f91;color:#fff;z-index:9';
+  box.innerHTML = '<p>Приложение долго загружается.</p><a style="color:#fff" href="' + (same ? location.href : main + location.hash) + '">' + (same ? 'Попробовать ещё раз' : 'Открыть запасной адрес') + '</a>';
+  document.body.appendChild(box);
+  var t = setInterval(function () { if (document.querySelector('#tabs a')) { box.remove(); clearInterval(t); } }, 500);
+}, 8000);
+</script>
 <script type="module" src="app.js"></script>
 </body>
 </html>
