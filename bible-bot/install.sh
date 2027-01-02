@@ -43,7 +43,7 @@ say "Скачиваю бота"
 id glas >/dev/null 2>&1 || useradd --system --home-dir "$DATA" --shell /usr/sbin/nologin glas
 install -d -m 755 "$APP"; install -d -m 700 -o glas -g glas "$DATA"; install -d -m 755 -o glas -g glas "$PUB"
 TMP=$(mktemp -d); trap 'rm -rf "$TMP"' EXIT
-for f in bot.py codes.py lava.py requirements.txt; do curl -fsSL --retry 3 "$SRC/$f" -o "$TMP/$f"; done
+for f in bot.py codes.py lava.py tribute.py requirements.txt; do curl -fsSL --retry 3 "$SRC/$f" -o "$TMP/$f"; done
 install -m 644 "$TMP"/* "$APP/"
 [ -x "$APP/venv/bin/pip" ] || python3 -m venv "$APP/venv"
 "$APP/venv/bin/pip" install -q --no-cache-dir --disable-pip-version-check -r "$APP/requirements.txt"
@@ -94,6 +94,28 @@ git fetch -q --depth 1 origin $BRANCH
 git reset -q --hard FETCH_HEAD
 UPDATE
     chmod 755 /usr/local/bin/glas-site-update
+    # Команда glas-tribute: вписать ключ Tribute и проверить, что всё подключилось
+    { printf '#!/bin/bash\nENV=%q HOOK=%q\n' "$ENV" "https://$SITE/tribute"; cat <<'TRIBUTE'
+set -euo pipefail
+[ "$(id -u)" = 0 ] || { echo "Запусти от root"; exit 1; }
+while :; do
+  printf 'Вставь API-ключ Tribute и нажми Enter (на экране он не появится): '
+  IFS= read -rs KEY </dev/tty; echo
+  KEY=$(printf %s "$KEY" | sed 's/\x1b\[20[01]~//g' | tr -cd 'A-Za-z0-9_.:-')
+  [ -n "$KEY" ] || { echo "Пусто, попробуй ещё раз. Выйти: Ctrl+C"; continue; }
+  CODE=$(printf 'header = "Api-Key: %s"\n' "$KEY" | curl -sS -m 20 -o /dev/null -w '%{http_code}' -K - 'https://tribute.tg/api/v1/products?size=1' || true)
+  [ "$CODE" = 200 ] && break
+  [ "$CODE" = 401 ] && echo "Tribute не принял ключ. Скопируй его ещё раз целиком." || { echo "Tribute ответил: $CODE. Попробуй позже или пришли скриншот."; exit 1; }
+done
+TMP=$(mktemp "$ENV.XXXXXX"); chmod 600 "$TMP"
+{ grep -v '^TRIBUTE_API_KEY=' "$ENV" || true; printf 'TRIBUTE_API_KEY=%s\n' "$KEY"; } >"$TMP"
+mv "$TMP" "$ENV"; unset KEY
+systemctl restart glas-bot
+for _ in $(seq 10); do sleep 2; [ "$(curl -s -m 5 "$HOOK" || true)" = ok ] && OK=1 && break; done
+[ "${OK:-}" = 1 ] && printf '\nГОТОВО. Впиши в Tribute в поле Webhook URL:\n%s\n' "$HOOK" || echo "ВНИМАНИЕ: ключ сохранён, но адрес $HOOK не отвечает. Пришли скриншот."
+TRIBUTE
+    } >/usr/local/bin/glas-tribute
+    chmod 755 /usr/local/bin/glas-tribute
     printf '[Unit]\nDescription=Glas site update\n[Service]\nType=oneshot\nUser=glas\nExecStart=/usr/local/bin/glas-site-update\n' >/etc/systemd/system/glas-site.service
     printf '[Unit]\nDescription=Glas site update timer\n[Timer]\nOnBootSec=2min\nOnUnitActiveSec=10min\n[Install]\nWantedBy=timers.target\n' >/etc/systemd/system/glas-site.timer
     runuser -u glas -- /usr/local/bin/glas-site-update || echo "Не удалось скачать приложение, таймер попробует снова."
@@ -105,6 +127,9 @@ $SITE {
 		header Access-Control-Allow-Origin *
 		header Cache-Control no-store
 		file_server
+	}
+	handle /tribute {
+		reverse_proxy 127.0.0.1:8081
 	}
 	handle /tools/* {
 		respond 404

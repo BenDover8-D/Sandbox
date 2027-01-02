@@ -16,6 +16,7 @@ from telegram.ext import (Application, CallbackQueryHandler, CommandHandler, Con
 
 import codes
 import lava
+import tribute
 
 DATA = Path(os.environ.get("DATA_DIR", Path(__file__).parent / "data"))
 APP_URL = os.environ.get("APP_URL", "https://bendover8-d.github.io/Sandbox/bible-reels/")
@@ -29,16 +30,29 @@ PLANS = {
              "rub": int(os.environ.get("RUB_YEAR") or 1490), "offer": os.environ.get("LAVA_OFFER_YEAR", "")},
 }
 LAVA_KEY = os.environ.get("LAVA_API_KEY", "")
+TRIBUTE_KEY = os.environ.get("TRIBUTE_API_KEY", "")
+TRIBUTE_PORT = int(os.environ.get("TRIBUTE_PORT") or 8081)
+TRIBUTE_DONATE = os.environ.get("TRIBUTE_DONATE", "https://t.me/tribute/app?startapp=dY2T")
+SIGNS = {"XTR": "⭐", "RUB": "₽", "USD": "$", "EUR": "€"}
+# Цена месяца и года: по ней считаем срок за поддержку
+PRICES = {"XTR": (PLANS["month"]["stars"], PLANS["year"]["stars"]), "RUB": (PLANS["month"]["rub"], PLANS["year"]["rub"]),
+          "USD": (2.5, 18), "EUR": (2.5, 18)}
 GIFTS, GIFT_MAX = (50, 100, 250, 500), 10000
 EMAIL = re.compile(r"[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}")
 HOUR = 3600
 log = logging.getLogger("glas")
 
 
-def gift_days(stars):
+def gift_days(amount, currency="XTR"):
     """Сколько дней подписки даёт поддержка: по цене месяца, а от суммы за год - по цене года."""
-    p = PLANS["year" if stars >= PLANS["year"]["stars"] else "month"]
-    return stars * p["days"] // p["stars"]
+    if currency not in PRICES:
+        return 0
+    month, year = PRICES[currency]
+    return int(amount * PLANS["year"]["days"] // year if amount >= year else amount * PLANS["month"]["days"] // month)
+
+
+def money_text(amount, currency):
+    return f"{amount:g} {SIGNS.get(currency, currency)}" if amount % 1 == 0 and amount < 1e6 else f"{amount:.2f} {SIGNS.get(currency, currency)}"
 
 
 def days_text(n):
@@ -130,6 +144,26 @@ def publish(data):
     return True
 
 
+def cancel_order(data, num):
+    """Отключает код. False - список отключённых кодов обновить не удалось."""
+    with data["store"].db as db:
+        db.execute("UPDATE orders SET refunded=1 WHERE id=?", (num,))
+    try:
+        return publish(data)
+    except OSError:
+        log.exception("не удалось обновить список отключённых кодов")
+        return False
+
+
+async def tell(tg, user_id, text, **kw):
+    try:
+        await tg.send_message(user_id, text, **kw)
+        return True
+    except TelegramError:
+        log.warning("не удалось написать %s", user_id)
+        return False
+
+
 def date(ts):
     return datetime.fromtimestamp(ts, timezone.utc).strftime("%d.%m.%Y")
 
@@ -152,14 +186,17 @@ async def start(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         ctx.user_data.clear()
         ctx.user_data["help"] = True
         return await update.effective_message.reply_text("Здравствуйте! Напишите следующим сообщением, чем хотите помочь или что хотите узнать. Разработчик ответит в этом чате.")
+    shop = await tribute_shop(ctx.bot_data)
     rows = [[InlineKeyboardButton(f"{p['name']}: {p['stars']} ⭐", callback_data=f"buy:{k}")]
+            + ([InlineKeyboardButton(f"{p['name']}: {money_text(shop[k]['price'], shop[k]['currency'])}", url=shop[k]["url"])] if k in shop else [])
             + ([InlineKeyboardButton(f"{p['name']}: {p['rub']} ₽, СБП", callback_data=f"sbp:{k}")] if sbp_on(k) else [])
             for k, p in PLANS.items()]
     rows.append([InlineKeyboardButton("Поддержать проект", callback_data="gift:menu")])
     rows.append([InlineKeyboardButton("Открыть приложение", url=APP_URL)])
     await update.effective_message.reply_text(
         "Это бот приложения «Глас»: Библия в ленте.\n\nВся Библия и псалмы бесплатны. Подписка добавляет подборки псалмов, "
-        "озвучку псалмов целиком, план по кафизмам и скачивание всей Библии.\n\nОплата разовая, сама не продлевается.",
+        "озвучку псалмов целиком, план по кафизмам и скачивание всей Библии.\n\nОплата разовая, сама не продлевается."
+        + ("\n\nОплата деньгами идёт через Tribute, код бот пришлёт сюда сам." if shop else ""),
         reply_markup=InlineKeyboardMarkup(rows))
 
 
@@ -175,15 +212,74 @@ async def buy(update: Update, ctx):
                                payload=plan, currency="XTR", prices=[LabeledPrice(p["name"], p["stars"])], provider_token="")
 
 
+async def tribute_shop(data):
+    """Товары из Tribute. Обновляем не чаще раза в 5 минут, при сбое оставляем прежние."""
+    shop = data.setdefault("shop", {"at": 0, "items": {}})
+    if TRIBUTE_KEY and time.time() - shop["at"] > 300:
+        shop["at"] = time.time()
+        try:
+            shop["items"] = await tribute.products(TRIBUTE_KEY)
+        except Exception as e:
+            log.warning("не удалось получить товары Tribute: %s", type(e).__name__)
+    return shop["items"]
+
+
+async def on_tribute(app, name, event_id, p):
+    """Уведомление Tribute: покупка, пожертвование или возврат. Повторы безопасны."""
+    store = app.bot_data["store"]
+    if name == "digital_product_refunded":
+        row = store.db.execute("SELECT id, user_id FROM orders WHERE charge=? AND refunded=0", (f"tribute:p{p['purchase_id']}",)).fetchone()
+        if row:
+            off = cancel_order(app.bot_data, row[0])
+            await tell(app.bot, OWNER, f"Возврат в Tribute: покупка №{row[0]}. " + ("Код отключён." if off else "Код отключить не удалось."))
+            if row[1]:
+                await tell(app.bot, row[1], f"Покупка №{row[0]} отменена, деньги возвращает Tribute. Код этой покупки больше не действует.")
+        return
+    if name not in ("new_digital_product", "new_donation", "recurrent_donation"):
+        return
+    sale = name == "new_digital_product"
+    plan = sale and tribute.plan_of(p.get("product_name"))
+    if sale and not plan and "глас" not in (p.get("product_name") or "").lower():
+        return  # другой товар того же автора
+    charge = f"tribute:p{p['purchase_id']}" if sale else f"tribute:e{event_id}"
+    if store.db.execute("SELECT 1 FROM orders WHERE charge=?", (charge,)).fetchone():
+        return
+    user, currency = p.get("telegram_user_id") or None, p["currency"].upper()
+    amount = p["amount"] / 100
+    days = PLANS[plan]["days"] if plan else gift_days(amount, currency)
+    mail = p.get("email")
+    if not user and not mail:
+        days = 0  # анонимно: код отправить некому
+    order = store.add(user, plan or "gift", int(amount) if amount % 1 == 0 else amount, currency, charge, days=days)
+    sent, total = False, money_text(amount, currency)
+    if user and days:
+        text, kb = code_message(app, order)
+        sent = await tell(app.bot, user, text, parse_mode="HTML", reply_markup=kb)
+    elif user:
+        sent = await tell(app.bot, user, f"Спасибо! Вы поддержали «Глас» на {total}.")
+    note = f"Tribute, {'покупка' if sale else 'поддержка'} №{order[0]}: {total}, {days_text(days)}."
+    if user and not sent:
+        note += " Бот не смог написать этому человеку: пусть откроет бота, нажмёт «Старт» и наберёт /mycode."
+    if not user:
+        note += (f" Оплачено по почте {mail}. Отправь туда код:\n{codes.make(app.bot_data['key'], *order)}" if days
+                 else " Код не отправлен: " + ("валюту или сумму не удалось перевести в дни." if mail else "перевод анонимный."))
+    await tell(app.bot, OWNER, note + f"\nОтключить код: /refund {order[0]}")
+
+
 async def donate(update: Update, ctx):
     """/donate - добровольная поддержка, сумма любая."""
     stars = [InlineKeyboardButton(f"{n} ⭐ · {days_text(gift_days(n))}", callback_data=f"gift:{n}") for n in GIFTS]
     rows = [stars[:2], stars[2:], [InlineKeyboardButton("Своя сумма в звёздах", callback_data="gift:own")]]
+    card = ""
+    if TRIBUTE_KEY and TRIBUTE_DONATE:
+        rows.append([InlineKeyboardButton("Деньгами через Tribute", url=TRIBUTE_DONATE)])
+        card = (f"\n\nДеньгами: {PRICES['RUB'][0]} ₽ дают {days_text(PLANS['month']['days'])}, {PRICES['RUB'][1]} ₽ дают {days_text(PLANS['year']['days'])}. "
+                "Не включайте «анонимно», иначе бот не узнает, кому отправить код.")
     await update.effective_message.reply_html(
         "Спасибо, что хотите помочь «Гласу»! Все деньги идут на разработку приложения.\n\n"
         "Сумма любая. Честно: вывести звёзды мы сможем примерно через 3 недели, таковы правила Telegram.\n\n"
         f"В ответ откроем подписку на срок по сумме: {PLANS['month']['stars']} ⭐ дают {days_text(PLANS['month']['days'])}, "
-        f"{PLANS['year']['stars']} ⭐ дают {days_text(PLANS['year']['days'])}, остальное пропорционально.",
+        f"{PLANS['year']['stars']} ⭐ дают {days_text(PLANS['year']['days'])}, остальное пропорционально." + card,
         reply_markup=InlineKeyboardMarkup(rows))
 
 
@@ -408,14 +504,8 @@ async def refund(update: Update, ctx):
         return await update.message.reply_text("Такой покупки нет или она уже возвращена. Нужен номер, например: /refund 12")
     if row[2] == "XTR":
         await ctx.bot.refund_star_payment(*row[:2])
-    with db:
-        db.execute("UPDATE orders SET refunded=1 WHERE id=?", (num,))
-    done = {"XTR": "Звёзды возвращены.", "RUB": "Заказ отменён в боте. Рубли верни в платёжном кабинете."}.get(row[2], "")
-    try:
-        off = publish(ctx.bot_data)
-    except OSError:
-        log.exception("не удалось обновить список отключённых кодов")
-        off = False
+    off = cancel_order(ctx.bot_data, num)
+    done = {"XTR": "Звёзды возвращены.", None: ""}.get(row[2] if row[1] else None, "Заказ отменён в боте. Деньги верни в платёжном кабинете.")
     await update.message.reply_text(f"{done} " + (f"Код №{num} отключён: приложение закроет доступ, когда его откроют с интернетом." if off else
                                                   f"Но код №{num} отключить не удалось: он доработает до конца срока."))
     if row[0] and row[0] != OWNER:
@@ -430,13 +520,13 @@ async def stats(update: Update, ctx):
     """Сводка без владельца: его пробные покупки исказили бы цифры."""
     db, now = ctx.bot_data["store"].db, int(time.time())
     one = lambda sql, *args: db.execute(sql, args).fetchone()[0]
-    paid_by = "FROM orders WHERE charge IS NOT NULL AND refunded=0 AND user_id<>?"
+    paid_by = "FROM orders WHERE charge IS NOT NULL AND refunded=0 AND user_id IS NOT ?"
     bought = paid_by + " AND plan<>'gift'"
     people, buyers = one("SELECT COUNT(*) FROM visitors WHERE user_id<>?", OWNER), one(f"SELECT COUNT(DISTINCT user_id) {bought}", OWNER)
 
-    def money(since):
-        rows = db.execute(f"SELECT currency, COUNT(*), SUM(amount) {bought} AND created>? GROUP BY currency ORDER BY currency DESC", (OWNER, since))
-        return ", ".join(f"{n} шт. на {total} {'⭐' if cur == 'XTR' else '₽'}" for cur, n, total in rows) or "нет"
+    def money(since, which=bought):
+        rows = db.execute(f"SELECT currency, COUNT(*), SUM(amount) {which} AND created>? GROUP BY currency ORDER BY currency DESC", (OWNER, since))
+        return ", ".join(f"{n} шт. на {money_text(total, cur)}" for cur, n, total in rows) or "нет"
 
     await update.message.reply_text("\n".join([
         f"Статистика на {date(now)}", "",
@@ -446,8 +536,7 @@ async def stats(update: Update, ctx):
         f"Подписка действует: {one(f'SELECT COUNT(DISTINCT user_id) {paid_by} AND until>?', OWNER, now)} чел.", "",
         f"Покупки за всё время: {money(0)}",
         f"Покупки за 30 дней: {money(now - 30 * codes.DAY)}",
-        "Поддержка проекта: {} шт. на {} ⭐".format(*db.execute(
-            f"SELECT COUNT(*), COALESCE(SUM(amount), 0) {paid_by} AND plan='gift'", (OWNER,)).fetchone()),
+        "Поддержка проекта: " + money(0, paid_by + " AND plan='gift'"),
         f"Возвраты: {one('SELECT COUNT(*) FROM orders WHERE charge IS NOT NULL AND refunded=1 AND user_id<>?', OWNER)}",
         f"Кодов выдано вручную: {one('SELECT COUNT(*) FROM orders WHERE charge IS NULL')}", "",
         "Твои действия не считаются. Сколько людей открывают само приложение, бот не видит."]))
@@ -484,11 +573,15 @@ def main():
     async def started(app):
         if LAVA_KEY:
             app.bot_data["poll"] = asyncio.create_task(poll(app))
+        if TRIBUTE_KEY:
+            app.bot_data["hook"] = tribute.serve(TRIBUTE_KEY, lambda *event: on_tribute(app, *event), TRIBUTE_PORT)
 
     async def stopping(app):
         if LAVA_KEY:
             app.bot_data["poll"].cancel()
             await app.bot_data["lava"].close()
+        if TRIBUTE_KEY:
+            app.bot_data["hook"].stop()
 
     app = Application.builder().token(os.environ["BOT_TOKEN"]).post_init(started).post_stop(stopping).build()
     app.bot_data.update(key=codes.load_key(DATA / "key.pem"), store=Store(DATA / "orders.db"), lava=lava.Lava(LAVA_KEY), lock=asyncio.Lock())

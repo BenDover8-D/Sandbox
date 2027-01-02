@@ -1,5 +1,7 @@
 import asyncio
 import base64
+import hashlib
+import hmac
 import json
 import os
 import tempfile
@@ -9,12 +11,13 @@ from pathlib import Path
 from types import SimpleNamespace as NS
 from unittest.mock import AsyncMock
 
-os.environ.update(OWNER_ID="1", STARS_MONTH="150", STARS_YEAR="1000", LAVA_API_KEY="k", LAVA_OFFER_MONTH="off-m", LAVA_OFFER_YEAR="")
+os.environ.update(OWNER_ID="1", STARS_MONTH="150", STARS_YEAR="1000", LAVA_API_KEY="k", LAVA_OFFER_MONTH="off-m", LAVA_OFFER_YEAR="", TRIBUTE_API_KEY="tk")
 import httpx
 
 import bot
 import codes
 import lava
+import tribute
 
 
 class BotTest(unittest.TestCase):
@@ -25,7 +28,7 @@ class BotTest(unittest.TestCase):
         self.store = bot.Store(d / "o.db")
         self.addCleanup(self.store.db.close)
         self.key = codes.load_key(d / "key.pem")
-        self.ctx = NS(bot_data={"store": self.store, "key": self.key}, bot=AsyncMock(), args=[])
+        self.ctx = NS(bot_data={"store": self.store, "key": self.key, "shop": {"at": time.time() + 999, "items": {}}}, bot=AsyncMock(), args=[])
 
     def msg(self, uid=5, **kw):
         return NS(effective_user=NS(id=uid), message=NS(reply_html=AsyncMock(), reply_text=AsyncMock(), **kw))
@@ -182,6 +185,113 @@ class BotTest(unittest.TestCase):
         self.assertEqual(json.loads(raw[68:])["ids"], [gift[0], paid[0]])
         self.assertIsNone(self.store.latest(5))
         self.assertEqual(self.store.latest(6)[0], keep[0])
+
+
+class TributeTest(BotTest):
+    def event(self, name, event_id=1, **p):
+        asyncio.run(bot.on_tribute(self.ctx, name, event_id, p))
+
+    def sent(self, user):
+        return [c.args[1] for c in self.ctx.bot.send_message.call_args_list if c.args[0] == user]
+
+    def buy(self, **kw):
+        self.event("new_digital_product", **{**dict(purchase_id=7, product_name="Глас: месяц", amount=19900, currency="rub", telegram_user_id=5), **kw})
+
+    def test_purchase_once_then_refund(self):
+        for _ in range(3):
+            self.buy()
+        self.assertEqual(len(self.sent(5)), 1)
+        self.assertIn("<code>", self.sent(5)[0])
+        self.assertAlmostEqual(self.store.latest(5)[1] - time.time(), 30 * 86400, delta=5)
+        for _ in range(2):
+            self.event("digital_product_refunded", purchase_id=7)
+        self.assertIsNone(self.store.latest(5))
+        self.assertEqual(len(self.sent(5)), 2)
+        self.buy()  # запоздавший повтор не оживляет код
+        self.assertIsNone(self.store.latest(5))
+
+    def test_other_products_and_events_ignored(self):
+        self.buy(product_name="Курс")
+        self.event("new_digital_product_email", purchase_id=8, product_name="Глас: год", amount=1, currency="rub", email="a@b.cc")
+        self.event("cancelled_donation", amount=100, currency="rub")
+        self.assertEqual(self.store.db.execute("SELECT COUNT(*) FROM orders").fetchone()[0], 0)
+
+    def test_donations(self):
+        days = lambda: self.store.db.execute("SELECT (until-created)/86400 FROM orders ORDER BY id DESC").fetchone()[0]
+        self.event("new_donation", 1, amount=10000, currency="rub", telegram_user_id=5)
+        self.assertEqual(days(), 15)
+        self.event("new_donation", 2, amount=1800, currency="usd", telegram_user_id=6)
+        self.assertEqual(days(), 365)
+        self.event("new_donation", 3, amount=50000, currency="rub", anonymously=True)
+        self.assertEqual(days(), 0)
+        self.assertIn("анонимный", self.sent(1)[-1])
+        self.event("new_donation", 4, amount=19900, currency="rub", email="a@b.cc")
+        self.assertIn("a@b.cc", self.sent(1)[-1])
+        self.event("new_donation", 5, amount=999999, currency="ton", telegram_user_id=7)
+        self.assertEqual(days(), 0)
+        u = self.msg(uid=1)
+        asyncio.run(bot.stats(u, self.ctx))
+        self.assertIn("3 шт. на 799 ₽", u.message.reply_text.call_args.args[0])
+        self.assertIn("1 шт. на 18 $", u.message.reply_text.call_args.args[0])
+
+    def test_blocked_user_keeps_code(self):
+        self.ctx.bot.send_message = AsyncMock(side_effect=lambda uid, *a, **k: (_ for _ in ()).throw(bot.Forbidden("x")) if uid == 5 else None)
+        self.buy()
+        self.assertIn("/mycode", self.sent(1)[-1])
+        self.assertIsNotNone(self.store.latest(5))
+
+    def test_manual_refund_does_not_touch_stars(self):
+        self.buy()
+        self.ctx.args = ["1"]
+        u = self.msg(uid=1)
+        asyncio.run(bot.refund(u, self.ctx))
+        self.ctx.bot.refund_star_payment.assert_not_called()
+        self.assertIn("в платёжном кабинете", u.message.reply_text.call_args.args[0])
+
+    def test_plan_names(self):
+        for name, want in [("Глас: месяц", "month"), ("ГЛАС 1 год", "year"), ("Глас: 12 месяцев", None), ("Месяц", None), ("Глас: месяц и год", None), (None, None)]:
+            self.assertEqual(tribute.plan_of(name), want, name)
+
+    def test_products_become_buttons(self):
+        rows = [dict(name="Глас: месяц", status="approved", amount=19900, currency="rub", link="https://t.me/tribute/app?startapp=p1"),
+                dict(name="Глас: год", status="pending", amount=1, currency="rub", link="https://t.me/x")]
+        def server(req):
+            self.assertEqual(req.headers["Api-Key"], "tk")
+            return httpx.Response(200, json={"rows": rows})
+        items = asyncio.run(tribute.products("tk", httpx.AsyncClient(transport=httpx.MockTransport(server))))
+        self.assertEqual(list(items), ["month"])
+        self.ctx.bot_data["shop"]["items"] = items
+        u = NS(effective_user=NS(id=5), effective_message=NS(reply_text=AsyncMock()))
+        asyncio.run(bot.start(u, self.ctx))
+        b = u.effective_message.reply_text.call_args.kwargs["reply_markup"].inline_keyboard[0][1]
+        self.assertEqual((b.text, b.url), ("Месяц: 199 ₽", rows[0]["link"]))
+
+    def test_http_signature(self):
+        got = []
+
+        async def handle(*event):
+            got.append(event)
+            if event[1] == 2:
+                raise RuntimeError
+
+        async def run():
+            server = tribute.serve("tk", handle, 18081)
+            out = []
+            async with httpx.AsyncClient(trust_env=False) as c:
+                async def post(body, sign=None):
+                    sign = sign or hmac.new(b"tk", body, hashlib.sha256).hexdigest()
+                    out.append((await c.post("http://127.0.0.1:18081/tribute", content=body, headers={"trbt-signature": sign})).status_code)
+                good = json.dumps({"name": "new_donation", "event_id": 1, "payload": {"amount": 1}}).encode()
+                await post(good)
+                await post(good, "0" * 64)
+                await post(good, "плохо".encode())
+                await post(b"{}")
+                await post(good.replace(b'"event_id": 1', b'"event_id": 2'))
+            server.stop()
+            return out
+
+        self.assertEqual(asyncio.run(run()), [200, 401, 401, 200, 500])
+        self.assertEqual(got[0], ("new_donation", 1, {"amount": 1}))
 
 
 class SbpTest(BotTest):
