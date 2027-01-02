@@ -1,0 +1,9 @@
+{
+  "appId": "com.glasbible.app",
+  "appName": "Глас",
+  "webDir": "www",
+  "backgroundColor": "#1d4f91",
+  "plugins": {
+    "LocalNotifications": { "smallIcon": "ic_stat_glas", "iconColor": "#1D4F91" }
+  }
+}

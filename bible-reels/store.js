@@ -1,6 +1,6 @@
 // Всё хранится только на устройстве, регистрации нет.
 const KEY = 'glas.v1';
-const blank = { likes: {}, saved: [], read: {}, plans: {}, last: null, zoom: 1, pro: null, revoked: null, swiped: false };
+const blank = { likes: {}, saved: [], read: {}, plans: {}, last: null, zoom: 1, pro: null, revoked: null, daily: null, swiped: false };
 let s;
 try { s = { ...blank, ...JSON.parse(localStorage.getItem(KEY)) }; } catch { s = { ...blank }; }
 

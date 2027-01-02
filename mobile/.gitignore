@@ -1,0 +1,8 @@
+node_modules/
+www/
+*.keystore
+*.jks
+keystore.properties
+screens/
+build/
+emu.log

@@ -4,6 +4,9 @@ import * as pay from './pay.js';
 import { SHOP } from './shop.js';
 import { faithsHtml } from './faiths.js';
 
+// Есть только в приложении из магазина: голос, «Поделиться», уведомления (mobile/native.js).
+const native = window.glasNative;
+
 const $ = s => document.querySelector(s);
 const esc = t => String(t).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
 const PS = 19;
@@ -57,7 +60,8 @@ sheet.addEventListener('click', e => { if (e.target === sheet || e.target.closes
 async function share(text, name, hash) {
   const url = location.href.split('#')[0] + hash, body = `${text}\n${name}`;
   try {
-    if (navigator.share) await navigator.share({ text: body, url });
+    if (native) await native.share(body);
+    else if (navigator.share) await navigator.share({ text: body, url });
     else { await navigator.clipboard.writeText(`${body}\n${url}`); toast('Скопировано'); }
   } catch (e) { if (e.name !== 'AbortError') toast('Не получилось поделиться'); }
 }
@@ -68,6 +72,7 @@ speech?.getVoices(); // список голосов грузится не сра
 let run = 0, speaking = null, utter = null, watch;
 function hush() {
   run++; clearTimeout(watch); utter = null;
+  if (native && speaking) native.hush();
   // cancel() вхолостую глушит следующий speak() на части телефонов.
   if (speech && (speech.speaking || speech.pending)) speech.cancel();
   if (speaking) { speaking.setAttribute('aria-pressed', 'false'); speaking.querySelector('svg').innerHTML = ICONS.play; speaking = null; }
@@ -78,12 +83,22 @@ function noSound(why) {
   openSheet(`<h2>Голос не включился</h2><p>${ios
     ? 'Снимите беззвучный режим и прибавьте громкость. Русский голос можно загрузить в Настройках: Универсальный доступ → Устный контент → Голоса → Русский.'
     : 'Прибавьте громкость мультимедиа. Затем найдите в настройках телефона «Синтез речи», выберите Google или другой движок и загрузите русский язык.'}</p>
-    <p>Если приложение открыто внутри Telegram или другой программы, откройте ссылку в ${ios ? 'Safari' : 'Chrome'}.</p><p class="note">Код причины: ${esc(why)}</p><button class="btn" data-close>Понятно</button>`);
+    ${native ? '' : `<p>Если приложение открыто внутри Telegram или другой программы, откройте ссылку в ${ios ? 'Safari' : 'Chrome'}.</p>`}<p class="note">Код причины: ${esc(why)}</p><button class="btn" data-close>Понятно</button>`);
+}
+async function sayNative(btn, parts, onPart) {
+  speaking = btn; btn.setAttribute('aria-pressed', 'true'); btn.querySelector('svg').innerHTML = ICONS.stop;
+  const my = run;
+  try {
+    if (!await native.hasRussian()) throw new Error('нет русского голоса');
+    for (let i = 0; i < parts.length && my === run; i++) { onPart?.(i); await native.speak(plain(parts[i])); }
+    if (my === run) hush();
+  } catch (e) { if (my === run) noSound(e.message || 'ошибка голоса'); }
 }
 function say(btn, parts, onPart) {
   const same = speaking === btn, busy = !!speech && (speech.speaking || speech.pending);
   hush();
   if (same) return;
+  if (native) return sayNative(btn, parts, onPart);
   if (!speech || !window.SpeechSynthesisUtterance) return noSound('нет поддержки в браузере');
   const voices = speech.getVoices(), voice = voices.find(v => /^ru/i.test(v.lang));
   if (voices.length && !voice) return noSound('нет русского голоса');
@@ -222,7 +237,7 @@ const pages = {
     const done = () => !!state.read[`${b}:${c}`];
     page.style.setProperty('--zoom', state.zoom);
     page.innerHTML = `${bar(b === PS ? '#/psalms' : `#/bible/${b}`, `<button data-z="-1" aria-label="Мельче">А−</button><button data-z="1" aria-label="Крупнее">А+</button>
-        ${b === PS ? `<button id="say" aria-label="Слушать" aria-pressed="false">${icon('play')}</button>` : ''}`)}
+        ${b === PS && !SHOP.store ? `<button id="say" aria-label="Слушать" aria-pressed="false">${icon('play')}</button>` : ''}`)}
       <h1>${esc(title(b, c))}</h1><div class="text">${chapter.map((t, i) => {
         const v = i + 1;
         return `<button data-v="${v}" class="${isSaved(key(b, c, v)) ? 'saved' : ''} ${v >= from && v <= to ? 'hit' : ''}"><sup>${v}</sup>${esc(t)}</button>`;
@@ -254,7 +269,7 @@ const pages = {
 
   psalms() {
     page.innerHTML = `<h1>Псалтирь</h1><p class="sub">150 псалмов в православной нумерации и 151-й, вне числа</p>
-      <h2>Подборки</h2><ul class="rows">${feed.sets.map((s, i) => `<li><a href="#/set/${i}"><span>${esc(s.t)}<small>${esc(s.d)}</small></span>${s.free ? '' : proTag()}</a></li>`).join('')}</ul>
+      <h2>Подборки</h2><ul class="rows">${feed.sets.map((s, i) => SHOP.store && !s.free ? '' : `<li><a href="#/set/${i}"><span>${esc(s.t)}<small>${esc(s.d)}</small></span>${s.free ? '' : proTag()}</a></li>`).join('')}</ul>
       ${KATHISMAS.map(([a, z], i) => `<h2>Кафизма ${i + 1}</h2><ul class="rows">${psalmRows(Array.from({ length: z - a + 1 }, (_, j) => a + j))}</ul>`).join('')}
       <h2>Вне числа</h2><ul class="rows">${psalmRows([151])}</ul>`;
   },
@@ -266,7 +281,7 @@ const pages = {
 
   set(i) {
     const s = feed.sets[i]; if (!s) return pages.psalms();
-    if (!s.free && !pay.active()) return pages.pro();
+    if (!s.free && !pay.active()) return SHOP.store ? pages.psalms() : pages.pro();
     page.innerHTML = `${bar('#/psalms')}<h1>${esc(s.t)}</h1><p class="sub">${esc(s.d)}</p><ul class="rows">${psalmRows(s.p)}</ul>`;
   },
 
@@ -277,16 +292,30 @@ const pages = {
       return `<li><a href="#/plan/${id}"><span>${t}<small>${day ? `Пройдено ${day} из ${n}` : d}</small></span>${free ? '' : proTag()}</a></li>`;
     };
     page.innerHTML = `<h1>Моё</h1><p class="sub">Хранится только на этом устройстве</p>
-      <a class="btn ${pro ? 'alt' : ''}" href="#/pro">${pro ? `Подписка до ${new Date(state.pro.until).toLocaleDateString('ru-RU')}` : 'Что даёт подписка'}</a>
-      <h2>Планы чтения</h2><ul class="rows">${Object.entries(PLANS).map(([id, p]) => plan(id, p.t, p.d, p.steps.length, p.free)).join('')}</ul>
-      <h2>Без интернета</h2><p class="sub">Псалтирь и лента уже на устройстве. Открытые книги сохраняются сами.</p>
-      <button class="btn alt" id="dl">${pro ? '' : icon('lock')}Скачать всю Библию</button>
+      ${SHOP.store ? '' : `<a class="btn ${pro ? 'alt' : ''}" href="#/pro">${pro ? `Подписка до ${new Date(state.pro.until).toLocaleDateString('ru-RU')}` : 'Что даёт подписка'}</a>`}
+      ${native ? `<h2>Стих дня</h2><p class="sub">${state.daily ? `Уведомление каждый день в ${state.daily}` : 'Один стих в день уведомлением'}</p>
+      <form class="field" id="daily"><input type="time" id="at" value="${state.daily ?? '08:00'}" aria-label="Время уведомления" required><button class="btn" style="width:auto;min-height:48px">${state.daily ? 'Изменить' : 'Включить'}</button></form>
+      ${state.daily ? '<button class="btn alt" id="nodaily">Выключить</button>' : ''}` : ''}
+      <h2>Планы чтения</h2><ul class="rows">${Object.entries(PLANS).filter(([, p]) => p.free || !SHOP.store).map(([id, p]) => plan(id, p.t, p.d, p.steps.length, p.free)).join('')}</ul>
+      ${native ? '' : `<h2>Без интернета</h2><p class="sub">Псалтирь и лента уже на устройстве. Открытые книги сохраняются сами.</p>
+      <button class="btn alt" id="dl">${pro ? '' : icon('lock')}Скачать всю Библию</button>`}
       <h2>Сохранённое</h2>${state.saved.length ? `<ul class="rows">${state.saved.map(x => {
         const r = parseKey(x.k);
         return `<li><a href="${readUrl(...r)}"><span>${esc(x.text.length > 120 ? x.text.slice(0, 120) + '…' : x.text)}<small>${esc(refName(...r))}</small></span></a><button class="x" data-del="${esc(x.k)}" aria-label="Убрать">${icon('x')}</button></li>`;
-      }).join('')}</ul>` : '<p class="empty">Здесь появятся стихи, которые вы сохраните в ленте или при чтении.</p>'}`;
+      }).join('')}</ul>` : '<p class="empty">Здесь появятся стихи, которые вы сохраните в ленте или при чтении.</p>'}
+      <p class="note"><a href="privacy.html">Политика конфиденциальности</a></p>`;
     page.onclick = e => { const d = e.target.closest('[data-del]'); if (d) { toggleSaved(d.dataset.del); pages.me(); } };
-    $('#dl').onclick = async e => {
+    if (native) {
+      const set = async at => {
+        try {
+          if (!await native.daily(at, at ? dailyVerses() : [])) return openSheet('<h2>Уведомления запрещены</h2><p>Разрешите их для приложения в настройках телефона и попробуйте снова.</p><button class="btn" data-close>Понятно</button>');
+          state.daily = at; save(); pages.me(); toast(at ? `Стих дня в ${at}` : 'Стих дня выключен');
+        } catch (x) { console.error(x); toast('Не получилось настроить уведомления'); }
+      };
+      $('#daily').onsubmit = e => { e.preventDefault(); set($('#at').value); };
+      if ($('#nodaily')) $('#nodaily').onclick = () => set(null);
+    }
+    if ($('#dl')) $('#dl').onclick = async e => {
       if (!pro) return needPro('Вся Библия без интернета');
       const btn = e.currentTarget; btn.disabled = true;
       try {
@@ -303,7 +332,7 @@ const pages = {
 
   plan(id) {
     const p = PLANS[id]; if (!p) return pages.me();
-    if (!p.free && !pay.active()) return pages.pro();
+    if (!p.free && !pay.active()) return SHOP.store ? pages.me() : pages.pro();
     const at = state.plans[id]?.done ?? 0, step = p.steps[at];
     page.innerHTML = `${bar('#/me')}<h1>${p.t}</h1><p class="sub">${p.d}</p><progress max="${p.steps.length}" value="${at}" aria-label="Пройдено"></progress>
       ${step ? `<h2>День ${at + 1}</h2><ul class="rows">${step.map(([b, c]) => `<li><a href="${readUrl(b, c)}"><span>${esc(title(b, c))}</span><span class="end">${state.read[`${b}:${c}`] ? icon('check') : ''}</span></a></li>`).join('')}</ul>
@@ -315,6 +344,7 @@ const pages = {
   },
 
   pro() {
+    if (SHOP.store) return pages.me();
     const on = pay.active();
     page.innerHTML = `<div class="hero">${scene('sea', '0 372 400 246')}<button class="back" id="bk" aria-label="Назад">${icon('back')}</button><h1>${on ? 'Подписка активна' : 'Псалтирь всегда с вами'}</h1></div>
       <p>Вся Библия, лента и каждый псалом бесплатны и без рекламы. Подписка добавляет удобства и поддерживает проект.</p>
@@ -339,6 +369,9 @@ const KIND = {
   1: 'Неканоническая книга. Она входит в православную Библию и полезна для чтения, но в канон Писания не включена.',
   2: 'Апокриф. Этой книги нет в православной Библии, её признаёт только Эфиопская церковь (и отделившаяся от неё Эритрейская). Перевод Александра Смирнова, 1888 год.',
 };
+/** Стихи для уведомлений на 30 дней вперёд. При каждом запуске список обновляется. */
+const dailyVerses = () => feed.cards.map(c => [Math.random(), c]).sort((a, b) => a[0] - b[0]).slice(0, 30)
+  .map(([, c]) => ({ title: refName(c.b, c.c, c.v, c.e), body: plain(c.text), hash: readUrl(c.b, c.c, c.v, c.e) }));
 const PLANS = {
   gospel: { t: 'Четыре Евангелия', d: 'По главе в день, 89 дней', free: true, steps: [40, 41, 42, 43].flatMap((b, i) => Array.from({ length: [28, 16, 24, 21][i] }, (_, c) => [[b, c + 1]])) },
   psalter: { t: 'Псалтирь по кафизмам', d: 'По кафизме в день, 20 дней', steps: KATHISMAS.map(([a, z]) => Array.from({ length: z - a + 1 }, (_, j) => [PS, a + j])) },
@@ -394,7 +427,7 @@ async function route() {
     else if (name === 'set') pages.set(+a[0]);
     else if (name === 'plan') pages.plan(a[0]);
     else if (name === 'faiths') pages.faiths();
-    else if (name === 'code') { pages.pro(); await redeem(a[0] || ''); }
+    else if (name === 'code' && !SHOP.store) { pages.pro(); await redeem(a[0] || ''); }
     else (['psalms', 'me', 'pro'].includes(name) ? pages[name] : pages.bible)();
   } catch (e) {
     if (id !== route.id) return;
@@ -405,7 +438,7 @@ async function route() {
 }
 addEventListener('hashchange', () => { visits++; route(); });
 addEventListener('resize', () => { if (!$('#feed').hidden) reel.scrollTop = lastPos * reel.clientHeight; });
-document.addEventListener('visibilitychange', () => { if (document.hidden) hush(); else syncPro(); });
+document.addEventListener('visibilitychange', () => { if (document.hidden) hush(); else if (!native) syncPro(); });
 let synced = 0;
 async function syncPro() {
   if (Date.now() - synced < 6e4) return;
@@ -423,7 +456,10 @@ async function boot() {
   await pay.init();
   visits = 1;
   drawTopics(); resetFeed(); await route();
-  syncPro();
+  if (native) {
+    native.ready({ open: h => { location.hash = h; }, back: () => (sheet.open ? (sheet.close(), true) : false) });
+    if (state.daily) native.daily(state.daily, dailyVerses()).catch(console.error);
+  } else syncPro();
 }
 boot();
-if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(console.error);
+if (!native && 'serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(console.error);
